@@ -43,3 +43,17 @@ test/run-platform.sh               # the macOS native suites: real windows
 - Docs change in the same commit as the code: `website/docs`, and a line in the first section of `packages/shell/CHANGELOG.md`. [Versions and breaking changes](website/docs/reference/versioning.mdx) says what counts as breaking.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+## Release kitop
+
+Update the version in `packages/shell/package.json` and add a matching heading to `packages/shell/CHANGELOG.md`. Run `bun test src` and `bun run check:package` in `packages/shell`. Push the commit and check the macOS, Linux and Windows results on GitHub. From the repository root, tag that commit with the package version.
+
+```sh
+version=$(bun -p 'require("./packages/shell/package.json").version')
+git tag -a "v$version" -m "kitop $version"
+git push origin "refs/tags/v$version"
+```
+
+[`publish.yml`](.github/workflows/publish.yml) runs [CI](.github/workflows/ci.yml) again on the tag and checks that its name matches the version. It publishes with provenance to `next` for `-next.N` versions and `latest` otherwise. A rerun accepts an existing version only when the tarball matches npm's integrity value.
+
+The first release registers the package interactively. Once it exists, configure [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/) for GitHub Actions, repository `beynar/kitop`, workflow `publish.yml`, with direct publishing enabled. No registry token is stored in GitHub.

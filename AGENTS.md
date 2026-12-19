@@ -16,7 +16,7 @@ examples/
   launcher/            a menu-bar app: a Spotlight-style panel on a global shortcut, file search with mdfind
   notch/               a view that grows out of the notch with a spring, its waves following the microphone
 website/          the documentation (blume): website/docs/**
-.github/workflows ci.yml, windows.yml, update-test.yml
+.github/workflows ci.yml, windows.yml, update-test.yml, publish.yml
 ```
 
 Each of `packages/shell`, `packages/push-worker`, `examples/*` and `website` installs on its own (`bun install` in it, its own `bun.lock`). The root `package.json` has scripts only (`bun run test`, `build`, `docs`) and no workspaces. The examples and the push worker depend on the shell through `link:`, so install `packages/shell` first.

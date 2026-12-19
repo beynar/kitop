@@ -7,6 +7,7 @@ on:
     branches: [main, ci-try]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -30,7 +31,7 @@ jobs:
           bun-version: ${{ env.BUN_VERSION }}
       - name: Install
         working-directory: packages/shell
-        run: bun install
+        run: bun install --frozen-lockfile
       - name: Unit tests
         working-directory: packages/shell
         run: bun test src
