@@ -14,7 +14,10 @@ const server = startMcpEndpoint(identity, createMcpHandler, () => () => {
     calls++;
     return text((args as { text: string }).text);
   });
-  mcp.registerTool("slow", { description: "Slow" }, (context) => new Promise((resolve) => context.mcpReq.signal.addEventListener("abort", () => (stopped++, resolve(text("stopped"))))));
+  mcp.registerTool("slow", { description: "Slow" }, (context) => new Promise((resolve) => {
+    calls++;
+    context.mcpReq.signal.addEventListener("abort", () => (stopped++, resolve(text("stopped"))));
+  }));
   mcp.registerTool("counts", { description: "Counts", annotations: { readOnlyHint: true } }, () => ({ ...text("counts"), structuredContent: { calls, stopped } }));
   return mcp;
 });

@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import { copyFileSync, mkdirSync, mkdtempSync, appendFileSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, test } from "bun:test";
+import { copyFileSync, mkdirSync, mkdtempSync, appendFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { codeFiles, hasCertificateTable, verifyMacUpdate, verifyWindowsUpdate, type Run } from "./signature.ts";
@@ -9,6 +9,15 @@ const said = (answers: Record<string, { code: number; out: string }>): Run => as
 	return key ? answers[key]! : { code: 0, out: "" };
 };
 const refused = (p: Promise<void>) => expect(p).rejects.toMatchObject({ code: "signature_invalid" });
+const directories: string[] = [];
+function temporaryDirectory() {
+	const dir = mkdtempSync(join(tmpdir(), "signature-"));
+	directories.push(dir);
+	return dir;
+}
+afterEach(() => {
+	for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 describe("a macOS update", () => {
 	const signedBy = (team: string) => ({ code: 0, out: `Authority=x\nTeamIdentifier=${team}\n` });
@@ -32,7 +41,7 @@ describe("a macOS update", () => {
 	});
 
 	test.if(process.platform === "darwin")("for real, ad hoc: a tampered copy is refused", async () => {
-		const dir = mkdtempSync(join(tmpdir(), "signature-"));
+		const dir = temporaryDirectory();
 		const good = join(dir, "good");
 		copyFileSync(process.execPath, good);
 		expect(Bun.spawnSync(["/usr/bin/codesign", "--force", "-s", "-", good]).exitCode).toBe(0);
@@ -74,7 +83,7 @@ describe("a Windows update", () => {
 	});
 
 	const pe = (certificateTable: number) => {
-		const file = join(mkdtempSync(join(tmpdir(), "signature-")), "app.exe");
+		const file = join(temporaryDirectory(), "app.exe");
 		const head = Buffer.alloc(512);
 		head.writeUInt32LE(0x80, 0x3c);
 		head.writeUInt32LE(0x4550, 0x80);
@@ -95,7 +104,7 @@ describe("a Windows update", () => {
 		await refused(verifyWindowsUpdate("C:\\Mine.exe", staged, async (argv) => (argv.join(" ").includes("Mine.exe") ? { code: 0, out: valid("Me") } : { code: 1, out: "" })));
 	});
 	test("what's checked: every .exe, .dll and addon, at any depth", () => {
-		const dir = mkdtempSync(join(tmpdir(), "signature-"));
+		const dir = temporaryDirectory();
 		mkdirSync(join(dir, "plugins/deep"), { recursive: true });
 		mkdirSync(join(dir, "addons"));
 		for (const f of ["App.exe", "shell.dll", "icon.png", "plugins/deep/a.DLL", "addons/b.node", "addons/readme.txt"]) writeFileSync(join(dir, f), "");

@@ -38,6 +38,13 @@ async function client(id: McpIdentity = identity, { modern = true, env = {} as R
 const names = (tools: { name: string }[]) => tools.map((t) => t.name);
 const textOf = (result: { content?: unknown }) => (result.content as { text: string }[])[0]?.text;
 const counts = async (c: Client) => (await c.callTool({ name: "counts", arguments: {} })).structuredContent as { calls: number; stopped: number };
+async function waitForCount(c: Client, key: "calls" | "stopped", expected: number) {
+  for (let i = 0; i < 100; i++) {
+    if ((await counts(c))[key] === expected) return;
+    await Bun.sleep(50);
+  }
+  expect((await counts(c))[key]).toBe(expected);
+}
 
 let app: Awaited<ReturnType<typeof startApp>>;
 beforeAll(async () => {
@@ -95,21 +102,19 @@ test("a legacy client: initialize, then the same tools", async () => {
 
 test("a call canceled reaches the tool, in the app", async () => {
   const c = await client();
-  const { stopped } = await counts(c);
+  const { calls, stopped } = await counts(c);
   const abort = new AbortController();
   const slow = c.callTool({ name: "slow", arguments: {} }, { signal: abort.signal });
-  await Bun.sleep(150);
+  await waitForCount(c, "calls", calls + 1);
   abort.abort();
   expect(await slow.then(() => "answered", () => "rejected")).toBe("rejected");
-  for (let i = 0; i < 40 && (await counts(c)).stopped === stopped; i++) await Bun.sleep(50);
-  expect((await counts(c)).stopped).toBe(stopped + 1);
+  await waitForCount(c, "stopped", stopped + 1);
   await c.close();
 }, 20_000);
 
 test("closing stdin ends the process, and stops what's running", async () => {
   const c = await client();
-  const { stopped } = await counts(c);
-  await c.close();
+  const { calls, stopped } = await counts(c);
   const proc = Bun.spawn(["bun", here("./bridge.ts"), JSON.stringify(identity)], { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: { ...process.env, ...envHome } });
   const send = (message: object) => (proc.stdin.write(`${JSON.stringify(message)}\n`), proc.stdin.flush());
   send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "c", version: "1" } } });
@@ -117,13 +122,11 @@ test("closing stdin ends the process, and stops what's running", async () => {
   expect(new TextDecoder().decode((await reader.read()).value)).toContain("2025-11-25");
   send({ jsonrpc: "2.0", method: "notifications/initialized" });
   send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "slow", arguments: {} } });
-  await Bun.sleep(200);
+  await waitForCount(c, "calls", calls + 1);
   proc.stdin.end();
   expect(await proc.exited).toBe(0);
-  const other = await client();
-  for (let i = 0; i < 40 && (await counts(other)).stopped === stopped; i++) await Bun.sleep(50);
-  expect((await counts(other)).stopped).toBe(stopped + 1);
-  await other.close();
+  await waitForCount(c, "stopped", stopped + 1);
+  await c.close();
 }, 20_000);
 
 test("a proxy in the environment isn't used to reach the app", async () => {
