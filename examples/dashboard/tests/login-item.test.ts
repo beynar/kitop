@@ -2,7 +2,7 @@
 // `vite dev`, where it isn't available. Turning it on for real (a system notification, an entry in the
 // user's Login Items) isn't part of the suite: KITOP_TEST_LOGIN_ITEM=1 runs it.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { launch, type AppHandle } from '@kitop/shell/test';
+import { launch, type AppHandle } from 'kitop/test';
 
 const off = { available: false, enabled: false, requiresApproval: false, launchedAtLogin: false };
 

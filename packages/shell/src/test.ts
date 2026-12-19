@@ -1,7 +1,7 @@
 // End-to-end testing of a real kitop app (built .app or `vite dev`),
 // in the real WKWebView window, from `bun test`:
 //
-//   import { launch } from '@kitop/shell/test';
+//   import { launch } from 'kitop/test';
 //   import { test, expect, afterAll } from 'bun:test';
 //   const app = await launch({ app: '.desktop/dist/Notes.app' });     // or launch({ dev: true })
 //   afterAll(() => app.close());

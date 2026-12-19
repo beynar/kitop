@@ -3,7 +3,7 @@
 // app's pages connect. Bun's ServerWebSocket: send, subscribe / publish to topics, close.
 //
 //   // src/websocket.ts
-//   import { defineWebSocket } from '@kitop/shell/websocket';
+//   import { defineWebSocket } from 'kitop/websocket';
 //   export default defineWebSocket({
 //     path: '/ws',
 //     open(ws) { ws.subscribe('chat'); },

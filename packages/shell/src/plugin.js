@@ -1,4 +1,4 @@
-// What `@kitop/shell/vite` loads, next to SvelteKit's own plugin. It's plain JavaScript that imports
+// What `kitop/vite` loads, next to SvelteKit's own plugin. It's plain JavaScript that imports
 // nothing of the shell until a desktop target asks for it, so a website's build also runs on Node,
 // where the shell's TypeScript in node_modules wouldn't load.
 //
@@ -22,7 +22,7 @@ function websiteHost() {
     config: () => ({
       server: { fs: { allow: [shellRoot] } },
       // Installed, the package is TypeScript and runes sources the dep optimizer can't read, should a page import it.
-      ...(/[\\/]node_modules[\\/]/.test(shellRoot) ? { optimizeDeps: { exclude: ["@kitop/shell"] } } : {}),
+      ...(/[\\/]node_modules[\\/]/.test(shellRoot) ? { optimizeDeps: { exclude: ["kitop"] } } : {}),
     }),
     transform(code, id) {
       if (/@sveltejs[\\/]kit[\\/]src[\\/]runtime[\\/](client[\\/]client|server[\\/]index)\.js/.test(id)) return { code: `import ${JSON.stringify(file)};\n${code}`, map: null };

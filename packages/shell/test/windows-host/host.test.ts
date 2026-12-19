@@ -39,10 +39,10 @@ describe.if(process.platform === "win32" && !!process.env.CI)("on a Windows host
     const { version } = JSON.parse(readFileSync(join(shellRoot, "package.json"), "utf8"));
     mkdirSync(join(T, "cli"));
     write("package.json", '{ "name": "cli", "private": true }', join(T, "cli"));
-    expect(run(["bun", "add", join(T, `kitop-shell-${version}.tgz`).replaceAll("\\", "/")], { cwd: join(T, "cli") }).code).toBe(0);
+    expect(run(["bun", "add", join(T, `kitop-${version}.tgz`).replaceAll("\\", "/")], { cwd: join(T, "cli") }).code).toBe(0);
     expect(run(["bunx", "kitop", "create", project], { cwd: join(T, "cli") }).code).toBe(0);
-    cpSync(join(T, `kitop-shell-${version}.tgz`), join(project, "kitop-shell.tgz"));
-    edit("package.json", (s) => s.replace(`"@kitop/shell": "${version}"`, '"@kitop/shell": "file:./kitop-shell.tgz"'));
+    cpSync(join(T, `kitop-${version}.tgz`), join(project, "kitop.tgz"));
+    edit("package.json", (s) => s.replace(`"kitop": "${version}"`, '"kitop": "file:./kitop.tgz"'));
     const install = run(["bun", "install"]);
     expect(install.code).toBe(0);
     // A website too, each side with its own files.
@@ -172,7 +172,7 @@ describe.if(process.platform === "win32" && !!process.env.CI)("on a Windows host
   test("links, without the privilege: the build says Developer Mode, and a project with no .desktop file needs none", () => {
     const script = join(import.meta.dir, "plain-user.ps1");
     const bun = process.execPath;
-    const kitop = join(project, "node_modules/@kitop/shell/bin/kitop.ts");
+    const kitop = join(project, "node_modules/kitop/bin/kitop.ts");
     const asUser = (cwd: string) => run(["pwsh", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Bun", bun, "-Dir", T, "-Cwd", cwd, "-Kitop", kitop], { cwd: T });
     rmSync(join(project, ".desktop"), { recursive: true, force: true });
     const r = asUser(project);

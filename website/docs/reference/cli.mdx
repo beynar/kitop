@@ -7,17 +7,17 @@ description: The kitop command and the Vite commands that drive development and 
 bunx kitop <create|init|doctor|icon|add|preflight|keygen|release>
 ```
 
-`bunx kitop` runs the command of the `@kitop/shell` installed in your project. `create` has no project yet, so it names the package.
+`bunx kitop` runs the CLI installed in your project. Outside a project it downloads [kitop from npm](https://www.npmjs.com/package/kitop).
 
 ## create
 
 ```sh
-bunx -p @kitop/shell kitop create <directory>
+bunx kitop create <directory>
 ```
 
 Scaffolds a new desktop app in an empty directory: `package.json` (with `dev`, `build` and `test` scripts), `vite.config.ts`, `desktop.config.ts`, `tsconfig.json`, a SvelteKit page using a remote function, a Swift plugin sample (`native/Hello.swift`) and a test (`tests/app.test.ts`). Then `cd <directory> && bun install && bun run dev`.
 
-`package.json` pins `@kitop/shell` to exactly the version that ran the command, and asks for the versions of SvelteKit, the adapter and Svelte that version requires ([Versions](/reference/versioning)). The Swift sample and its test only apply on macOS.
+`package.json` pins `kitop` to exactly the version that ran the command, and asks for the versions of SvelteKit, the adapter and Svelte that version requires ([Versions](/reference/versioning)). The Swift sample and its test only apply on macOS.
 
 ## init
 

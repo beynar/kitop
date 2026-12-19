@@ -96,7 +96,7 @@ A server job record contains `id`, `name`, `state`, `progress` (0 to 1), `messag
 | `ctx.signal` | Aborted when the child receives a cancellation message. App quit kills running jobs without first sending that message. |
 | `ctx.id` | The job id |
 
-The default export can be synchronous or asynchronous. `HostJob` is supplied by the app's host declarations; `JobFunction` and `JobContext` are also available as type imports from `@kitop/shell/server`. An undefined result is sent as `null`. Stdout and stderr are captured alongside `ctx.log` output. The server retains up to 200 log entries per job; list/page snapshots include the last 20, and persisted history includes the last 50.
+The default export can be synchronous or asynchronous. `HostJob` is supplied by the app's host declarations; `JobFunction` and `JobContext` are also available as type imports from `kitop/server`. An undefined result is sent as `null`. Stdout and stderr are captured alongside `ctx.log` output. The server retains up to 200 log entries per job; list/page snapshots include the last 20, and persisted history includes the last 50.
 
 ## Threads and processes
 

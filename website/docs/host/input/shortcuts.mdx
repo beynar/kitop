@@ -153,7 +153,7 @@ This has run in a real Wayland session on a headless compositor, against a stand
 Register once in server startup so a page reload does not attempt a duplicate registration. The callback filters its id before showing the main window.
 
 ```ts src/hooks.server.ts
-import { onDesktopReady } from '@kitop/shell/server';
+import { onDesktopReady } from 'kitop/server';
 
 onDesktopReady(async () => {
   host.shortcuts.onPressed(async ({ id }) => {

@@ -6,7 +6,7 @@
 	"scripts": {
 		"dev": "bunx --bun vite dev",
 		"build": "bunx --bun vite build",
-		"prepare": "svelte-kit sync || echo ''",
+		"prepare": "bunx --bun svelte-kit sync",
 		"test": "bun test --timeout 60000 tests/",
 		"test:dev": "DESKTOP_TEST_DEV=1 bun test --timeout 120000 tests/"
 	},
@@ -20,7 +20,7 @@
 		"vite": "^8.1.5"
 	},
 	"dependencies": {
-		"@kitop/shell": "link:../../packages/shell"
+		"kitop": "link:../../packages/shell"
 	},
 	"imports": {
 		"#lib": "./src/lib/index.js",

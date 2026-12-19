@@ -9,7 +9,7 @@ Your SvelteKit app stays a website and becomes a desktop app as well, from the s
 
 ```diff vite.config.ts
  import { sveltekit } from '@sveltejs/kit/vite';
-+import { desktop } from '@kitop/shell/vite';
++import { desktop } from 'kitop/vite';
  import { defineConfig } from 'vite';
 
  export default defineConfig({
@@ -35,15 +35,6 @@ The steps below make that change for you, then get the app running and built.
 - **[Bun](https://bun.sh) 1.4 or newer.** You don't need to move your project to it, but the app's server code will run on it.
 - **On macOS,** the Xcode command line tools (`xcode-select --install`). **On Linux or Windows,** see [Distribution](/shipping/distribution).
 - **Your project committed in git,** so you can read what changes.
-- **The package itself.** `@kitop/shell` isn't on npm yet. Until it is, build it from [the repository](https://github.com/beynar/kitop):
-
-  ```sh
-  git clone https://github.com/beynar/kitop
-  cd kitop/packages/shell
-  bun install && bun pm pack --destination /tmp
-  ```
-
-  Then, in the first step below, name the file it wrote (`/tmp/kitop-shell-<version>.tgz`) in place of `@kitop/shell`.
 
 ## Convert it
 
@@ -52,7 +43,7 @@ The steps below make that change for you, then get the app running and built.
     From your project's folder:
 
     ```sh
-    bun add -d @kitop/shell @sveltejs/adapter-bun@1.0.0-next.2 @types/bun
+    bun add -d kitop @sveltejs/adapter-bun@1.0.0-next.2 @types/bun
     ```
 
     `adapter-bun` builds the desktop app, and yours keeps building the website. Name its version: the framework needs exactly this one. `@types/bun` keeps `svelte-check` and `tsc` working, since your config now loads code that runs on Bun.
@@ -78,7 +69,7 @@ The steps below make that change for you, then get the app running and built.
     Edit `desktop.config.ts`:
 
     ```ts desktop.config.ts
-    import { defineConfig } from '@kitop/shell/config';
+    import { defineConfig } from 'kitop/config';
 
     export default defineConfig({
       appName: 'My Site',
@@ -182,7 +173,7 @@ bridge: { allow: ['window.setTitle'] },
 
 ## Differences between the website and the app
 
-Most code can stay the same. For what can't, there are three tools, all decided at build time, so what belongs to one side stays out of the other's bundle. `isDesktop()` from `@kitop/shell/server` is decided while the code runs: an `import` at the top of that file still reaches the website.
+Most code can stay the same. For what can't, there are three tools, all decided at build time, so what belongs to one side stays out of the other's bundle. `isDesktop()` from `kitop/server` is decided while the code runs: an `import` at the top of that file still reaches the website.
 
 **A file for the desktop.** Add `.desktop` before the extension of a route file, and it takes its place in the app. The website doesn't see it. Alone, it's a route only the app has.
 

@@ -1,7 +1,7 @@
 import { command, query } from '$app/server';
-import { desktop, isDesktop, loadAddon } from '@kitop/shell/server';
+import { desktop, isDesktop, loadAddon } from 'kitop/server';
 import { getDb } from '#lib/server/db.ts';
-import { native } from '@kitop/shell/native';
+import { native } from 'kitop/native';
 
 export const shellInfo = query(async () =>
 	isDesktop()

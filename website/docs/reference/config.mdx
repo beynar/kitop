@@ -4,7 +4,7 @@ description: Every option of desktop.config.ts.
 ---
 
 ```ts desktop.config.ts
-import { defineConfig } from '@kitop/shell/config';
+import { defineConfig } from 'kitop/config';
 
 export default defineConfig({ appName: 'Notes', identifier: 'com.example.notes' });
 ```
@@ -37,7 +37,7 @@ export default defineConfig({ appName: 'Notes', identifier: 'com.example.notes' 
     push: { type: "PushConfig", description: "APNs or your own push server." },
     native: { type: "string | false", default: '"native" if the folder exists', description: "Native sources directory, relative to the project. Swift, Objective-C, C, C++, Rust crates and Go modules; see Native code. `false` disables discovery." },
     addons: { type: "Record<string, string>", description: "Prebuilt Node-API addons (`.node`) to ship; sources in `native/addons/` compile automatically. See [Native code](/native) for platform support." },
-    sidecars: { type: "Record<string, string | Partial<Record<'macos' | 'linux' | 'windows', string>>>", description: "Executables shipped with the app, started from server code with `host.sidecar(name)` (or `sidecar(name)` imported from `@kitop/shell/server`). Paths are relative to the project; an omitted platform ships no executable for that entry." },
+    sidecars: { type: "Record<string, string | Partial<Record<'macos' | 'linux' | 'windows', string>>>", description: "Executables shipped with the app, started from server code with `host.sidecar(name)` (or `sidecar(name)` imported from `kitop/server`). Paths are relative to the project; an omitted platform ships no executable for that entry." },
     bridge: { type: "{ allow?: string[] }", description: "Page-to-native bridge policy; see below." },
     plist: { type: "Record<string, unknown>", description: "Extra Info.plist keys." },
     update: { type: "UpdateConfig & { privateKey?: string; baseUrl?: string }", description: "Signed self-update feed. See [Self-update](/shipping/self-update)." },

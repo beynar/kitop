@@ -1,4 +1,4 @@
-import { defineConfig } from '@kitop/shell/config';
+import { defineConfig } from 'kitop/config';
 
 // A launcher: no Dock icon, no window, an icon in the menu bar, and a search panel on ⌃⌥Space.
 export default defineConfig({

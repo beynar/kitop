@@ -19,17 +19,17 @@ An app needs these versions. `create` writes them for you; an existing app insta
   <Tab title="New project">
 
 ```sh
-bunx -p @kitop/shell kitop create my-app
+bunx kitop create my-app
 cd my-app && bun install && bun run dev
 ```
 
-`create` needs an empty or missing directory. It writes a SvelteKit app with a remote function, `desktop.config.ts`, a Swift plugin sample and a test, with `@kitop/shell` pinned to the version that ran it ([Versions](/reference/versioning)).
+`create` needs an empty or missing directory. It writes a SvelteKit app with a remote function, `desktop.config.ts`, a Swift plugin sample and a test, with `kitop` pinned to the version that ran it ([Versions](/reference/versioning)).
 
   </Tab>
   <Tab title="Existing SvelteKit app">
 
 ```sh
-bun add -d @kitop/shell @sveltejs/adapter-bun@1.0.0-next.2 @types/bun
+bun add -d kitop @sveltejs/adapter-bun@1.0.0-next.2 @types/bun
 bunx kitop init
 bun run dev
 ```

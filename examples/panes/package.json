@@ -7,7 +7,7 @@
 		"dev": "bunx --bun vite dev",
 		"build": "bunx --bun vite build",
 		"test": "bun test --timeout 60000 tests/",
-		"prepare": "svelte-kit sync || echo ''"
+		"prepare": "bunx --bun svelte-kit sync"
 	},
 	"devDependencies": {
 		"@sveltejs/adapter-bun": "1.0.0-next.2",
@@ -19,7 +19,7 @@
 		"vite": "^8.1.5"
 	},
 	"dependencies": {
-		"@kitop/shell": "link:../../packages/shell"
+		"kitop": "link:../../packages/shell"
 	},
 	"imports": {
 		"#lib/*": "./src/lib/*"

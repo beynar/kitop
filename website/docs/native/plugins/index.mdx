@@ -18,7 +18,7 @@ Swift, Objective-C and C/C++ plugins are plain files under `native/`. Each langu
 Every command is named `service.op`. Call it from a page or server code:
 
 ```ts
-import { native } from '@kitop/shell/native';
+import { native } from 'kitop/native';
 
 const stats = await native.text.stats({ text: 'Hello from the app' });
 const again = await host.native.text.stats({ text: 'Another call' }); // same object
@@ -77,7 +77,7 @@ Events emitted during plugin setup fire before pages load and the server is list
 Page calls go through the same bridge policy as built-in operations:
 
 ```ts desktop.config.ts
-import { defineConfig } from '@kitop/shell/config';
+import { defineConfig } from 'kitop/config';
 
 export default defineConfig({
   appName: 'Example',

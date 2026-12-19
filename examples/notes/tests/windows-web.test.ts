@@ -8,7 +8,7 @@ import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { join, resolve } from 'node:path';
 import { createServer as createTlsServer } from 'node:tls';
-import { launch, type AppHandle } from '@kitop/shell/test';
+import { launch, type AppHandle } from 'kitop/test';
 import { APP, driver, fileDrag, log, ps, stopLeftovers, tmp, win } from './windows-input.ts';
 
 // A self-signed certificate of the Linux suite: its fingerprint is what the challenge must report.

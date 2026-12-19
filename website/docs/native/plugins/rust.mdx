@@ -25,7 +25,7 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-kitop = { path = "../../node_modules/@kitop/shell/native/sdk/rust" }
+kitop = { path = "../../node_modules/kitop/native/sdk/rust" }
 serde = { version = "1", features = ["derive"] }
 ts-rs = "12"
 sha2 = "0.10"
@@ -85,8 +85,8 @@ plugin!(setup);
 After `vite dev` writes `native.checksum.rust` to `src/native.d.ts`, call it from a page or server code. A call with bad arguments rejects with `invalid_args`.
 
 ```ts
-import { native } from '@kitop/shell/native';
-import { onPlatform } from '@kitop/shell/platform';
+import { native } from 'kitop/native';
+import { onPlatform } from 'kitop/platform';
 
 const requestId = crypto.randomUUID();
 const off = onPlatform<{ requestId: string; bytes: number }>(

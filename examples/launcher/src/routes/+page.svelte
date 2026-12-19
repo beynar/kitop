@@ -1,6 +1,6 @@
 <script lang="ts">
-	import Popover from '@kitop/shell/platform/Popover.svelte';
-	import StatusItem from '@kitop/shell/platform/StatusItem.svelte';
+	import Popover from 'kitop/platform/Popover.svelte';
+	import StatusItem from 'kitop/platform/StatusItem.svelte';
 
 	let open = $state(false);
 </script>

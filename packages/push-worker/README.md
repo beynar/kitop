@@ -16,7 +16,7 @@ push: { server: 'https://kitop-push.<you>.workers.dev' }
 const target = await host.push.register()   // { provider: 'webpush', endpoint, keys } → your backend
 
 // your backend
-import { createPush } from '@kitop/shell/push';
+import { createPush } from 'kitop/push';
 const push = createPush({ webpush: { publicKey, privateKey, subject: 'mailto:ops@example.com' } });
 await push.send(target, { id: 'msg-42', title: 'Alice', body: 'Lunch?', url: '/chat/42' });
 ```
@@ -33,6 +33,6 @@ How it maps to Cloudflare:
   delivered only if the device is connected; VAPID-locked subscriptions reject other senders;
   unsubscribed endpoints answer 410 (`expired` for `createPush`).
 
-The same contract is implemented by `@kitop/shell/push-server` (Bun + SQLite) for
+The same contract is implemented by `kitop/push-server` (Bun + SQLite) for
 self-hosting anywhere else; `test/worker.test.ts` runs the shell's client and sender against
 this Worker in workerd (`bun run test`). Contract: `packages/shell/native/NOTIFICATIONS.md`.

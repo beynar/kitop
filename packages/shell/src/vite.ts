@@ -2,7 +2,7 @@
 //
 //   // vite.config.ts
 //   import { sveltekit } from '@sveltejs/kit/vite';
-//   import { desktop } from '@kitop/shell/vite';
+//   import { desktop } from 'kitop/vite';
 //   export default defineConfig({ plugins: [sveltekit({ adapter: adapter() }), desktop()] });
 //
 // With a desktop target (`kitop dev --mac`), this is the shell: its adapter in place of the project's,
@@ -122,7 +122,7 @@ function hydrationMarker(permissionsConfig: Record<string, string>, notification
       // Installed, the package is TypeScript and runes sources the dep optimizer can't read (.svelte.ts).
       // Not a link: Vite doesn't prebundle one, and excluding it would hide its dependencies from the
       // scan, to be found late, when a page reloads for them.
-      ...(/[\\/]node_modules[\\/]/.test(shellRoot) ? { optimizeDeps: { exclude: ["@kitop/shell"] } } : {}),
+      ...(/[\\/]node_modules[\\/]/.test(shellRoot) ? { optimizeDeps: { exclude: ["kitop"] } } : {}),
       define: {
         __KITOP_PERMISSIONS__: JSON.stringify(permissionsConfig),
         __KITOP_NOTIFICATIONS__: JSON.stringify(notificationsConfig),

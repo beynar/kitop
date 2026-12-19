@@ -1482,7 +1482,7 @@ class EventsNamespace extends PlatformNamespace {
 export const events = new EventsNamespace();
 
 // ── background jobs ─────────────────────────────────────────────────
-// Mirrors `jobs` from '@kitop/shell/server' (src/jobs/*.ts run in their own
+// Mirrors `jobs` from 'kitop/server' (src/jobs/*.ts run in their own
 // processes): the server broadcasts snapshots on the `jobs` channel.
 
 export interface JobView {

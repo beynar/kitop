@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, describe, expect } from 'bun:test';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { launch, type AppHandle } from '@kitop/shell/test';
+import { launch, type AppHandle } from 'kitop/test';
 import { APP, driver, log, ps, stopLeftovers, tmp, win } from './windows-input.ts';
 
 const policyTest = readFileSync(resolve(import.meta.dir, '../../../packages/shell/test/platform/linux-web-policy.ts'), 'utf8');

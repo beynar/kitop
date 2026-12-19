@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import StatusItem from '@kitop/shell/platform/StatusItem.svelte';
+	import StatusItem from 'kitop/platform/StatusItem.svelte';
 	import { windowSize } from '#lib/geometry.ts';
 
 	// The main page stays hidden (window: false). It makes the island's window over the notch and owns

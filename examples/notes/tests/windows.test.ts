@@ -15,7 +15,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { launch, type AppHandle } from '@kitop/shell/test';
+import { launch, type AppHandle } from 'kitop/test';
 import { toastActivatorClsid } from '../../../packages/shell/src/build/package-windows.ts';
 import { APP, driver, log, pngDataUrl, ps, stopLeftovers, tmp, win, within } from './windows-input.ts';
 

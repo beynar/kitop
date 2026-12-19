@@ -1623,7 +1623,7 @@ export function onBroadcast<T = unknown>(
 }
 
 // ── native modules ──────────────────────────────────────────────────
-// The app's own native commands: `native` from '@kitop/shell/native' (also host.native).
+// The app's own native commands: `native` from 'kitop/native' (also host.native).
 
 // ── webview ─────────────────────────────────────────────────────────
 // Features of windows, popovers and embedded views. Every op targets, in order:

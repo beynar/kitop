@@ -2,7 +2,7 @@
 // `bun run test` / `bun run test:dev` (same tests against `vite dev`). App startup needs
 // more than bun's default 5 s per hook, hence `--timeout` in the scripts.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { launch, type AppHandle } from '@kitop/shell/test';
+import { launch, type AppHandle } from 'kitop/test';
 
 let app: AppHandle;
 beforeAll(async () => {
@@ -72,7 +72,7 @@ test('native Rust and Go plugins: typed commands, errors, events, a panic-free r
 	expect(await app.platform('hello', 'rust', { name: 'Ada' })).toEqual({ message: 'Hello Ada from Rust' });
 	expect(await app.platform('hello', 'go', { name: 'Ada' })).toEqual({ message: 'Hello Ada from Go' });
 	expect(await app.platform('text', 'stats', { text: 'one two\nthree' })).toEqual({ words: 3, lines: 2, longest: 'three' });
-	// The page's own way in: host.native (also `native` from '@kitop/shell/native').
+	// The page's own way in: host.native (also `native` from 'kitop/native').
 	expect(await app.eval(`host.native.hello.go({ name: 'page' })`)).toEqual({ message: 'Hello page from Go' });
 	expect(await app.eval(`host.native.greeter.add({ a: 20, b: 22 })`)).toBe(42);
 	for (const op of ['rust', 'go'])
@@ -368,8 +368,8 @@ test('notifications: dedupe by id, schedule, lists, deep link on click, actions/
 });
 
 test('self-hosted push (push.server): register, end-to-end encrypted delivery, dedupe by id, tap deep-links', async () => {
-	const { servePush } = await import('@kitop/shell/push-server');
-	const { createPush, generateVapidKeys } = await import('@kitop/shell/push');
+	const { servePush } = await import('kitop/push-server');
+	const { createPush, generateVapidKeys } = await import('kitop/push');
 	const server = servePush({ port: 47123, hostname: '127.0.0.1' });
 	try {
 		await app.eval(`(window.__pm = [], host.push.on('message', (m) => window.__pm.push(m)), true)`);
@@ -400,8 +400,8 @@ test('self-hosted push (push.server): register, end-to-end encrypted delivery, d
 
 test('quitOnLastWindowClosed: false — closing the last window hides it; the app and its push connection live on; a click shows it and deep-links', async () => {
 	if (process.env.DESKTOP_TEST_DEV) return; // vite dev owns the window lifecycle
-	const { servePush } = await import('@kitop/shell/push-server');
-	const { createPush, generateVapidKeys } = await import('@kitop/shell/push');
+	const { servePush } = await import('kitop/push-server');
+	const { createPush, generateVapidKeys } = await import('kitop/push');
 	const server = servePush({ port: 47123, hostname: '127.0.0.1' });
 	try {
 		const target = await app.eval<never>('host.push.register()');

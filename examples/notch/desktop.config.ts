@@ -1,4 +1,4 @@
-import { defineConfig } from '@kitop/shell/config';
+import { defineConfig } from 'kitop/config';
 
 // A view that grows out of the notch while it listens, its waves following the microphone.
 export default defineConfig({

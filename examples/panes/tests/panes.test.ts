@@ -1,7 +1,7 @@
 // <WindowTabs split> in the built app: each tab in its own process, panes made and resized, tabs
 // moved between them without their page reloading, the layout back at the next launch.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { launch, type AppHandle } from '@kitop/shell/test';
+import { launch, type AppHandle } from 'kitop/test';
 
 type Box = { x: number; y: number; width: number; height: number };
 let app: AppHandle;

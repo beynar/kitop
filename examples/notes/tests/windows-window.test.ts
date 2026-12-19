@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, describe, expect } from 'bun:test';
 import { join } from 'node:path';
 import { writeFileSync } from 'node:fs';
-import { launch, type AppHandle } from '@kitop/shell/test';
+import { launch, type AppHandle } from 'kitop/test';
 import { APP, driver, log, ps, stopLeftovers, tmp, win } from './windows-input.ts';
 
 const TITLE = 'E2E window ops';

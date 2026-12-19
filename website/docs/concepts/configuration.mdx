@@ -9,7 +9,7 @@ Two files make a SvelteKit project a desktop app: the Vite plugin and `desktop.c
 
 ```ts vite.config.ts
 import { sveltekit } from '@sveltejs/kit/vite';
-import { desktop } from '@kitop/shell/vite';
+import { desktop } from 'kitop/vite';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
@@ -33,7 +33,7 @@ The plugin also installs the [`host` global](/host) in page and server code and 
 ## desktop.config.ts
 
 ```ts desktop.config.ts
-import { defineConfig } from '@kitop/shell/config';
+import { defineConfig } from 'kitop/config';
 
 export default defineConfig({
   appName: 'Svelte Notes',

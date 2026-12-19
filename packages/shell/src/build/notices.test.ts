@@ -47,7 +47,7 @@ test("the notices: Bun and what it links, kitop, the native libraries, then each
   expect(text).toContain("the WebView2 runtime, part of Windows or installed with it: it isn't in the app");
   expect(text).toContain("Bun 1.5.0, the runtime in the executable");
   expect(text).toContain("statically links JavaScriptCore");
-  expect(text).toContain("@kitop/shell");
+  expect(text).toContain(`kitop ${require("../../package.json").version}, the framework (MIT)`);
   expect(text).toContain("Niels Lohmann");
   expect(text).toContain("Microsoft WebView2 SDK headers");
   expect(text).not.toContain("webview/webview");

@@ -6,7 +6,7 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { launch } from '@kitop/shell/test';
+import { launch } from 'kitop/test';
 
 const dir = mkdtempSync(join(tmpdir(), 'kit-release-'));
 const marker = join(dir, 'ran');

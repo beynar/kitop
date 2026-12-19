@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { test } from 'bun:test';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { AppHandle } from '@kitop/shell/test';
+import type { AppHandle } from 'kitop/test';
 
 export const APP = resolve(process.env.WINDOWS_APP ?? '.desktop/dist/Svelte Notes-windows-x64');
 export const tmp = process.platform === 'win32' ? mkdtempSync(join(tmpdir(), 'sd-win-')) : '';

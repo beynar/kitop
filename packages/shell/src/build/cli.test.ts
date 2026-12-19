@@ -56,7 +56,7 @@ describe("kitop create", () => {
   };
 
   test("pins the version it was shipped with", () => {
-    expect(scaffold().devDependencies["@kitop/shell"]).toBe(shell.version);
+    expect(scaffold().devDependencies["kitop"]).toBe(shell.version);
   });
 
   test("asks for what the package's peers ask for", () => {

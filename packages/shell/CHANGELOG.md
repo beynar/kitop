@@ -1,10 +1,10 @@
 # Changelog
 
-Every release of `@kitop/shell`. The [versioning policy](https://kitop.beynar.workers.dev/reference/versioning) says what each kind of release may change.
+Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.dev/reference/versioning) says what each kind of release may change.
 
 ## 0.1.0
 
-The first version made to be installed as a package.
+The first npm release. Install `kitop` and import its subpaths directly, for example `kitop/vite`, `kitop/config` and `kitop/test`. Run `bunx kitop create my-app` to start a project. The platform components now export their TypeScript declarations.
 
 ### Breaking
 
@@ -20,7 +20,7 @@ These were made before there was a version to bump. They're listed for anyone wh
 
 | Before | After |
 | --- | --- |
-| `@svelte-desktop/*` | `@kitop/*` |
+| `@svelte-desktop/shell` | `kitop` |
 | the `svelte-desktop` command | `kitop` |
 | `SVELTE_DESKTOP_*` variables | `KITOP_*` |
 | the Python package `svelte_desktop` | `kitop` |
@@ -117,7 +117,7 @@ The native headers are `kitop.h` for the C ABI, `KitopObjC.h` and `KitopObjC.m` 
 - `release merge` and `make-manifest` take `--expires-in-days`: after that date, clients refuse the manifest.
 - A project can be a website and a desktop app. With `desktop()` next to `sveltekit({ adapter: adapter() })`, `kitop dev` and `kitop build` are the website, on your adapter, and `--mac`, `--windows` or `--linux` make them the desktop app. `kitop init` now sets a project up this way, and `desktop({ website: false })` is a desktop app only.
 - The package is ready to publish: `files`, `exports` with `types` and `svelte` conditions, `engines`, `repository`, `publishConfig`, and `bun run check:package`, which fails if the package is incomplete. It stays `private` for now.
-- `kitop create` pins `@kitop/shell` to the version that ran it, and takes the required versions of SvelteKit, the adapter and Svelte from the package.
+- `kitop create` pins `kitop` to the version that ran it, and takes the required versions of SvelteKit, the adapter and Svelte from the package.
 - `kitop doctor` checks the installed versions of SvelteKit, the adapter and Svelte against the ones required.
 - Linux: the cancellable quit. `host.app.onQuitRequested` can veto a quit from the API, a signal, the menu or the last window closing; `onBeforeQuit` and `onWillQuit` are awaited, each within 10 seconds, with `quitCancelled` and `quitTimedOut`.
 - Linux: `app.metrics`, real numbers from `/proc` for the app and what it started. No `windowId`.

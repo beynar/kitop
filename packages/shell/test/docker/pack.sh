@@ -14,21 +14,25 @@ T=$(mktemp -d)
 mkdir "$T/shell"
 (cd "$src" && tar -cf - --exclude=node_modules --exclude=native/build --exclude=test/docker/results .) | tar -xf - -C "$T/shell"
 step() { echo "── $1"; }
+quiet() { "$@" >"$T/out.log" 2>&1 || { tail -40 "$T/out.log"; return 1; }; }
 
 step "bun pm pack"
 (cd "$T/shell" && bun pm pack --destination "$T" --quiet >/dev/null && bun scripts/check-package.ts)
 version=$(bun -p "require('$T/shell/package.json').version")
-tgz=$T/kitop-shell-$version.tgz
+tgz=$T/kitop-$version.tgz
 
-# No credentials in the image and --dry-run uploads nothing; the token only gets it past the login
-# check. This is `private` doing its job, then the one line between the package and a release.
-step "publishing: refused while private, ready without that line"
+# Exercise npm's lifecycle and install the tarball from the publisher itself.
+step "npm publish --dry-run, then npm pack"
 cd "$T/shell"
-out=$(NPM_CONFIG_TOKEN=unused bun publish --dry-run 2>&1) && { echo "bun publish accepted a private package"; exit 1; }
-case "$out" in *private*) ;; *) echo "bun publish refused for another reason: $out"; exit 1 ;; esac
-sed -i '/"private": true,/d' package.json
-out=$(NPM_CONFIG_TOKEN=unused bun publish --dry-run 2>&1) || { echo "$out"; exit 1; }
+test -s "$tgz"
+# An already published version would fail even a dry run. Test the lifecycle without the registry.
+out=$(PATH=/opt/node/bin:$PATH npm publish --dry-run --offline --cache "$T/cache" --tag latest --access public 2>&1) || { echo "$out"; exit 1; }
+echo "$out" | grep -Fq "kitop@$version is complete." || { echo "$out"; exit 1; }
 echo "$out" | tail -2
+mkdir "$T/npm"
+PATH=/opt/node/bin:$PATH npm pack --ignore-scripts --silent --pack-destination "$T/npm"
+tgz=$T/npm/kitop-$version.tgz
+test -s "$tgz"
 cd "$T"
 rm -rf "$T/shell"
 
@@ -36,17 +40,17 @@ step "kitop create, from the installed tarball"
 mkdir "$T/cli"
 cd "$T/cli"
 echo '{ "name": "cli", "private": true }' > package.json
-bun add "$tgz" >/dev/null 2>&1
+quiet bun add "$tgz"
 bunx kitop create "$T/hello"
 cd "$T/hello"
-grep -q "\"@kitop/shell\": \"$version\"" package.json || { echo "create did not pin @kitop/shell to $version:"; cat package.json; exit 1; }
+grep -q "\"kitop\": \"$version\"" package.json || { echo "create did not pin kitop to $version:"; cat package.json; exit 1; }
 
 step "bun install (the tarball in place of the version it pinned)"
-sed -i "s|\"@kitop/shell\": \"$version\"|\"@kitop/shell\": \"file:$tgz\"|" package.json
+sed -i "s|\"kitop\": \"$version\"|\"kitop\": \"file:$tgz\"|" package.json
 cp -R "$src/test/docker/pack-app/." .
-bun install 2>&1 | tail -1
-[ -d node_modules/@kitop/shell ] && [ ! -L node_modules/@kitop/shell ] || { echo "@kitop/shell is not installed as a package"; exit 1; }
-[ ! -e node_modules/@kitop/shell/native/build ] || { echo "the tarball ships native/build"; exit 1; }
+quiet bun install
+[ -d node_modules/kitop ] && [ ! -L node_modules/kitop ] || { echo "kitop is not installed as a package"; exit 1; }
+[ ! -e node_modules/kitop/native/build ] || { echo "the tarball ships native/build"; exit 1; }
 
 step "kitop doctor"
 bunx kitop doctor
@@ -55,16 +59,16 @@ bunx kitop doctor
 # any error here lands on every consumer. Through every entry point, not just what the sample uses.
 step "types, through every export"
 bun -e "
-  const { exports } = await Bun.file('node_modules/@kitop/shell/package.json').json();
+  const { exports } = await Bun.file('node_modules/kitop/package.json').json();
   const entries = Object.keys(exports).filter((k) => k !== './package.json' && !k.endsWith('.js'));
-  await Bun.write('src/all-exports.ts', entries.map((k) => 'import \'@kitop/shell' + k.slice(1) + '\';').join('\n') + '\n');
+  await Bun.write('src/all-exports.ts', entries.map((k) => 'import \'kitop' + k.slice(1) + '\';').join('\n') + '\n');
 "
 bunx tsc --noEmit
 rm src/all-exports.ts
 
 step "vite build (libshell compiled from the installed sources)"
-bunx --bun vite build 2>&1 | grep -E " error|✓ /" | tail -1
-[ -f node_modules/@kitop/shell/native/build/linux-*/libshell.so ] || { echo "libshell was not built from the installed package"; exit 1; }
+quiet bunx --bun vite build
+[ -f node_modules/kitop/native/build/linux-*/libshell.so ] || { echo "libshell was not built from the installed package"; exit 1; }
 
 step "the built app"
 bun test --timeout 60000 tests/
@@ -122,7 +126,7 @@ export const handle = async ({ event, resolve }) => {
   return response;
 };
 PAGE
-bunx kitop build 2>&1 | grep -vE "gzip|^\s*$" | tail -3 | cut -c1-120
+quiet bunx kitop build
 [ -d site/server ] || { echo "the project's adapter didn't build the website"; exit 1; }
 [ ! -e .desktop/dist ] || { echo "the website's build packaged a desktop app"; exit 1; }
 for marker in SIDE_DESKTOP_PAGE SIDE_DESKTOP_DEP SIDE_DESKTOP_HOOK SIDE_ONLY_DESKTOP SIDE_CONSTANT_DEP; do
@@ -140,12 +144,12 @@ kill "$dev" 2>/dev/null || true
 grep -q SIDE_ADDED_LATER added.html 2>/dev/null || { echo "a route added during dev didn't appear:"; cat added.html dev.log; exit 1; }
 grep -q "a website" where.html 2>/dev/null || { echo "the website's page didn't render:"; cat where.html dev.log; exit 1; }
 if bunx kitop dev --mac 2>/dev/null; then echo "kitop dev --mac ran on Linux"; exit 1; fi
-bunx kitop build --linux 2>&1 | grep -E " error|✓ /" | tail -1
+quiet bunx kitop build --linux
 ls .desktop/dist/*.tar.gz >/dev/null
 # With its own files, on the desktop: the real app, asked for real.
 cat > tests/sides.test.ts <<'TEST'
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { launch, type AppHandle } from '@kitop/shell/test';
+import { launch, type AppHandle } from 'kitop/test';
 
 let app: AppHandle;
 beforeAll(async () => (app = await launch()));
@@ -176,6 +180,7 @@ true
 
 # An app that exists already, converted with this tarball: its website on Node, its desktop app.
 cd /
+rm -rf "$T/hello" "$T/cli"
 sh "$src/test/docker/init.sh" "$tgz"
 
 rm -rf "$T"

@@ -1,7 +1,7 @@
 // A closed bridge list, as a real app has one (desktop.config.ts), on every OS: the list is enforced
 // natively, by code that's different on each. What a page can do, asked from the page.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { launch, type AppHandle } from '@kitop/shell/test';
+import { launch, type AppHandle } from 'kitop/test';
 
 let app: AppHandle;
 beforeAll(async () => {

@@ -35,7 +35,7 @@ export function addDesktopPlugin(src: string): string | null {
   const before = src.slice(lineStart, call.index);
   const plugin = before.trim() === "" ? `,\n${before}desktop()` : ", desktop()";
   const out = src.slice(0, end + 1) + plugin + src.slice(end + 1);
-  const line = "import { desktop } from '@kitop/shell/vite';";
+  const line = "import { desktop } from 'kitop/vite';";
   const kit = /import\s*\{\s*sveltekit\s*\}\s*from\s*['"]@sveltejs\/kit\/vite['"];?/.exec(out);
   return kit ? out.slice(0, kit.index + kit[0].length) + "\n" + line + out.slice(kit.index + kit[0].length) : `${line}\n${out}`;
 }
@@ -53,7 +53,7 @@ export function bridgeRules(src: string): string[] {
 /** `desktop.config.ts` for a project, with `bridge.allow` and what it's for. */
 export function desktopConfig(name: string, identifier: string, allow: string[], docs: string): string {
   const why = allow.length ? "\n\t// notifications.*: your pages use the web's Notification API, which the app shows as system notifications." : "";
-  return `import { defineConfig } from '@kitop/shell/config';
+  return `import { defineConfig } from 'kitop/config';
 
 export default defineConfig({
 	appName: ${JSON.stringify(name)},
@@ -70,7 +70,7 @@ export default defineConfig({
 
 /** A first test, so `test:desktop` has something to run in a project with no `tests` folder. */
 export const STARTER_TEST = `import { afterAll, beforeAll, test } from 'bun:test';
-import { launch, type AppHandle } from '@kitop/shell/test';
+import { launch, type AppHandle } from 'kitop/test';
 
 let app: AppHandle;
 beforeAll(async () => (app = await launch()));

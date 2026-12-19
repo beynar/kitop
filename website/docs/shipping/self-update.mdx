@@ -115,5 +115,5 @@ Applications that call `createUpdater()` directly own the timing of `rollbackIfN
 The install directory must be writable by the user: `/Applications` for an admin on macOS, a per-user location on Windows (the NSIS installer is per-user), a directory the user owns on [Linux](#linux). A translocated (quarantined) macOS app is refused.
 
 :::note
-For manual control (custom download UI, publishing from CI), the lower-level `createUpdater()` from `@kitop/shell/updater` and the `updater-cli.ts` script in the shell package (`keygen`, `sign`, `verify`, `pack`, `make-manifest`) are documented in the package's `src/updater/README.md`.
+For manual control (custom download UI, publishing from CI), the lower-level `createUpdater()` from `kitop/updater` and the `updater-cli.ts` script in the shell package (`keygen`, `sign`, `verify`, `pack`, `make-manifest`) are documented in the package's `src/updater/README.md`.
 :::

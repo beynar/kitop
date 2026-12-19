@@ -3,7 +3,7 @@
 // Run by e2e.sh from an example's directory, with A11Y_APP=panes or dashboard.
 // Automated checks find part of the problems: the rest is test/a11y-manual-plan.md.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { launch, type AppHandle } from '@kitop/shell/test';
+import { launch, type AppHandle } from 'kitop/test';
 
 const name = process.env.A11Y_APP ?? 'panes';
 const axeSource = await Bun.file(Bun.resolveSync('axe-core/axe.min.js', import.meta.dir)).text();

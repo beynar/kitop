@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import PopoverContent from '@kitop/shell/platform/PopoverContent.svelte';
+	import PopoverContent from 'kitop/platform/PopoverContent.svelte';
 	import { search } from '#lib/search.remote.ts';
 	import type { Hit } from '#lib/hit.ts';
 

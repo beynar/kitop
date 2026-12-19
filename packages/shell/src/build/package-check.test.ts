@@ -14,7 +14,7 @@ afterAll(() => copies.forEach((c) => rmSync(c, { recursive: true, force: true })
 async function problemsWith(change: (dir: string, pkg: any) => void): Promise<string[]> {
   const dir = mkdtempSync(join(tmpdir(), "kitop-package-"));
   copies.push(dir);
-  cpSync(shell, dir, { recursive: true, filter: (p) => !/^(node_modules|native\/build|bench|test)(\/|$)/.test(relative(shell, p)) });
+  cpSync(shell, dir, { recursive: true, filter: (p) => !/^(node_modules|native\/build|bench|test)(\/|$)/.test(relative(shell, p).replaceAll("\\", "/")) });
   const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
   change(dir, pkg);
   writeFileSync(join(dir, "package.json"), JSON.stringify(pkg, null, "\t"));
@@ -25,10 +25,13 @@ test("the package is complete", async () => {
   expect(await checkPackage(shell)).toEqual([]);
 });
 
-test("stays private, and that line alone stands between it and a publish", async () => {
+test("kitop is a public unscoped package with its own command", async () => {
   const pkg = JSON.parse(readFileSync(join(shell, "package.json"), "utf8"));
-  expect(pkg.private).toBe(true);
-  expect(await problemsWith((_, p) => delete p.private)).toEqual([]);
+  expect(pkg.name).toBe("kitop");
+  expect(pkg.private).toBeUndefined();
+  expect(pkg.bin.kitop).toBe("bin/kitop.ts");
+  expect(pkg.publishConfig.access).toBe("public");
+  expect(await problemsWith((_, p) => delete p.publishConfig)).toEqual([]);
 });
 
 describe("the docs say what the package requires", () => {
@@ -46,8 +49,8 @@ describe("the docs say what the package requires", () => {
     for (const page of ["quickstart.mdx", "concepts/adopting.mdx"]) expect(readFileSync(join(docs, page), "utf8")).toContain(`@sveltejs/adapter-bun@${adapter}`);
   });
 
-  test("create names the package: `bunx kitop` before a project is something else's", () => {
-    for (const page of new Bun.Glob("**/*.mdx").scanSync(docs)) expect(readFileSync(join(docs, page), "utf8")).not.toContain("bunx kitop create");
+  test("create uses the unscoped package's command", () => {
+    for (const page of ["quickstart.mdx", "reference/cli.mdx"]) expect(readFileSync(join(docs, page), "utf8")).toContain("bunx kitop create");
   });
 });
 
@@ -58,18 +61,23 @@ describe("an incomplete package fails", () => {
     ["a missing field", (_, p) => delete p.repository, 'no "repository"'],
     ["a version that isn't one", (_, p) => (p.version = "0.0.1"), "not a release version"],
     ["engines without Bun", (_, p) => (p.engines = {}), "engines.bun"],
-    ["unscoped access", (_, p) => (p.publishConfig = {}), "publishConfig.access"],
+    ["private package", (_, p) => (p.private = true), "prevents npm publication"],
+    ["the wrong package", (_, p) => (p.name = "kitop-other"), "expected the package name"],
+    ["restricted access", (_, p) => (p.publishConfig.access = "restricted"), "publishConfig.access"],
+    ["missing command", (_, p) => delete p.bin.kitop, "missing the \"kitop\" command"],
     ["no changelog entry for the version", (_, p) => (p.version = "9.9.9"), 'no "## 9.9.9" section'],
     ["an export to nowhere", (_, p) => (p.exports["./gone"] = { types: "./src/gone.ts", default: "./src/gone.ts" }), "./src/gone.ts isn't in the tarball"],
     ["a TypeScript export without types", (_, p) => (p.exports["."] = "./src/index.ts"), 'exports["."]: no "types"'],
     ["a .js export with a .d.ts left out", (_, p) => (p.exports["./adapter"] = { default: "./src/adapter.js" }), "src/adapter.d.ts exists"],
+    ["a Svelte component with a .d.ts left out", (_, p) => delete p.exports["./platform/MenuBar.svelte"].types, "src/platform/components/MenuBar.d.ts exists"],
     ["a Svelte component without the condition", (_, p) => (p.exports["./platform/MenuBar.svelte"] = { default: "./src/platform/components/MenuBar.svelte" }), 'exports["./platform/MenuBar.svelte"]: no "svelte"'],
     ["an entry leading to runes without the condition", (_, p) => (p.exports["./tabs"] = { types: "./src/tabs/index.ts", default: "./src/tabs/index.ts" }), 'exports["./tabs"]: no "svelte"'],
     ["types after default", (_, p) => (p.exports["."] = { default: "./src/index.ts", types: "./src/index.ts" }), '"types" must come first'],
     ["a bin without its shebang", (d) => writeFileSync(join(d, "bin/kitop.ts"), readFileSync(join(d, "bin/kitop.ts"), "utf8").replace(/^#!.*\n/, "")), "no bun shebang"],
     ["an undeclared dependency", (d) => writeFileSync(join(d, "src/leak.ts"), 'import "left-pad";\n'), "left-pad, which isn't a dependency"],
     ["an import of what isn't shipped", (d) => writeFileSync(join(d, "src/leak.ts"), 'import "../test/harness.ts";\n'), "../test/harness.ts, which isn't in the tarball"],
-    ["a self-import that isn't exported", (d) => writeFileSync(join(d, "src/leak.ts"), 'import "@kitop/shell/gone";\n'), "@kitop/shell/gone, which isn't exported"],
+    ["a self-import that isn't exported", (d) => writeFileSync(join(d, "src/leak.ts"), 'import "kitop/gone";\n'), "kitop/gone, which isn't exported"],
+    ["a similar name isn't a self-import", (d) => writeFileSync(join(d, "src/leak.ts"), 'import "kitop-tools/path";\n'), "kitop-tools/path, which isn't a dependency"],
     ["a dependency only the repo has", (_, p) => delete p.dependencies["@modelcontextprotocol/client"], "@modelcontextprotocol/client, which isn't a dependency"],
   ];
   for (const [name, change, expected] of cases)

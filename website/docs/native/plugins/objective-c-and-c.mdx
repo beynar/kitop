@@ -76,7 +76,7 @@ The build links `KitopObjC.m` only when there are no Swift sources. With Swift s
 
 ## The C ABI
 
-The header is `native/include/kitop.h` in `@kitop/shell`, with C++ linkage guards and no Cocoa dependency. A standalone plugin (Linux and Windows) exports:
+The header is `native/include/kitop.h` in `kitop`, with C++ linkage guards and no Cocoa dependency. A standalone plugin (Linux and Windows) exports:
 
 ```c
 int sd_plugin_init(const sd_host *host);

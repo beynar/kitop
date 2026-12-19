@@ -19,7 +19,7 @@
 		"vite": "^8.1.5"
 	},
 	"dependencies": {
-		"@kitop/shell": "link:../../packages/shell"
+		"kitop": "link:../../packages/shell"
 	},
 	"imports": {
 		"#lib/*": "./src/lib/*"

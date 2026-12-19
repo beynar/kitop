@@ -1,7 +1,6 @@
 {
-	"name": "@kitop/shell",
+	"name": "kitop",
 	"version": "0.1.0",
-	"private": true,
 	"license": "MIT",
 	"type": "module",
 	"description": "Desktop apps from an unmodified SvelteKit app: one Vite plugin, one config file, a signed single-binary .app.",
@@ -111,6 +110,7 @@
 			"default": "./src/platform/stores.svelte.ts"
 		},
 		"./platform/MenuBar.svelte": {
+			"types": "./src/platform/components/MenuBar.d.ts",
 			"svelte": "./src/platform/components/MenuBar.svelte",
 			"default": "./src/platform/components/MenuBar.svelte"
 		},
@@ -123,14 +123,17 @@
 			"default": "./src/platform/store.ts"
 		},
 		"./platform/StatusItem.svelte": {
+			"types": "./src/platform/components/StatusItem.d.ts",
 			"svelte": "./src/platform/components/StatusItem.svelte",
 			"default": "./src/platform/components/StatusItem.svelte"
 		},
 		"./platform/Popover.svelte": {
+			"types": "./src/platform/components/Popover.d.ts",
 			"svelte": "./src/platform/components/Popover.svelte",
 			"default": "./src/platform/components/Popover.svelte"
 		},
 		"./platform/PopoverContent.svelte": {
+			"types": "./src/platform/components/PopoverContent.d.ts",
 			"svelte": "./src/platform/components/PopoverContent.svelte",
 			"default": "./src/platform/components/PopoverContent.svelte"
 		},
@@ -163,7 +166,7 @@
 		"./package.json": "./package.json"
 	},
 	"bin": {
-		"kitop": "./bin/kitop.ts"
+		"kitop": "bin/kitop.ts"
 	},
 	"peerDependencies": {
 		"@sveltejs/adapter-bun": "1.0.0-next.2",

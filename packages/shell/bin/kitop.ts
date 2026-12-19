@@ -47,12 +47,12 @@ async function init() {
   const viteConfig = ["vite.config.ts", "vite.config.js"].map((f) => join(root, f)).find(existsSync);
   if (viteConfig) {
     let src = readFileSync(viteConfig, "utf8");
-    if (src.includes("@kitop/shell/vite")) warn(`${viteConfig} already uses the desktop plugin`);
+    if (src.includes("kitop/vite")) warn(`${viteConfig} already uses the desktop plugin`);
     else if (addDesktopPlugin(src)) {
       if (!/\badapter\s*:/.test(src)) warn(`${viteConfig} has no adapter: with no flag, kitop build has no website to write. For a desktop app only, use desktop({ website: false })`);
       writeFileSync(viteConfig, addDesktopPlugin(src)!);
       ok(`${viteConfig}: desktop() next to sveltekit()`);
-    } else warn(`add desktop() from '@kitop/shell/vite' to ${viteConfig} manually`);
+    } else warn(`add desktop() from 'kitop/vite' to ${viteConfig} manually`);
   }
   const svelteConfig = ["svelte.config.js", "svelte.config.ts"].map((f) => join(root, f)).find(existsSync);
   if (svelteConfig && /\badapter\b/.test(readFileSync(svelteConfig, "utf8"))) warn(`${svelteConfig} sets an adapter: move it to sveltekit({ adapter: … }) in the Vite config`);
@@ -87,11 +87,11 @@ async function create(dir: string | undefined) {
         private: true,
         version: "0.1.0",
         type: "module",
-        scripts: { dev: "bunx --bun vite dev", build: "bunx --bun vite build", test: "bun test --timeout 30000 tests/", prepare: "svelte-kit sync || echo ''" },
+        scripts: { dev: "bunx --bun vite dev", build: "bunx --bun vite build", test: "bun test --timeout 30000 tests/", prepare: "bunx --bun svelte-kit sync" },
         imports: { "#lib": "./src/lib/index.ts", "#lib/*": "./src/lib/*" },
         devDependencies: {
           // The version that wrote this project: its templates and its API go together.
-          "@kitop/shell": shell.version,
+          [shell.name]: shell.version,
           "@sveltejs/adapter-bun": peers["@sveltejs/adapter-bun"],
           "@sveltejs/kit": peers["@sveltejs/kit"],
           "@sveltejs/vite-plugin-svelte": "^7.2.0",
@@ -104,15 +104,15 @@ async function create(dir: string | undefined) {
       null,
       "\t",
     ),
-    "vite.config.ts": `import { sveltekit } from '@sveltejs/kit/vite';\nimport { desktop } from '@kitop/shell/vite';\nimport { defineConfig } from 'vite';\n\nexport default defineConfig({\n\tplugins: [sveltekit({ compilerOptions: { experimental: { async: true } }, experimental: { remoteFunctions: true } }), desktop({ website: false })]\n});\n`,
-    "desktop.config.ts": `import { defineConfig } from '@kitop/shell/config';\n\nexport default defineConfig({\n\tappName: ${JSON.stringify(title)},\n\tidentifier: 'com.example.${name.replace(/-/g, "")}',\n\twindow: { width: 900, height: 640, autosaveName: 'main' },\n\t// What pages may call. Server code isn't limited by it.\n\tbridge: { allow: ['theme.*', 'hello.*'] }\n});\n`,
+    "vite.config.ts": `import { sveltekit } from '@sveltejs/kit/vite';\nimport { desktop } from 'kitop/vite';\nimport { defineConfig } from 'vite';\n\nexport default defineConfig({\n\tplugins: [sveltekit({ compilerOptions: { experimental: { async: true } }, experimental: { remoteFunctions: true } }), desktop({ website: false })]\n});\n`,
+    "desktop.config.ts": `import { defineConfig } from 'kitop/config';\n\nexport default defineConfig({\n\tappName: ${JSON.stringify(title)},\n\tidentifier: 'com.example.${name.replace(/-/g, "")}',\n\twindow: { width: 900, height: 640, autosaveName: 'main' },\n\t// What pages may call. Server code isn't limited by it.\n\tbridge: { allow: ['theme.*', 'hello.*'] }\n});\n`,
     "tsconfig.json": JSON.stringify({ extends: "$app/tsconfig", compilerOptions: { strict: true, types: ["$app/types", "bun"] } }, null, "\t"),
     ".gitignore": "node_modules\n.svelte-kit\n.desktop\n",
     "src/app.html": `<!doctype html>\n<html lang="en">\n\t<head>\n\t\t<meta charset="utf-8" />\n\t\t<meta name="viewport" content="width=device-width, initial-scale=1" />\n\t\t%sveltekit.head%\n\t</head>\n\t<body>\n\t\t<div style="display: contents">%sveltekit.body%</div>\n\t</body>\n</html>\n`,
-    "src/lib/hello.remote.ts": `import { command, query } from '$app/server';\nimport { isDesktop } from '@kitop/shell/server';\n\nlet clicks = 0;\nexport const getClicks = query(async () => ({ clicks, runtime: \`bun \${Bun.version}\`, desktop: isDesktop() }));\nexport const click = command(async () => {\n\tclicks++;\n\tawait getClicks().refresh();\n});\n`,
-    "src/routes/+page.svelte": `<script lang="ts">\n\timport { click, getClicks } from '#lib/hello.remote';\n\timport { theme } from '@kitop/shell/stores';\n</script>\n\n<main>\n\t<h1>${title}</h1>\n\t<svelte:boundary>\n\t\t{@const s = await getClicks()}\n\t\t<p>Server: {s.runtime} · {s.desktop ? 'desktop shell' : 'browser'} · {theme.dark ? 'dark' : 'light'} mode</p>\n\t\t<button onclick={() => click()}>Clicked <span id="clicks">{s.clicks}</span> times</button>\n\t</svelte:boundary>\n</main>\n\n<style>\n\tmain { font-family: system-ui; padding: 2rem; }\n</style>\n`,
+    "src/lib/hello.remote.ts": `import { command, query } from '$app/server';\nimport { isDesktop } from 'kitop/server';\n\nlet clicks = 0;\nexport const getClicks = query(async () => ({ clicks, runtime: \`bun \${Bun.version}\`, desktop: isDesktop() }));\nexport const click = command(async () => {\n\tclicks++;\n\tawait getClicks().refresh();\n});\n`,
+    "src/routes/+page.svelte": `<script lang="ts">\n\timport { click, getClicks } from '#lib/hello.remote';\n\timport { theme } from 'kitop/stores';\n</script>\n\n<main>\n\t<h1>${title}</h1>\n\t<svelte:boundary>\n\t\t{@const s = await getClicks()}\n\t\t<p>Server: {s.runtime} · {s.desktop ? 'desktop shell' : 'browser'} · {theme.dark ? 'dark' : 'light'} mode</p>\n\t\t<button onclick={() => click()}>Clicked <span id="clicks">{s.clicks}</span> times</button>\n\t</svelte:boundary>\n</main>\n\n<style>\n\tmain { font-family: system-ui; padding: 2rem; }\n</style>\n`,
     "native/Hello.swift": `// Native plugin: commands callable from pages and server code, typed — native.hello.greet({ name }).\nimport AppKit\n\nstruct GreetArgs: Codable { let name: String }\n\nfunc desktopSetup() {\n  Desktop.command("hello.greet") { (a: GreetArgs) in "Hello \\(a.name) from Swift" }\n}\n`,
-    "tests/app.test.ts": `import { afterAll, beforeAll, expect, test } from 'bun:test';\nimport { launch, type AppHandle } from '@kitop/shell/test';\n\nlet app: AppHandle;\nbeforeAll(async () => (app = await launch(process.env.DESKTOP_TEST_DEV ? { dev: true } : {})));\nafterAll(() => app?.close());\n\ntest('button calls a remote command', async () => {\n\tawait app.click('button');\n\tawait app.waitFor(() => document.querySelector('#clicks')?.textContent === '1');\n});\n\ntest('a page can only make the native calls bridge.allow lists', async () => {\n\texpect(await app.eval("host.clipboard.readText().catch((e) => e.code)")).toBe('denied');\n});\n\ntest.if(process.platform === 'darwin')('native plugin', async () => {\n\texpect(await app.platform<string>('hello', 'greet', { name: 'test' })).toContain('from Swift');\n});\n`,
+    "tests/app.test.ts": `import { afterAll, beforeAll, expect, test } from 'bun:test';\nimport { launch, type AppHandle } from 'kitop/test';\n\nlet app: AppHandle;\nbeforeAll(async () => (app = await launch(process.env.DESKTOP_TEST_DEV ? { dev: true } : {})));\nafterAll(() => app?.close());\n\ntest('button calls a remote command', async () => {\n\tawait app.click('button');\n\tawait app.waitFor(() => document.querySelector('#clicks')?.textContent === '1');\n});\n\ntest('a page can only make the native calls bridge.allow lists', async () => {\n\texpect(await app.eval("host.clipboard.readText().catch((e) => e.code)")).toBe('denied');\n});\n\ntest.if(process.platform === 'darwin')('native plugin', async () => {\n\texpect(await app.platform<string>('hello', 'greet', { name: 'test' })).toContain('from Swift');\n});\n`,
   };
   for (const [rel, content] of Object.entries(files)) {
     const p = join(target, rel);
@@ -264,7 +264,7 @@ function addPlugin(lang: string | undefined) {
     return;
   }
   // The SDK through node_modules when the package is installed there (stable), else where it is.
-  const installed = join(root, "node_modules", "@kitop", "shell");
+  const installed = join(root, "node_modules", shell.name);
   const sdk = join(existsSync(installed) ? installed : resolve(import.meta.dir, ".."), "native", "sdk", lang);
   const rel = relative(dir, sdk);
   mkdirSync(join(dir, lang === "rust" ? "src" : "."), { recursive: true });

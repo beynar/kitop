@@ -1,5 +1,5 @@
 // Copied into examples/notes by e2e.sh, for crash-recovery.test.ts: server code that dies on demand.
-import { onDesktopReady } from '@kitop/shell/server';
+import { onDesktopReady } from 'kitop/server';
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 
 const how = Bun.env.CRASH_HOW;

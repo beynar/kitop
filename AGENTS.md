@@ -6,7 +6,7 @@ This repository is kitop: a desktop app from a SvelteKit app, on the system's we
 
 ```
 packages/
-  shell/          @kitop/shell, the package: the Vite plugin, the CLI (bin/kitop.ts), the runtime (src/),
+  shell/          kitop, the package: the Vite plugin, the CLI (bin/kitop.ts), the runtime (src/),
                   the native shells (native/: macOS, Linux, Windows), its tests (src/**/*.test.ts, test/)
   push-worker/    the optional push service, on Cloudflare Workers
 examples/
@@ -35,6 +35,6 @@ packages/shell/test/run-platform.sh                # macOS native suites: real w
 
 ## Conventions
 
-- Bun everywhere, except where the point is Node: a website built with `@kitop/shell/vite` must also build on Node, so `src/plugin.js`, `src/routes-overlay.js` and `src/host/website.js` are plain JavaScript that loads there.
+- Bun everywhere, except where the point is Node: a website built with `kitop/vite` must also build on Node, so `src/plugin.js`, `src/routes-overlay.js` and `src/host/website.js` are plain JavaScript that loads there.
 - kitop reads SvelteKit's options on its setup plugin (`api.options`), which isn't public: `kitOptions()` in `src/routes-overlay.js` is the one place that does, and `src/kit-contract.test.ts` checks it.
 - A change to what the package does updates `website/docs/**` and the first section of `packages/shell/CHANGELOG.md` in the same commit.

@@ -58,9 +58,10 @@ const read = (file: string) => readFileSync(file, "utf8");
 
 /** The notices for an app built for `target`, from what the build recorded. */
 export function thirdPartyNotices(o: { appName: string; target: "macos" | "linux" | "windows"; bunVersion: string; modules: Iterable<string>; addons: boolean }): string {
+  const shell = JSON.parse(read(join(shellRoot, "package.json")));
   const own = [
     { name: `Bun ${o.bunVersion}, the runtime in the executable`, license: "MIT, and what it links", text: (o.bunVersion === BUN_LICENSE_VERSION ? "" : `(Bun ${BUN_LICENSE_VERSION}'s LICENSE.md)\n\n`) + read(join(import.meta.dir, "licenses", "bun.md")) },
-    { name: `@kitop/shell ${JSON.parse(read(join(shellRoot, "package.json"))).version}, the framework`, license: "MIT", text: read(join(shellRoot, "LICENSE")) },
+    { name: `${shell.name} ${shell.version}, the framework`, license: shell.license, text: read(join(shellRoot, "LICENSE")) },
     { name: "JSON for Modern C++ (nlohmann/json), in the native shell", license: "MIT", text: read(join(native, "portable", "vendor", "LICENSE.nlohmann")) },
     ...(o.target === "macos" ? [{ name: "webview/webview, in the native shell", license: "MIT", text: read(join(native, "vendor", "webview", "LICENSE")) }] : []),
     ...(o.target === "windows" ? [{ name: "Microsoft WebView2 SDK headers, in the native shell", license: "BSD-3-Clause", text: read(join(import.meta.dir, "licenses", "webview2-sdk.txt")) }] : []),

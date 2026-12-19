@@ -3,11 +3,11 @@ title: Testing
 description: Drive the real app window from bun test, built or under vite dev.
 ---
 
-`@kitop/shell/test` launches the app in its real window and drives it from `bun test`: DOM interactions in the page, any native op, screenshots and native events.
+`kitop/test` launches the app in its real window and drives it from `bun test`: DOM interactions in the page, any native op, screenshots and native events.
 
 ```ts tests/app.test.ts
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { launch, type AppHandle } from '@kitop/shell/test';
+import { launch, type AppHandle } from 'kitop/test';
 
 let app: AppHandle;
 beforeAll(async () => (app = await launch(process.env.DESKTOP_TEST_DEV ? { dev: true } : {})));

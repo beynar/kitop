@@ -21,7 +21,7 @@ bun run build    # the app, in .desktop/dist
 
 The examples depend on `packages/shell` through a `link:`, so they run your changes as you make them. Install the shell first: its own dependencies are in its folder.
 
-`bun run build` at the root packs the package, `dist/kitop-shell-<version>.tgz`, the way it would be published. `bun run docs` runs the documentation site.
+`bun run build` at the root packs the package, `dist/kitop-<version>.tgz`, the way it would be published. `bun run docs` runs the documentation site.
 
 ## Test
 

@@ -15,7 +15,7 @@ Legend: ✅ have · 🟡 partial · ❌ missing · — not applicable
 | Native/server API in dev | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ RPC bridge Vite ↔ dev shell; addons and sidecars in dev with or without a window | `bun run test:dev` 10/10 |
 | Unmodified SSR framework | 🟡 | ❌ SPA | 🟡 SPA | ❌ | ✅ | ✅ full SvelteKit 3: SSR, streaming, form actions, cookies, remote functions, prerendering, params, hooks, `$app/env` | `examples/kit-conformance` 18/18, built and `vite dev` |
 | Typed native API | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ 245 ops, 22 services, stores | `test/run-platform.sh` |
-| E2E testing of the real app | 🟡 Playwright | 🟡 WebDriver | ❌ | ✅ | 🟡 bespoke script | ✅ `@kitop/shell/test` (macOS, Linux, Windows layout, Android over adb, iOS simulator) (built or dev) | `bun run test`, 8/8 |
+| E2E testing of the real app | 🟡 Playwright | 🟡 WebDriver | ❌ | ✅ | 🟡 bespoke script | ✅ `kitop/test` (macOS, Linux, Windows layout, Android over adb, iOS simulator) (built or dev) | `bun run test`, 8/8 |
 | DevTools | ✅ | ✅ | ✅ | 🟡 | 🟡 | ✅ on in dev; `debug` / `setInspectable` in prod | — |
 
 ## 2. Native extensibility

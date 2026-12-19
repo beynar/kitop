@@ -1,4 +1,4 @@
-import { defineConfig } from '@kitop/shell/config';
+import { defineConfig } from 'kitop/config';
 
 // A SvelteKit feature matrix, run in the real desktop shell (tests/kit.test.ts).
 export default defineConfig({

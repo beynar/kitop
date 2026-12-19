@@ -1,9 +1,9 @@
 // Every entry point of the installed package loads where it's meant to, in the built app and under
 // `vite dev`. Copied in a new project by test/docker/pack.sh; add a new export to one of the lists.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { launch, type AppHandle } from '@kitop/shell/test';
+import { launch, type AppHandle } from 'kitop/test';
 
-const manifest = await Bun.file('node_modules/@kitop/shell/package.json').json();
+const manifest = await Bun.file('node_modules/kitop/package.json').json();
 
 // In src/routes/exports/+page.svelte.
 const inPage = ['./client', './native', './tabs', './tabs/WindowTabs.svelte', './platform', './stores', './platform/MenuBar.svelte', './platform/StatusItem.svelte', './platform/Popover.svelte', './platform/PopoverContent.svelte', './platform/window-state', './platform/store', './ai', './ai-sdk'];
@@ -19,11 +19,11 @@ test('no entry point is left out of this test', () => {
 });
 
 test.each(onBun)('Bun loads %s', async (entry) => {
-	expect(await import(`@kitop/shell${entry.slice(1)}`)).toBeDefined();
+	expect(await import(`kitop${entry.slice(1)}`)).toBeDefined();
 });
 
 test('the service worker script resolves', () => {
-	expect(Bun.resolveSync('@kitop/shell/push/service-worker.js', process.cwd())).toContain('service-worker.js');
+	expect(Bun.resolveSync('kitop/push/service-worker.js', process.cwd())).toContain('service-worker.js');
 });
 
 test('a page renders and hydrates with every entry a page can use', async () => {

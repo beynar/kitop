@@ -1,4 +1,4 @@
-import { onDesktopReady } from '@kitop/shell/server';
+import { onDesktopReady } from 'kitop/server';
 import '#lib/server/update-probe.ts';
 import '#lib/server/protocol-probe.ts';
 

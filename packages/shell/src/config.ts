@@ -1,6 +1,6 @@
 // desktop.config.ts — the one place an app describes itself as a desktop app.
 //
-//   import { defineConfig } from '@kitop/shell/config';
+//   import { defineConfig } from 'kitop/config';
 //   export default defineConfig({ appName: 'Notes', identifier: 'dev.example.notes' });
 //
 // Everything but appName/identifier is optional. The Vite plugin loads it for
@@ -194,7 +194,7 @@ export interface PushConfig {
    *  enables Push Notifications (`sign.provisioningProfile`).
    *  The entitlement's environment is `environment` when set, else the one the provisioning profile grants. */
   apns?: boolean | { environment?: "development" | "production" };
-  /** Your own push server (`@kitop/shell/push-server`, Web Push compatible) for macOS, Windows
+  /** Your own push server (`kitop/push-server`, Web Push compatible) for macOS, Windows
    *  and Linux: the app holds one connection to it while it runs (window closed included) — no Apple or
    *  Google account. `host.push.register()` returns a Web Push target your server sends to with
    *  `createPush({ webpush })`. Takes precedence over APNs on macOS. */

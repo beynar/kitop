@@ -1,11 +1,11 @@
 // Update probe used by scripts/test-update.sh: prints the running version and,
 // with NOTES_UPDATE_PROBE=1, checks the feed and installs (the helper relaunches).
-import { onDesktopReady } from '@kitop/shell/server';
+import { onDesktopReady } from 'kitop/server';
 
 if (Bun.env.NOTES_UPDATE_PROBE) {
 	const log = Bun.env.NOTES_UPDATE_PROBE_LOG ?? '/tmp/upd/probe.log';
 	onDesktopReady(async () => {
-		const { updater, app } = await import('@kitop/shell/platform');
+		const { updater, app } = await import('kitop/platform');
 		const info = await app.getInfo();
 		await Bun.write(log, `started ${info.version}\n`, { createPath: true }).catch(() => {});
 		if (Bun.env.NOTES_UPDATE_PROBE !== '1') return;

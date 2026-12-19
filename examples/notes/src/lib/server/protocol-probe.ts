@@ -1,6 +1,6 @@
 // The handler of the `notes-asset` scheme, under test only (tests/windows-sessions.test.ts): real
 // resources, a large one, a response a test holds up, and it tells the test when a request goes away.
-import { onDesktopReady } from '@kitop/shell/server';
+import { onDesktopReady } from 'kitop/server';
 
 // A 1×1 PNG.
 const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
@@ -11,7 +11,7 @@ const html = { 'content-type': 'text/html; charset=utf-8' };
 if (Bun.env.KITOP_TEST && Bun.env.NOTES_PROTOCOL_CONTROL) {
 	const control = Bun.env.NOTES_PROTOCOL_CONTROL;
 	onDesktopReady(async () => {
-		const { protocol } = await import('@kitop/shell/platform');
+		const { protocol } = await import('kitop/platform');
 		protocol.handle('notes-asset', async (request) => {
 			const url = new URL(request.url);
 			request.signal.addEventListener('abort', () => void fetch(`${control}/aborted${url.pathname}`).catch(() => {}));

@@ -73,7 +73,7 @@ function dispatch(event: ShellEvent) {
   if (event.type === "ready") updateHealth?.pageReady();
   if (debug) console.log(`[shell] event ${event.type === "platform" && event.name === "protocolRequest" ? "protocolRequest" : redact(JSON.stringify(event))}`);
   // Platform API traffic: pages get platform events straight from native;
-  // here they feed the Worker's bus (server code's `@kitop/shell/platform`).
+  // here they feed the Worker's bus (server code's `kitop/platform`).
   if (event.type === "platformResult") return deliverPlatformEvent("platformResult", event);
   if (event.type === "platform") return deliverPlatformEvent(event.name, event.data);
   runtime?.feed(event);

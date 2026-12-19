@@ -1,7 +1,7 @@
 // What a web view keeps by origin survives a relaunch (`bunx --bun vite build` first): the app's
 // server keeps its port (src/app-port.ts). It opens the app's window twice: run it when that's fine.
 import { expect, test } from 'bun:test';
-import { launch } from '@kitop/shell/test';
+import { launch } from 'kitop/test';
 
 const openDb = `new Promise((resolve, reject) => {
 	const open = indexedDB.open('relaunch', 1);

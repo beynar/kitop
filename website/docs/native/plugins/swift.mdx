@@ -44,7 +44,7 @@ func desktopSetup() {
 Call these from a page or SvelteKit server code:
 
 ```ts
-import { native } from '@kitop/shell/native';
+import { native } from 'kitop/native';
 
 const app = await native.os.findApp({ bundleId: 'com.apple.TextEdit' });
 // { name: string; path: string } | null
@@ -147,7 +147,7 @@ func registerHashCommands() {
 Subscribe before starting the command, and remove the listener even if it fails:
 
 ```ts
-import { native } from '@kitop/shell/native';
+import { native } from 'kitop/native';
 
 async function hashFile(path: string) {
   const jobId = crypto.randomUUID();

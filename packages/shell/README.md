@@ -1,4 +1,4 @@
-# @kitop/shell
+# kitop
 
 Turn an **unmodified SvelteKit app** into a native desktop app (macOS; Linux via
 GTK/WebKitGTK; Windows via WebView2 — see Platforms): one Vite plugin,
@@ -17,14 +17,14 @@ bun test                → drive the real window from tests
 ```ts
 // vite.config.ts — next to SvelteKit's plugin
 import { sveltekit } from '@sveltejs/kit/vite';
-import { desktop } from '@kitop/shell/vite';
+import { desktop } from 'kitop/vite';
 import { defineConfig } from 'vite';
 export default defineConfig({ plugins: [sveltekit({ experimental: { remoteFunctions: true } }), desktop({ website: false })] });
 ```
 
 ```ts
 // desktop.config.ts
-import { defineConfig } from '@kitop/shell/config';
+import { defineConfig } from 'kitop/config';
 export default defineConfig({
   appName: 'Notes',
   identifier: 'com.example.notes',
@@ -32,9 +32,9 @@ export default defineConfig({
 });
 ```
 
-New project: `bunx -p @kitop/shell kitop create my-app` (SvelteKit app, config, Swift plugin
+New project: `bunx kitop create my-app` (SvelteKit app, config, Swift plugin
 sample, tests), pinned to that version of the package.
-Existing project: `bun add -d @kitop/shell @sveltejs/adapter-bun@1.0.0-next.2`, then
+Existing project: `bun add -d kitop @sveltejs/adapter-bun@1.0.0-next.2 @types/bun`, then
 `bunx kitop init` writes both files, adds `desktop()` next to `sveltekit()`, adds scripts and
 `.gitignore`. `bunx kitop doctor` checks Bun, Xcode tools, the required versions, the config,
 signing identities and the notary profile, and exits non-zero when a check fails.
@@ -49,7 +49,7 @@ shell on your machine. [Versions](https://kitop.beynar.workers.dev/reference/ver
 |---|---|
 | **Your app, unchanged** | SvelteKit SSR + remote functions + `bun:sqlite`, served on a loopback port of its own behind a session-cookie gate (Host check, one-time secret, HttpOnly cookie) |
 | **Dev mode** | `vite dev` opens the native window on the Vite server: HMR in the window, Web Inspector, server code reaches native APIs through an RPC bridge, native plugin rebuilt and window restarted on change, `desktop.config.ts` edits restart. Closing the window ends `vite dev`. |
-| **Native API** | 245 ops in 22 services (incl. aliases), typed, from pages **and** server code, plus reactive stores (`import { theme, window, tray } from '@kitop/shell/stores'`). [Platform API](#platform-api) |
+| **Native API** | 245 ops in 22 services (incl. aliases), typed, from pages **and** server code, plus reactive stores (`import { theme, window, tray } from 'kitop/stores'`). [Platform API](#platform-api) |
 | **Your own native code** | `native/*.swift` / `*.m` / `*.c` → a plugin dylib, commands in Rust, Go, Swift, Objective-C or C, one typed API from pages and server (`native.svc.op()`); `native/addons/*.c` → Node-API addons (`loadAddon`); `sidecars` for executables. [Native code](#native-code) |
 | **Web view features** | alert/confirm/prompt, file drop with real paths, downloads, print/PDF, find, zoom, context menu control, camera/mic permissions, open-file/file associations, capturePage, executeJavaScript. [WEBVIEW.md](WEBVIEW.md) |
 | **Menu-bar apps & popovers** | `<StatusItem popover="/route">`, `<Popover anchor={el}>`, Spotlight-style panels on a global hotkey, content sized to fit. [POPOVERS.md](POPOVERS.md) |
@@ -144,7 +144,7 @@ const math = host.loadAddon<{ fib(n: number): number }>('fastmath');
 | server code only | `paths` · `crashInfo()` · `sidecar()` · `loadAddon()` · `onBeforeQuit()` · `ready()` · `jobs.start()` / `jobs.wait()` |
 
 `host.available` is false in a plain browser tab or outside the app. The modules
-(`@kitop/shell/platform`, `/stores`, `/server`, `/client`) still exist for
+(`kitop/platform`, `/stores`, `/server`, `/client`) still exist for
 those who prefer imports.
 
 Services: app · window (81 ops, multi-window, close veto, titlebar styles) · screen ·
@@ -231,7 +231,7 @@ received while the app runs, `on('token')` rotations; taps on pushes are ordinar
 notification clicks (same `url`/`data`). Send from Bun, no dependencies:
 
 ```ts
-import { createPush, generateVapidKeys } from '@kitop/shell/push';
+import { createPush, generateVapidKeys } from 'kitop/push';
 const push = createPush({
   apns: { teamId, keyId, key: await Bun.file('AuthKey.p8').text() },
   webpush: { publicKey, privateKey, subject: 'mailto:ops@example.com' },
@@ -242,7 +242,7 @@ const results = await push.sendMany(targets, { id: 'msg-42', title: 'Alice', bod
 
 No Apple account needed: set `push.server` to your own push service — deploy
 `packages/push-worker` on Cloudflare (`bunx wrangler deploy`: Workers + one Durable Object per
-device, hibernatable WebSockets) or run `servePush()` from `@kitop/shell/push-server`
+device, hibernatable WebSockets) or run `servePush()` from `kitop/push-server`
 anywhere. The app holds one connection while it runs; `register()` then returns a Web Push
 target and the same `push.send()` delivers to it, end-to-end encrypted.
 
@@ -295,7 +295,7 @@ macOS (built and `vite dev`) and Linux (Docker).
 
 ## Tabs
 
-`@kitop/shell/tabs`: `<WindowTabs>`, configured by its props and drawn with snippets. It
+`kitop/tabs`: `<WindowTabs>`, configured by its props and drawn with snippets. It
 is the window's tabs — your SvelteKit routes in the title bar: links and `goto()` move the active
 tab, `target="_blank"` / ⌘-click open one, a `keepAlive` route keeps running in its own web view,
 titles are the pages' `<title>`, a native Tab menu, ⌘1–9, restored at launch, dragged out into its
@@ -304,7 +304,7 @@ own window or onto another window's bar. Tabs inside a page are plain Svelte: no
 ```svelte
 <!-- src/routes/+layout.svelte -->
 <script lang="ts">
-  import { WindowTabs } from '@kitop/shell/tabs';
+  import { WindowTabs } from 'kitop/tabs';
   let { children } = $props();
 </script>
 
@@ -346,7 +346,7 @@ export default () => {
 Commands in **Rust**, **Go**, **Swift**, Objective-C or C, all reached the same way, typed:
 
 ```ts
-import { native } from '@kitop/shell/native';     // or host.native, no import
+import { native } from 'kitop/native';     // or host.native, no import
 
 const stats = await native.text.stats({ text });           // Rust → { words: number; longest: string | null }
 const hello = await native.greeter.hello({ name: 'Ada' });  // Swift → string
@@ -407,7 +407,7 @@ Frameworks autolink from `import`/`@import`. Node-API addons: `native/addons/fas
 ## Testing
 
 ```ts
-import { launch } from '@kitop/shell/test';
+import { launch } from 'kitop/test';
 const app = await launch();                       // built app; launch({ dev: true }) for vite dev
 await app.fill('input[name=q]', 'hello'); await app.press('input[name=q]', 'Enter');
 await app.waitFor(() => document.body.innerText.includes('hello'));
@@ -513,7 +513,5 @@ Notarization needs your Developer ID
 
 ## Releasing
 
-The package is `private` until its owner decides otherwise, and everything else is ready: delete the
-`"private": true` line, then `bun publish`. `bun run check:package` runs first (`prepublishOnly`) and fails if the
-package is incomplete. `test/docker/run.sh pack` installs the tarball in a new project and runs the app.
-A later version also needs `version` set and its section in `CHANGELOG.md`; the check asks for both.
+Run `bun run check:package` in `packages/shell` to verify the tarball, its exports and the changelog for this version.
+`test/docker/run.sh pack` installs the npm tarball in a new project and runs the app. See [Contributing](https://github.com/beynar/kitop/blob/main/CONTRIBUTING.md) for release instructions.

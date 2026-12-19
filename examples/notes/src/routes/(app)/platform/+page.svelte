@@ -4,11 +4,11 @@
 	import {
 		app, window as win, screen, clipboard, theme, system, power, tray, shortcuts,
 		notifications, secureStorage, capabilities, diagnostics, menu, onPlatform, isNative
-	} from '@kitop/shell/stores';
-	import MenuBar from '@kitop/shell/platform/MenuBar.svelte';
-	import Popover from '@kitop/shell/platform/Popover.svelte';
+	} from 'kitop/stores';
+	import MenuBar from 'kitop/platform/MenuBar.svelte';
+	import Popover from 'kitop/platform/Popover.svelte';
 	let paletteOpen = $state(false);
-	import { native } from '@kitop/shell/native';
+	import { native } from 'kitop/native';
 	import { nativeGreeting, fib } from '#lib/desktop.remote';
 	const fromPage = native.greeter.hello({ name: 'page' }).catch((e) => `error: ${e.message}`);
 
@@ -65,7 +65,7 @@
 			<button onclick={run('normal level', () => win.setAlwaysOnTop(false))}>Normal</button>
 			<button onclick={run('titlebar', () => win.setTitleBarStyle('hiddenInset'))}>Inset titlebar</button>
 			<button onclick={run('titlebar', () => win.setTitleBarStyle('default'))}>Default titlebar</button>
-			<button onclick={run('new window', () => import('@kitop/shell/platform').then((p) => p.windows.create({ title: 'Second', width: 520, height: 420 })))}>New window</button>
+			<button onclick={run('new window', () => import('kitop/platform').then((p) => p.windows.create({ title: 'Second', width: 520, height: 420 })))}>New window</button>
 		</section>
 
 		<section class="card" data-testid="theme">

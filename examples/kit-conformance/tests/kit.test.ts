@@ -1,7 +1,7 @@
 // SvelteKit feature matrix in the real desktop shell — built app (`bun run test`) or
 // `vite dev` (`bun run test:dev`). Requests go through the shell's loopback gate.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { launch, type AppHandle } from '@kitop/shell/test';
+import { launch, type AppHandle } from 'kitop/test';
 
 let app: AppHandle;
 const dev = !!process.env.DESKTOP_TEST_DEV;

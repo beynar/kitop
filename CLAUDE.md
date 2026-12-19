@@ -6,7 +6,7 @@ alwaysApply: false
 
 ## This repository
 
-kitop: `packages/shell` is the package (`@kitop/shell`), `examples/` its apps, `website/docs` its documentation, `.github/workflows` its CI. `AGENTS.md` has the layout and the commands. Each folder installs on its own; the root `package.json` has scripts and no workspaces.
+kitop: `packages/shell` is the package (`kitop`), `examples/` its apps, `website/docs` its documentation, `.github/workflows` its CI. `AGENTS.md` has the layout and the commands. Each folder installs on its own; the root `package.json` has scripts and no workspaces.
 
 Default to using Bun instead of Node.js, except where the point is Node: a website built with kitop's plugin must also build and run on Node (`packages/shell/test/docker/init.sh`).
 

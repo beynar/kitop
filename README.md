@@ -4,7 +4,7 @@ A desktop app from your SvelteKit app, which stays a website: one Vite plugin, o
 
 ```diff vite.config.ts
  import { sveltekit } from '@sveltejs/kit/vite';
-+import { desktop } from '@kitop/shell/vite';
++import { desktop } from 'kitop/vite';
  import { defineConfig } from 'vite';
 
  export default defineConfig({
@@ -24,7 +24,7 @@ Routes, load functions, remote functions, form actions, endpoints and hooks stay
 
 ## Status
 
-Early, and not yet used in production. `@kitop/shell` isn't on npm yet, and its API can still change. It needs SvelteKit 3 (`@sveltejs/kit` `^3.0.0-next.0`, CI on 3.1.1 and the newest 3.x) and Svelte 5: [what an app needs](website/docs/reference/versioning.mdx#what-an-app-needs).
+[kitop on npm](https://www.npmjs.com/package/kitop) is in early development. Its API can still change. It needs SvelteKit 3 (`@sveltejs/kit` `^3.0.0-next.0`, CI on 3.1.1 and the newest 3.x) and Svelte 5. See [what an app needs](website/docs/reference/versioning.mdx#what-an-app-needs).
 
 | | Web view | Output | Tested in CI |
 | --- | --- | --- | --- |
@@ -37,6 +37,15 @@ Signing with a real identity hasn't been run. See [what's limited on each platfo
 ## Try it
 
 With [Bun](https://bun.sh) 1.4 or newer. On macOS you also need the Xcode command line tools. On Windows, [Docker Desktop in Linux containers mode](website/docs/shipping/distribution.mdx#windows).
+
+```sh
+bunx kitop create my-app
+cd my-app
+bun install
+bun run dev
+```
+
+To run the Notes example from a checkout, use the local package.
 
 ```sh
 (cd packages/shell && bun install)
@@ -52,11 +61,12 @@ To make your own app a desktop app too, follow [Convert a SvelteKit app](website
 
 | Folder | What it is |
 | --- | --- |
-| `packages/shell` | The framework: `@kitop/shell`, its CLI, and the native shells in `native/` |
+| `packages/shell` | The framework: `kitop`, its CLI, and the native shells in `native/` |
 | `packages/push-worker` | The optional push notification service |
 | `examples/notes` | The app most tests run against |
 | `examples/dashboard`, `examples/panes` | Tabs, panes and a larger layout |
 | `examples/kit-conformance` | SvelteKit's features in the app, a closed bridge list, the build to distribute |
+| `examples/launcher`, `examples/notch` | A macOS search panel and an animated microphone indicator |
 | `website` | The documentation. Run it with `bun run docs` |
 
 ## Tests

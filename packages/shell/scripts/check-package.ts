@@ -1,6 +1,4 @@
-// Fails if the package isn't complete: what `bun pm pack` really produces, as a consumer would
-// get it, not what the repo happens to hold. `bun scripts/check-package.ts [dir]`, and before
-// `bun publish` (prepublishOnly). It doesn't care about `private`: that one is the owner's call.
+// Check the tarball consumers get. Use Bun locally and npm during npm publish (prepublishOnly).
 import { $ } from "bun";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { builtinModules } from "node:module";
@@ -19,6 +17,8 @@ const NEEDED_BY_PATH = [
   "native/include",
   "native/linux",
   "native/portable",
+  "native/portable/anchor.hpp",
+  "native/platform_anchor.mm",
   "native/windows",
   "native/vendor/webview",
   "native/vendor/node-api/include",
@@ -43,7 +43,7 @@ const NEEDED_BY_PATH = [
 ];
 // A consumer gets none of this: tests and what a build leaves behind.
 const NEVER_SHIPPED = [/\.test\.ts$/, /^native\/build\//, /^test\//, /^bench\//, /(^|\/)node_modules\//, /(^|\/)\.DS_Store$/, /(^|\/)__pycache__\//, /^native\/sdk\/rust\/target\//];
-const REQUIRED_FIELDS = ["name", "version", "description", "license", "homepage", "repository", "engines", "files", "exports", "bin", "peerDependencies", "publishConfig"];
+const REQUIRED_FIELDS = ["name", "version", "description", "license", "homepage", "repository", "engines", "files", "exports", "bin", "peerDependencies"];
 const SOURCE = /\.(ts|js|svelte)$/;
 
 function walk(dir: string, base = dir): string[] {
@@ -71,22 +71,27 @@ function resolveRelative(from: string, spec: string, shipped: Set<string>): stri
 }
 
 /** Everything wrong with the package in `dir`, empty when it can be published. */
-export async function checkPackage(dir: string): Promise<string[]> {
+export async function checkPackage(dir: string, packer: "bun" | "npm" = "bun"): Promise<string[]> {
   const problems: string[] = [];
   const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
 
   for (const field of REQUIRED_FIELDS) if (pkg[field] === undefined) problems.push(`package.json: no "${field}"`);
+  if (pkg.name !== "kitop") problems.push('package.json: expected the package name "kitop"');
+  if (pkg.private) problems.push('package.json: "private" prevents npm publication');
+  if (!pkg.bin?.kitop) problems.push('package.json: missing the "kitop" command');
   if (pkg.version && !(Bun.semver.satisfies(pkg.version, pkg.version) && Bun.semver.order(pkg.version, "0.1.0") >= 0)) problems.push(`package.json: "${pkg.version}" is not a release version`);
   if (pkg.engines && !pkg.engines.bun) problems.push(`package.json: no "engines.bun", and the package only runs on Bun`);
   if (pkg.repository && !(pkg.repository.url && pkg.repository.directory)) problems.push(`package.json: "repository" needs "url" and "directory"`);
-  if (pkg.publishConfig && pkg.publishConfig.access !== "public") problems.push(`package.json: a scoped package needs publishConfig.access "public"`);
+  if (pkg.publishConfig?.access !== undefined && pkg.publishConfig.access !== "public") problems.push('package.json: publishConfig.access must be "public" for kitop');
 
   const tmp = mkdtempSync(join(tmpdir(), "kitop-check-"));
   try {
-    const packed = await $`bun pm pack --ignore-scripts --quiet --destination ${tmp}`.cwd(dir).nothrow().quiet();
-    if (packed.exitCode !== 0) return [...problems, `bun pm pack failed: ${packed.stderr.toString().trim()}`];
+    // npm publish --dry-run exports its dry-run setting. Only the local pack must write a file.
+    const command = packer === "npm" ? ["npm", "pack", "--dry-run=false", "--pack-destination"] : ["bun", "pm", "pack", "--destination"];
+    const packed = await $`${command} ${tmp} --ignore-scripts --quiet`.cwd(dir).nothrow().quiet();
+    if (packed.exitCode !== 0) return [...problems, `${packer} pack failed: ${packed.stderr.toString().trim()}`];
     const tarball = readdirSync(tmp).find((f) => f.endsWith(".tgz"));
-    if (!tarball) return [...problems, "bun pm pack wrote no tarball"];
+    if (!tarball) return [...problems, `${packer} pack wrote no tarball`];
     await $`tar -xzf ${tarball}`.cwd(tmp).quiet();
     const root = join(tmp, "package");
     const shipped = new Set(walk(root));
@@ -117,8 +122,8 @@ export async function checkPackage(dir: string): Promise<string[]> {
           const found = resolveRelative(rel, spec, shipped);
           if (found) local.push(found);
           else problems.push(`${rel}: imports ${spec}, which isn't in the tarball`);
-        } else if (spec.startsWith("@kitop/shell")) {
-          const sub = `.${spec.slice("@kitop/shell".length)}`;
+        } else if (packageName(spec) === pkg.name) {
+          const sub = `.${spec.slice(pkg.name.length)}`;
           if (!pkg.exports?.[sub]) problems.push(`${rel}: imports ${spec}, which isn't exported`);
         } else if (!/^(node:|bun:|bun$|\$|#)/.test(spec) && !builtin.has(spec) && !declared.has(packageName(spec))) {
           problems.push(`${rel}: imports ${spec}, which isn't a dependency or a peer dependency`);
@@ -150,7 +155,8 @@ export async function checkPackage(dir: string): Promise<string[]> {
       if (keys.includes("types") && keys[0] !== "types") problems.push(`exports["${sub}"]: "types" must come first`);
       if (keys.includes("default") && keys.at(-1) !== "default") problems.push(`exports["${sub}"]: "default" must come last`);
       if (/\.ts$/.test(main) && !conditions.types) problems.push(`exports["${sub}"]: no "types"`);
-      if (main.endsWith(".js") && shipped.has(main.replace(/\.js$/, ".d.ts")) && !conditions.types) problems.push(`exports["${sub}"]: no "types", and ${main.replace(/\.js$/, ".d.ts")} exists`);
+      const declaration = main.replace(/\.(js|svelte)$/, ".d.ts");
+      if (main !== declaration && shipped.has(declaration) && !conditions.types) problems.push(`exports["${sub}"]: no "types", and ${declaration} exists`);
       if (reachesSvelte(main) && !conditions.svelte) problems.push(`exports["${sub}"]: no "svelte", and ${main} leads to Svelte sources`);
     }
   } finally {
@@ -162,12 +168,12 @@ export async function checkPackage(dir: string): Promise<string[]> {
 if (import.meta.main) {
   const dir = resolve(process.argv[2] ?? join(import.meta.dir, ".."));
   if (!existsSync(join(dir, "package.json"))) throw new Error(`no package.json in ${dir}`);
-  const problems = await checkPackage(dir);
+  const problems = await checkPackage(dir, process.env.npm_command === "publish" ? "npm" : "bun");
   const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
   if (problems.length) {
     console.error(`${pkg.name}@${pkg.version} is incomplete:`);
     for (const p of problems) console.error(`  ✗ ${p}`);
     process.exit(1);
   }
-  console.log(`${pkg.name}@${pkg.version} is complete.${pkg.private ? ` It stays unpublished while "private" is true.` : ""}`);
+  console.log(`${pkg.name}@${pkg.version} is complete.`);
 }

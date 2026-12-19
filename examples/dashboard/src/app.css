@@ -1,6 +1,6 @@
 @import 'tailwindcss';
 /* material-sidebar, material-glass…: the shell's native materials as utilities. */
-@plugin '@kitop/shell/tailwind';
+@plugin 'kitop/tailwind';
 
 @plugin 'entasis/tailwind-plugin/theme' {
 	name: light;

@@ -97,7 +97,7 @@ bun install                                   # electrobun@2.0.5 (npm bootstrap 
 ./node_modules/.bin/electrobun build --env=stable
 
 # Ours, minimal (bench/ours-minimal → copied to bench/ours-builds/minimal-{stable,aot})
-bun install                                   # postinstall symlinks node_modules/@kitop/shell → packages/shell
+bun install                                   # link:../.. points at packages/shell
 bun ../../scripts/build.ts                    # Bun 1.4.4 stable
 bun ../../scripts/build.ts --aot --trim --bun /tmp/bun-canary/bun-darwin-aarch64/bun   # 1.4.4-canary.1+da867c60b
 
@@ -112,7 +112,7 @@ bun bench.ts
 | Electron | 45.2.0, electron-builder 26.18.0 |
 | Tauri | crate `tauri` 2.12.5, wry 0.57.1, `@tauri-apps/cli` 2.12.4, create-tauri-app 4.7.5, rustc/cargo 1.94.0 |
 | Electrobun | npm `electrobun` 2.0.5 → Hutch 0.28.2, Electrobun core 2.0.5, bundled bun 1.4.4 (system WebKit, `bundleCEF: false`) |
-| Ours | `@kitop/shell` (working tree, 2026-10-31), @sveltejs/kit 3.1.1, adapter-bun 1.0.0-next.2, svelte 5.57.3, vite 8.3.5; Bun 1.4.4+38afee6c8 (stable) and 1.4.4-canary.1+da867c60b (aot) |
+| Ours | `kitop` (working tree, 2026-10-31), @sveltejs/kit 3.1.1, adapter-bun 1.0.0-next.2, svelte 5.57.3, vite 8.3.5; Bun 1.4.4+38afee6c8 (stable) and 1.4.4-canary.1+da867c60b (aot) |
 | Harness | bun 1.4.4, node 26.13.0 / npm 11.20.0, Xcode 26.5 |
 
 ## Caveats

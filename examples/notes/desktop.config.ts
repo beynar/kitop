@@ -1,4 +1,4 @@
-import { defineConfig } from '@kitop/shell/config';
+import { defineConfig } from 'kitop/config';
 
 export default defineConfig({
 	// This example exercises the whole API from its pages. A real app lists what its pages use.

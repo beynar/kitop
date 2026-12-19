@@ -1,6 +1,6 @@
 <script lang="ts">
-	import PopoverContent from '@kitop/shell/platform/PopoverContent.svelte';
-	import { broadcast, closePopover } from '@kitop/shell/platform';
+	import PopoverContent from 'kitop/platform/PopoverContent.svelte';
+	import { broadcast, closePopover } from 'kitop/platform';
 	const emojis = ['😀', '🎉', '✅', '🔥', '💡', '📌', '🚀', '❤️', '👀', '🙏', '☕️', '🌈'];
 	async function pick(e: string) {
 		await broadcast('emoji', e);

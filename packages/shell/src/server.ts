@@ -1,4 +1,4 @@
-// Import this from SvelteKit server code: `import { desktop } from '@kitop/shell/server'`.
+// Import this from SvelteKit server code: `import { desktop } from 'kitop/server'`.
 // It holds no FFI itself — the Worker runtime installs the implementation on
 // globalThis before the app's server code runs — so it bundles into the server
 // build like any small module and simply throws when not running in the shell.

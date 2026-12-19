@@ -1,9 +1,9 @@
 ---
 title: Versions and breaking changes
-description: What a version of @kitop/shell promises, what counts as a breaking change, and what an app needs installed.
+description: What a version of kitop promises, what counts as a breaking change, and what an app needs installed.
 ---
 
-`@kitop/shell` follows semantic versioning, in its `0.x` form for now: the API is still moving.
+`kitop` follows semantic versioning, in its `0.x` form for now: the API is still moving.
 
 | Release | What it may contain |
 | --- | --- |
@@ -14,10 +14,10 @@ From `1.0.0`, a breaking change takes a major version. Every release is in the [
 
 ## Pin the version
 
-`kitop create` pins `@kitop/shell` to the exact version that ran it, not a range. Do the same in an existing app, and update on purpose, with the changelog open: the package compiles into your app, and in `0.x` a minor version can change what it needs from you.
+`kitop create` pins `kitop` to the exact version that ran it, not a range. Do the same in an existing app, and update on purpose, with the changelog open: the package compiles into your app, and in `0.x` a minor version can change what it needs from you.
 
 ```sh
-bun add -d --exact @kitop/shell
+bun add -d --exact kitop
 ```
 
 ## What counts as breaking
@@ -73,7 +73,7 @@ Sources, for TypeScript, Svelte and the native code. Nothing is compiled ahead o
 - Svelte components and `.svelte.ts` runes have to be compiled by the Svelte version of your app.
 - The native code is compiled for your machine and your target, by the toolchain [`kitop doctor`](/reference/cli#doctor) checks. There is no binary from us to trust, or missing for your architecture.
 
-So the first `vite dev` or `vite build` compiles the native shell into `node_modules/@kitop/shell/native/build`, which takes a while once. Installing another version starts over.
+So the first `vite dev` or `vite build` compiles the native shell into `node_modules/kitop/native/build`, which takes a while once. Installing another version starts over.
 
 | Target | Host | What it takes |
 | --- | --- | --- |

@@ -57,7 +57,7 @@ export async function POST() {
 }
 ```
 
-`counter.send(data)` delivers a message to the child's `message` handler. The app stops running services when it quits; call `await counter.stop()` to stop one earlier. Every `start` creates a separate child; there is no automatic singleton per service name. `HostService` is a global type supplied by the app's generated host declarations. You can instead import `ServiceFunction` as a type from `@kitop/shell/server`.
+`counter.send(data)` delivers a message to the child's `message` handler. The app stops running services when it quits; call `await counter.stop()` to stop one earlier. Every `start` creates a separate child; there is no automatic singleton per service name. `HostService` is a global type supplied by the app's generated host declarations. You can instead import `ServiceFunction` as a type from `kitop/server`.
 
 ## Threads and processes
 

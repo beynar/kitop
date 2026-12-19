@@ -1,6 +1,6 @@
 # Auto-updater
 
-`@kitop/shell/updater` works with static hosting (S3, R2, GitHub Releases, any CDN). The release manifest is signed, and every archive is pinned by its hash. Files are swapped by a helper that runs after the app exits, and an update that never confirms a healthy start is rolled back automatically.
+`kitop/updater` works with static hosting (S3, R2, GitHub Releases, any CDN). The release manifest is signed, and every archive is pinned by its hash. Files are swapped by a helper that runs after the app exits, and an update that never confirms a healthy start is rolled back automatically.
 
 The design follows Electrobun's updater (a static `update.json`, full archives, and a swap helper that runs after exit, with rollback), with one gap closed: **Electrobun signs neither the manifest nor the archives; this updater does.**
 
@@ -99,7 +99,7 @@ Clients that predate delta updates ignore the field.
 ## Client flow
 
 ```ts
-import { createUpdater } from "@kitop/shell/updater";
+import { createUpdater } from "kitop/updater";
 
 const updater = createUpdater({
   manifestUrl: "https://updates.example.com/myapp/{channel}/update.json",

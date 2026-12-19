@@ -1,6 +1,6 @@
 // tests/release.test.ts: a build without a test channel can't be asked from outside, so its server
 // code says what it finds, into the file KIT_PROBE names.
-import { onDesktopReady } from '@kitop/shell/server';
+import { onDesktopReady } from 'kitop/server';
 
 const file = Bun.env.KIT_PROBE;
 if (file) onDesktopReady(() => void probe(file));

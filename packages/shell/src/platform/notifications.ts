@@ -549,7 +549,7 @@ const web = {
 		if ((await web.request()) !== 'granted') throw new NativeApiError('denied', 'push.register: notifications are not allowed');
 		let sub = await reg.pushManager.getSubscription();
 		if (!sub) {
-			if (!opts.vapidPublicKey) throw new NativeApiError('invalid_args', 'push.register: browsers need `vapidPublicKey` (generateVapidKeys() from @kitop/shell/push)');
+			if (!opts.vapidPublicKey) throw new NativeApiError('invalid_args', 'push.register: browsers need `vapidPublicKey` (generateVapidKeys() from kitop/push)');
 			const key = Uint8Array.from(atob(opts.vapidPublicKey.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 			sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
 		}

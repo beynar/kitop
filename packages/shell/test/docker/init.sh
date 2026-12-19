@@ -16,7 +16,7 @@ if [ -z "$tgz" ]; then
   mkdir "$T/shell"
   (cd "$src" && tar -cf - --exclude=node_modules --exclude=native/build --exclude=test/docker/results .) | tar -xf - -C "$T/shell"
   (cd "$T/shell" && bun pm pack --destination "$T" --quiet >/dev/null)
-  tgz=$(ls "$T"/kitop-shell-*.tgz)
+  tgz=$(ls "$T"/kitop-*.tgz)
 fi
 adapter=$(bun -p "require('$src/package.json').peerDependencies['@sveltejs/adapter-bun']")
 # Under Node: `vite build` and the server, with no Bun on the PATH it could fall back on.
@@ -32,7 +32,7 @@ step "sv create: SvelteKit's demo app, with adapter-node"
 cd "$T"
 quiet node_only sv create --template demo --types ts --add sveltekit-adapter="adapter:node" --no-install app
 cd app
-bun install 2>&1 | tail -1
+quiet bun install
 git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm "sv create"
 
 step "the website, before: built and served by Node"
@@ -42,13 +42,13 @@ pages http://localhost:4190 / /about /sverdle /sverdle/how-to-play >"$T/before.t
 stop
 
 step "install the packages, then kitop init"
-bun add -d "$tgz" "@sveltejs/adapter-bun@$adapter" @types/bun 2>&1 | tail -1
+quiet bun add -d "$tgz" "@sveltejs/adapter-bun@$adapter" @types/bun
 git add -A && git -c user.name=t -c user.email=t@t commit -qm "packages"
 bunx kitop init
 changed=$(git status --porcelain | tr '\n' ' ')
 [ "$changed" = " M .gitignore  M package.json  M vite.config.ts ?? desktop.config.ts ?? tests/ " ] || { echo "init changed something else: $changed"; git status; exit 1; }
 # Its options and its adapter where they were: without the plugin, the config it had.
-[ "$(git show HEAD:vite.config.ts | tr -d ' \t\n,')" = "$(sed -e '/@kitop\/shell\/vite/d' -e 's/desktop()//' vite.config.ts | tr -d ' \t\n,')" ] || { echo "init changed vite.config.ts beyond desktop():"; git diff vite.config.ts; exit 1; }
+[ "$(git show HEAD:vite.config.ts | tr -d ' \t\n,')" = "$(sed -e '/kitop\/vite/d' -e 's/desktop()//' vite.config.ts | tr -d ' \t\n,')" ] || { echo "init changed vite.config.ts beyond desktop():"; git diff vite.config.ts; exit 1; }
 grep -q "bridge: { allow: \[\] }" desktop.config.ts || { echo "init wrote no bridge.allow:"; cat desktop.config.ts; exit 1; }
 
 step "the website, after: Node builds and serves the same pages"
@@ -89,8 +89,8 @@ for marker in INIT_DESKTOP_PAGE INIT_DESKTOP_DEP desktop:hydrated __desktopView 
   if grep -rq "$marker" build; then echo "$marker is in the website's build"; exit 1; fi
 done
 # Of the shell, the server has its `host` and nothing else.
-shell=$(grep -ho '"[^"]*@kitop/shell/[^"]*"' build/server/*.map build/server/chunks/*.map 2>/dev/null | sort -u | tr '\n' ' ')
-[ "$shell" = '"../../node_modules/@kitop/shell/src/host/website.js" ' ] || { echo "the website's server has more of the shell: $shell"; exit 1; }
+shell=$(grep -ho '"[^"]*kitop/[^"]*"' build/server/*.map build/server/chunks/*.map 2>/dev/null | sort -u | tr '\n' ' ')
+[ "$shell" = '"../../node_modules/kitop/src/host/website.js" ' ] || { echo "the website's server has more of the shell: $shell"; exit 1; }
 
 step "kitop doctor, then the desktop app: built and launched"
 bunx kitop doctor
@@ -98,13 +98,14 @@ quiet bunx kitop build --linux
 grep -E "✓ /" "$T/out.log" | tail -1
 # What it ships of others, with their licenses: Bun's runtime, the pages' packages, the server's.
 notices=.desktop/dist/App/THIRD_PARTY_NOTICES.txt
-for name in "Bun $(bun --version), the runtime" JavaScriptCore "@kitop/shell 0.1.0" "nlohmann/json" "svelte 5." "@sveltejs/kit 3." "@neoconfetti/svelte" "devalue"; do
+version=$(bun -p "require('./node_modules/kitop/package.json').version")
+for name in "Bun $(bun --version), the runtime" JavaScriptCore "kitop $version, the framework" "nlohmann/json" "svelte 5." "@sveltejs/kit 3." "@neoconfetti/svelte" "devalue"; do
   grep -q "$name" "$notices" || { echo "$notices doesn't name $name:"; grep -A1 -E '^=+$' "$notices" | grep -vE '^(=+|--)?$'; exit 1; }
 done
 echo "$notices: $(grep -A1 -E '^=+$' "$notices" | grep -vE '^(=+|--)?$' | sed 's/ (.*//' | tr '\n' ';')"
 cat > tests/converted.test.ts <<'TEST'
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { launch, type AppHandle } from '@kitop/shell/test';
+import { launch, type AppHandle } from 'kitop/test';
 
 let app: AppHandle;
 beforeAll(async () => (app = await launch()));
@@ -133,8 +134,8 @@ quiet node_only sv create --template minimal --types ts --add sveltekit-adapter=
 cd site
 # What a static site has, and sv leaves to it.
 echo "export const prerender = true;" > src/routes/+layout.ts
-bun install 2>&1 | tail -1
-bun add -d "$tgz" "@sveltejs/adapter-bun@$adapter" @types/bun 2>&1 | tail -1
+quiet bun install
+quiet bun add -d "$tgz" "@sveltejs/adapter-bun@$adapter" @types/bun
 bunx kitop init >/dev/null
 mkdir -p src/routes/where
 echo "<p>host is {host.available ? 'the desktop' : 'a website'}</p>" > src/routes/where/+page.svelte

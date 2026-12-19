@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { launch } from '@kitop/shell/test';
+import { launch } from 'kitop/test';
 import { defaultDataDir } from '../../src/updater/platform.ts';
 
 const W = '/tmp/update';

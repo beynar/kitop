@@ -6,11 +6,11 @@ sidebar:
   icon: house
 ---
 
-`@kitop/shell` turns a SvelteKit app into a native app without changing the app. SSR, remote functions, form actions, endpoints and `bun:sqlite` run in-process on Bun. The UI is the system web view: WKWebView on macOS, WebKitGTK on Linux, WebView2 on Windows. The build output contains a compiled app executable and the native libraries. On macOS, it is a signed, notarizable `.app` bundle.
+`kitop` turns a SvelteKit app into a native app without changing the app. SSR, remote functions, form actions, endpoints and `bun:sqlite` run in-process on Bun. The UI is the system web view: WKWebView on macOS, WebKitGTK on Linux, WebView2 on Windows. The build output contains a compiled app executable and the native libraries. On macOS, it is a signed, notarizable `.app` bundle.
 
 ```ts vite.config.ts
 import { sveltekit } from '@sveltejs/kit/vite';
-import { desktop } from '@kitop/shell/vite';
+import { desktop } from 'kitop/vite';
 import { defineConfig } from 'vite';
 
 // The shell, next to SvelteKit's own plugin.
@@ -19,7 +19,7 @@ export default defineConfig({ plugins: [sveltekit({ experimental: { remoteFuncti
 ```
 
 ```ts desktop.config.ts
-import { defineConfig } from '@kitop/shell/config';
+import { defineConfig } from 'kitop/config';
 
 export default defineConfig({
   appName: 'Notes',

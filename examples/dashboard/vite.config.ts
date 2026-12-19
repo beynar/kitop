@@ -1,6 +1,6 @@
 import tailwindcss from '@tailwindcss/vite';
 import { sveltekit } from '@sveltejs/kit/vite';
-import { desktop } from '@kitop/shell/vite';
+import { desktop } from 'kitop/vite';
 import { defineConfig } from 'vite';
 
 export default defineConfig({

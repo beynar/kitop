@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { addDesktopPlugin, bridgeRules, desktopConfig, stringifyLike } from "./init-edit.ts";
 
 test("desktop() goes next to sveltekit(), which keeps its options", () => {
-  const head = "import { sveltekit } from '@sveltejs/kit/vite';\nimport { desktop } from '@kitop/shell/vite';\n";
+  const head = "import { sveltekit } from '@sveltejs/kit/vite';\nimport { desktop } from 'kitop/vite';\n";
   expect(addDesktopPlugin("import { sveltekit } from '@sveltejs/kit/vite';\nplugins: [sveltekit({ adapter: adapter() })],")).toBe(`${head}plugins: [sveltekit({ adapter: adapter() }), desktop()],`);
   // On lines of its own, with a parenthesis in a string and a plugin after it.
   expect(addDesktopPlugin("import { sveltekit } from '@sveltejs/kit/vite';\n\tplugins: [\n\t\tsveltekit({\n\t\t\tout: join('a', 'b)'),\n\t\t}),\n\t\tother()\n\t]")).toBe(`${head}\tplugins: [\n\t\tsveltekit({\n\t\t\tout: join('a', 'b)'),\n\t\t}),\n\t\tdesktop(),\n\t\tother()\n\t]`);
@@ -43,7 +43,7 @@ test("desktop.config.ts from init loads, and says what bridge.allow is for", asy
     expect(text).toContain("https://docs.example/host#restricting-pages");
     expect(desktopConfig("My Site", "com.example.mysite", [], "x")).toContain("bridge: { allow: [] }");
     // What defineConfig takes, without the package installed there.
-    writeFileSync(join(dir, "desktop.config.ts"), text.replace("import { defineConfig } from '@kitop/shell/config';", "const defineConfig = (c: object) => c;"));
+    writeFileSync(join(dir, "desktop.config.ts"), text.replace("import { defineConfig } from 'kitop/config';", "const defineConfig = (c: object) => c;"));
     const { default: config } = await import(join(dir, "desktop.config.ts"));
     expect(config.bridge.allow).toEqual(["notifications.*"]);
     expect(config.appName).toBe("My Site");

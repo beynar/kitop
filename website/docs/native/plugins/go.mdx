@@ -74,8 +74,8 @@ func main() {}
 After `vite dev` writes `native.checksum.go` to `src/native.d.ts`, call it from a page or server code:
 
 ```ts
-import { native } from '@kitop/shell/native';
-import { onPlatform } from '@kitop/shell/platform';
+import { native } from 'kitop/native';
+import { onPlatform } from 'kitop/platform';
 
 const requestId = crypto.randomUUID();
 const off = onPlatform<{ requestId: string; bytes: number }>(

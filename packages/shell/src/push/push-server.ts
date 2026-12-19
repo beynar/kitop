@@ -6,7 +6,7 @@
  * this server never sees their content. The wire rules live in protocol.ts, shared with the
  * Cloudflare implementation (packages/push-worker); this file is storage + sockets.
  *
- *   import { servePush } from '@kitop/shell/push-server';
+ *   import { servePush } from 'kitop/push-server';
  *   servePush({ port: 8080, publicUrl: 'https://push.example.com', db: 'push.sqlite' });
  *
  * Or mount it in your own Bun.serve: `const push = createPushServer(opts)` then
