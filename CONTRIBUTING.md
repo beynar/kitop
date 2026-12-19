@@ -4,7 +4,7 @@ kitop is `packages/shell`. Each folder installs on its own with Bun: there are n
 
 ## What you need
 
-- [Bun](https://bun.sh) 1.4 or newer. CI runs 1.4.4.
+- [Bun](https://bun.sh) 1.4 or newer. CI runs 1.5.0.
 - On macOS, the Xcode command line tools (`xcode-select --install`).
 - Docker, for the Linux suites and for building Windows from macOS or Linux.
 

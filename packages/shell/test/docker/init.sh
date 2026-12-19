@@ -98,7 +98,7 @@ quiet bunx kitop build --linux
 grep -E "✓ /" "$T/out.log" | tail -1
 # What it ships of others, with their licenses: Bun's runtime, the pages' packages, the server's.
 notices=.desktop/dist/App/THIRD_PARTY_NOTICES.txt
-for name in "Bun 1.4.4, the runtime" JavaScriptCore "@kitop/shell 0.1.0" "nlohmann/json" "svelte 5." "@sveltejs/kit 3." "@neoconfetti/svelte" "devalue"; do
+for name in "Bun $(bun --version), the runtime" JavaScriptCore "@kitop/shell 0.1.0" "nlohmann/json" "svelte 5." "@sveltejs/kit 3." "@neoconfetti/svelte" "devalue"; do
   grep -q "$name" "$notices" || { echo "$notices doesn't name $name:"; grep -A1 -E '^=+$' "$notices" | grep -vE '^(=+|--)?$'; exit 1; }
 done
 echo "$notices: $(grep -A1 -E '^=+$' "$notices" | grep -vE '^(=+|--)?$' | sed 's/ (.*//' | tr '\n' ';')"

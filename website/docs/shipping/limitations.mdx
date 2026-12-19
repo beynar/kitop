@@ -7,7 +7,7 @@ Desktop only: macOS, Windows, Linux. iOS can't run Bun, so mobile isn't a target
 
 ## Everywhere
 
-- **Smaller builds need a canary Bun.** `build.trim` and `build.aot` are unavailable on stable Bun. See [Distribution](/shipping/distribution#macos).
+- **AOT requires a host build.** Bun 1.5 compiles ahead of time for the host OS and architecture. Test dynamic uses of Bun APIs in the packaged app. See [AOT and smaller executables](/shipping/distribution#aot-and-smaller-executables).
 - **Ops vary by platform.** Many window and app ops are macOS-only, or macOS and Linux, and answer `unsupported` elsewhere. `host.capabilities.describe()` lists the operations registered in the running build; a registered operation can still reject because the OS, permission or runtime is unavailable.
 - **WebKit limits a page's history calls.** On macOS and Linux, the 101st `pushState` or `replaceState` in 10 seconds throws a `SecurityError`. A `goto()` in that window rejects, and the address stays where it was. A tab shortcut held down only leaves the address behind until the next change.
 - **No screen reader has been run.** axe-core and real key presses check what the framework draws, on Linux only. See [Accessibility](/ui/accessibility).

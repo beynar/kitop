@@ -66,6 +66,12 @@ describe("kitop create", () => {
 });
 
 describe("kitop doctor", () => {
+  test("checks the compiler selected by build.bun", () => {
+    const dir = project();
+    writeFileSync(join(dir, "desktop.config.ts"), "export default { appName: 'App', identifier: 'com.example.app', build: { bun: 'kitop-missing-bun' } };\n");
+    expect(run(dir, "doctor").out).toContain("kitop-missing-bun: --aot and --trim unavailable");
+  }, 60_000);
+
   test("exits non-zero when a check fails", () => {
     const dir = project();
     rmSync(join(dir, "node_modules", "@sveltejs", "adapter-bun"), { recursive: true });

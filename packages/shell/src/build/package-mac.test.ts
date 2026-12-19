@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { appendFileSync, copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { dmgVolumeKB, notarySubmit, verifyCodesign } from "./package.ts";
+import { resolveConfig } from "../config.ts";
+import { dmgVolumeKB, entitlements, notarySubmit, verifyCodesign } from "./package.ts";
 
 test("notarytool: no answer is tried again, a refusal isn't, and it stops somewhere", async () => {
   const replies = (...outs: string[]) => {
@@ -41,4 +42,21 @@ test("the DMG's volume has room to spare: hdiutil's own APFS size can be too sma
   // A --trim app of 70,784 KB that hdiutil left without room, every time.
   expect(dmgVolumeKB(70_784)).toBe(101_325);
   expect(dmgVolumeKB(0)).toBe(16_384);
+});
+
+test("entitlements: AOT builds drop JIT/W^X entitlements while keeping library validation and permissions", () => {
+  const c = resolveConfig(tmpdir(), { appName: "App", identifier: "com.example.app", permissions: { camera: "Scan" } });
+  const jit = entitlements(c);
+  expect(jit["com.apple.security.cs.allow-jit"]).toBe(true);
+  expect(jit["com.apple.security.cs.allow-unsigned-executable-memory"]).toBe(true);
+  expect(jit["com.apple.security.cs.disable-executable-page-protection"]).toBe(true);
+  expect(jit["com.apple.security.cs.disable-library-validation"]).toBe(true);
+  expect(jit["com.apple.security.device.camera"]).toBe(true);
+
+  const aot = entitlements(c, { aot: true });
+  expect(aot["com.apple.security.cs.allow-jit"]).toBeUndefined();
+  expect(aot["com.apple.security.cs.allow-unsigned-executable-memory"]).toBeUndefined();
+  expect(aot["com.apple.security.cs.disable-executable-page-protection"]).toBeUndefined();
+  expect(aot["com.apple.security.cs.disable-library-validation"]).toBe(true);
+  expect(aot["com.apple.security.device.camera"]).toBe(true);
 });

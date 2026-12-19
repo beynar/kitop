@@ -39,13 +39,13 @@ test("the notices: Bun and what it links, kitop, the native libraries, then each
   const text = thirdPartyNotices({
     appName: "Notes",
     target: "windows",
-    bunVersion: "1.4.4",
+    bunVersion: "1.5.0",
     addons: false,
     modules: [join(root, "node_modules/zed/index.js"), join(root, "node_modules/zed/other.js"), join(root, "node_modules/@scope/alpha/a.js"), join(root, "node_modules/bare/b.js"), join(root, "src/app.js")],
   });
   expect(text).toStartWith("Notes includes the software below");
   expect(text).toContain("the WebView2 runtime, part of Windows or installed with it: it isn't in the app");
-  expect(text).toContain("Bun 1.4.4, the runtime in the executable");
+  expect(text).toContain("Bun 1.5.0, the runtime in the executable");
   expect(text).toContain("statically links JavaScriptCore");
   expect(text).toContain("@kitop/shell");
   expect(text).toContain("Niels Lohmann");
@@ -62,5 +62,5 @@ test("the notices: Bun and what it links, kitop, the native libraries, then each
   expect(text).toContain("ZED LICENSE TEXT");
   expect(text).toContain("(bare has no license file; its package.json says Apache-2.0)");
   // Another Bun than the license's: said so.
-  expect(thirdPartyNotices({ appName: "N", target: "macos", bunVersion: "1.5.0", addons: true, modules: [] })).toContain("(Bun 1.4.4's LICENSE.md)");
+  expect(thirdPartyNotices({ appName: "N", target: "macos", bunVersion: "1.4.4", addons: true, modules: [] })).toContain("(Bun 1.5.0's LICENSE.md)");
 });

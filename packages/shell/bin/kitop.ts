@@ -136,8 +136,6 @@ async function doctor() {
   console.log("\n  kitop doctor\n");
   const bunVersion = Bun.version;
   Bun.semver.order(bunVersion, "1.4.0") >= 0 ? ok(`Bun ${bunVersion}`) : bad(`Bun ${bunVersion} (needs ≥ 1.4)`);
-  const canary = (await $`bun --revision`.nothrow().text()).includes("canary");
-  canary ? ok("Bun canary: --aot/--trim available") : warn("Bun stable: build.aot/trim need canary (KITOP_BUN or build.bun)");
   const has = async (tool: string) => (await $`which ${tool}`.nothrow().quiet()).exitCode === 0;
   if (process.platform === "darwin") {
     ok(`macOS ${(await $`sw_vers -productVersion`.text()).trim()} ${process.arch}`);
@@ -183,6 +181,11 @@ async function doctor() {
     const { loadConfig } = await import("../src/config.ts");
     const c = await loadConfig(root);
     ok(`desktop.config: ${c.appName} (${c.identifier}) v${c.version}${c.native ? `, native plugin in ${c.native}` : ""}`);
+    const { compilerFeatures } = await import("../src/build/bun-compile.ts");
+    const compiler = c.build?.bun ?? process.env.KITOP_BUN ?? process.execPath;
+    const features = await compilerFeatures(compiler);
+    if (features.aot && features.trim) ok(`${compiler}: --aot and --trim available`);
+    else warn(`${compiler}: ${[!features.aot && "--aot", !features.trim && "--trim"].filter(Boolean).join(" and ")} unavailable. Use Bun 1.5+ (build.bun or KITOP_BUN)`);
     if (c.identifier.startsWith("com.example.")) warn(`identifier ${c.identifier}: use a domain you own before you ship. It names the app to the OS and locates its data, so changing it later strands what users saved`);
     c.icon ? ok(`icon ${relative(root, c.icon.source)}`) : warn("no icon (icon.png, static/icon.png or `icon` in desktop.config)");
     if (c.bridgeAllow.includes("*")) warn('bridge.allow has "*": a page can call every native operation, so an XSS reaches the keychain and files. List what your pages use before shipping');

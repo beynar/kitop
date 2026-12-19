@@ -486,20 +486,24 @@ export function patchExeResources(exe: string, opts: { ico?: Buffer; version?: B
 
 async function compileExe(c: ResolvedConfig, stage: string, out: string, arch: Arch, ico: string | null): Promise<void> {
   const bun = c.build?.bun ?? process.env.KITOP_BUN ?? process.execPath;
+  const native = isWindowsHost && arch === process.arch;
   // A desktop app must not pick up bunfig.toml / .env from its working directory.
-  const flags = ["--no-compile-autoload-bunfig", "--no-compile-autoload-dotenv", `--target=bun-windows-${arch}`, "--windows-hide-console"];
-  flags.push(...(await sizeFlags(c, bun, { aot: false, warn })));
-  if (c.build?.aot) warn("build.aot is ignored for Windows (Bun's --aot can't cross-compile)");
+  const flags = ["--no-compile-autoload-bunfig", "--no-compile-autoload-dotenv", "--windows-hide-console"];
+  if (!native) flags.push(`--target=bun-windows-${arch}`);
+  flags.push(...(await sizeFlags(c, bun, { aot: native, warn })));
+  if (c.build?.aot && !native) warn("build.aot is ignored when cross-compiling Windows (Bun's --aot is host-only)");
   // Bun edits PE resources only on a Windows host; elsewhere patchExeResources does it after.
-  if (isWindowsHost) {
-    const v = fileVersion(c.version).join(".");
-    flags.push(`--windows-title=${c.appName}`, `--windows-publisher=${publisher(c)}`, `--windows-version=${v}`, `--windows-description=${c.appName}`);
-    if (c.copyright) flags.push(`--windows-copyright=${c.copyright}`);
-    if (ico) flags.push(`--windows-icon=${ico}`);
+  const windows = isWindowsHost
+    ? { hideConsole: true, title: c.appName, publisher: publisher(c), version: fileVersion(c.version).join("."), description: c.appName, copyright: c.copyright, icon: ico ?? undefined }
+    : undefined;
+  if (windows) {
+    for (const key of ["title", "publisher", "version", "description", "copyright", "icon"] as const) {
+      if (windows[key]) flags.push(`--windows-${key}=${windows[key]}`);
+    }
   }
   const rev = (await $`${bun} --revision`.text()).trim();
   log(`bun build --compile ${flags.filter((f) => !f.startsWith("--windows-") || f === "--windows-hide-console").join(" ")} (${rev})`);
-  await compileStaged(bun, stage, out, flags, warn, !keepsTestChannel(c));
+  await compileStaged(bun, stage, out, flags, warn, !keepsTestChannel(c), { config: c, windows });
 }
 
 function publisher(c: ResolvedConfig): string {

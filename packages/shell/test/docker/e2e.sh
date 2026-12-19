@@ -47,7 +47,7 @@ A11Y_APP=dashboard A11Y_SPLIT=1 bun test --timeout 60000 /work/packages/shell/te
 prepare kit-conformance
 bunx --bun vite build 2>&1 | grep -E " error|✓ /" | tail -1
 bun test --timeout 60000 tests/bridge.test.ts
-KIT_NO_LIST=1 bunx kitop build --linux --release 2>&1 | grep -E " error|✓ /" | tail -1
+KIT_NO_LIST=1 KITOP_AOT=1 bunx kitop build --linux --release
 grep -q 'testChannel: false' .desktop/stage/desktop-worker.js
 bun test --timeout 90000 tests/release.test.ts
 

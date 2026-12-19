@@ -118,11 +118,12 @@ async function compile(c: ResolvedConfig, stage: string, out: string, arch: Arch
   const bun = c.build?.bun ?? process.env.KITOP_BUN ?? process.execPath;
   const native = process.platform === "linux" && arch === hostArch;
   // A desktop app must not pick up bunfig.toml / .env from its launch directory.
-  const flags = ["--no-compile-autoload-bunfig", "--no-compile-autoload-dotenv", `--target=bun-linux-${arch}`];
+  const flags = ["--no-compile-autoload-bunfig", "--no-compile-autoload-dotenv"];
+  if (!native) flags.push(`--target=bun-linux-${arch}`);
   flags.push(...(await sizeFlags(c, bun, { aot: native, warn }))); // --aot can't cross-compile
   const rev = (await $`${bun} --revision`.text()).trim();
   log(`bun build --compile ${flags.join(" ")} (${rev})`);
-  await compileStaged(bun, stage, out, flags, warn, !keepsTestChannel(c));
+  await compileStaged(bun, stage, out, flags, warn, !keepsTestChannel(c), { config: c });
 }
 
 const KNOWN_MIME: Record<string, string> = {

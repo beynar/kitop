@@ -150,17 +150,23 @@ export function infoPlist(c: ResolvedConfig, exe: string, icon: "none" | "icns" 
 // ---------------------------------------------------------------------------
 // Signing
 
-/** What a compiled Bun executable needs under the hardened runtime (bun.com/docs/guides/runtime/codesign-macos-executable). */
-const BUN_ENTITLEMENTS: Record<string, boolean> = {
+/** Entitlements Bun's JIT needs under the hardened runtime (bun.com/docs/guides/runtime/codesign-macos-executable).
+ *  Omitted when every slice in the app is compiled ahead of time (`build.aot: true`). */
+const BUN_JIT_ENTITLEMENTS: Record<string, boolean> = {
   "com.apple.security.cs.allow-jit": true,
   "com.apple.security.cs.allow-unsigned-executable-memory": true,
   "com.apple.security.cs.disable-executable-page-protection": true,
-  // Bun extracts embedded N-API addons / bun:ffi libraries to a temp dir before dlopen.
+};
+
+/** Needed by both JIT and AOT builds: bun:ffi and embedded N-API addons dlopen bundled/extracted libraries. */
+const BUN_BASE_ENTITLEMENTS: Record<string, boolean> = {
   "com.apple.security.cs.disable-library-validation": true,
 };
 
-export function entitlements(c: ResolvedConfig): Record<string, unknown> {
-  const e: Record<string, unknown> = { ...BUN_ENTITLEMENTS };
+export function entitlements(c: ResolvedConfig, opts: { aot?: boolean } = {}): Record<string, unknown> {
+  const e: Record<string, unknown> = opts.aot
+    ? { ...BUN_BASE_ENTITLEMENTS }
+    : { ...BUN_JIT_ENTITLEMENTS, ...BUN_BASE_ENTITLEMENTS };
   const usage = Object.keys(c.osPermissions);
   const has = (short: string) => usage.includes(short) || usage.includes(USAGE_KEYS[short]!);
   if (has("camera")) e["com.apple.security.device.camera"] = true;
@@ -199,7 +205,7 @@ export async function verifyCodesign(path: string): Promise<void> {
   if (r.exitCode !== 0) throw new Error(`${basename(path)} doesn't verify after signing:\n${r.stderr.toString()}`);
 }
 
-async function signApp(app: string, exe: string, c: ResolvedConfig, work: string): Promise<"ad-hoc" | "identity"> {
+async function signApp(app: string, exe: string, c: ResolvedConfig, work: string, aot: boolean): Promise<"ad-hoc" | "identity"> {
   const identity = signIdentity(c);
   // Before the first file: a name two certificates share fails on every one of them. One that
   // isn't found is left to codesign, which can still sign with a certificate the keychain doesn't trust.
@@ -210,7 +216,7 @@ async function signApp(app: string, exe: string, c: ResolvedConfig, work: string
   }
   const runtime = c.sign?.hardenedRuntime ?? identity !== "-";
   const entFile = join(work, "entitlements.plist");
-  const ent = entitlements(c);
+  const ent = entitlements(c, { aot });
   // Restricted entitlements (push) need a provisioning profile, or AMFI kills the app at launch.
   if (c.sign?.provisioningProfile) {
     const profile = resolve(c.root, c.sign.provisioningProfile);
@@ -309,7 +315,7 @@ export function localizedStrings(c: ResolvedConfig): Record<string, string> {
 // ---------------------------------------------------------------------------
 // Compile
 
-async function compile(c: ResolvedConfig, stage: string, out: string, arch: Arch): Promise<void> {
+async function compile(c: ResolvedConfig, stage: string, out: string, arch: Arch): Promise<{ aot: boolean }> {
   const bun = c.build?.bun ?? process.env.KITOP_BUN ?? process.execPath;
   // A desktop app must not pick up bunfig.toml / .env from whatever directory it
   // is launched in (behavior changes, environment injection).
@@ -317,7 +323,7 @@ async function compile(c: ResolvedConfig, stage: string, out: string, arch: Arch
   if (arch !== hostArch) flags.push(`--target=bun-darwin-${arch}`);
   const rev = (await $`${bun} --revision`.text()).trim();
   log(`bun build --compile ${flags.join(" ")} (${rev}, ${arch})`);
-  await compileStaged(bun, stage, out, flags, (m) => console.log(`  \x1b[33m!\x1b[0m ${m}`), !keepsTestChannel(c));
+  return compileStaged(bun, stage, out, flags, (m) => console.log(`  \x1b[33m!\x1b[0m ${m}`), !keepsTestChannel(c), { config: c });
 }
 
 // ---------------------------------------------------------------------------
@@ -342,10 +348,12 @@ async function packageMac(c: ResolvedConfig, stage: string): Promise<PackageResu
   // 1. executables (+ lipo)
   const exeOut = join(work, exe);
   const slices: string[] = [];
+  let allAot = arches.length > 0;
   for (const arch of arches) {
     const out = arches.length > 1 ? `${exeOut}-${arch}` : exeOut;
-    await compile(c, stage, out, arch);
+    const { aot } = await compile(c, stage, out, arch);
     slices.push(out);
+    allAot &&= aot;
   }
   if (slices.length > 1) await $`lipo -create ${slices} -output ${exeOut}`.quiet();
 
@@ -414,7 +422,7 @@ async function packageMac(c: ResolvedConfig, stage: string): Promise<PackageResu
   log(`${basename(app)}  executable ${mb(join(app, "Contents/MacOS", exe))} (${arches.join("+")})`);
 
   // 3. sign + notarize
-  const signed = await signApp(app, exe, c, work);
+  const signed = await signApp(app, exe, c, work, allAot);
   log(`codesign: ${signed === "ad-hoc" ? "ad-hoc (set sign.identity or $CODESIGN_IDENTITY to distribute)" : signIdentity(c)}`);
   const profile = c.sign?.notaryProfile ?? process.env.NOTARY_PROFILE;
   let notarized = false;

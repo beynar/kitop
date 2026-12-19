@@ -30,7 +30,7 @@ export interface SignConfig {
   /** codesign identity ("Developer ID Application: Name (TEAMID)"), "-" for ad-hoc.
    *  Default: $CODESIGN_IDENTITY, else ad-hoc. */
   identity?: string;
-  /** Extra entitlements merged into the defaults Bun needs (JIT). */
+  /** Extra entitlements merged into the defaults for this build. */
   entitlements?: Record<string, boolean | string | string[]>;
   /** Hardened runtime (required for notarization). Default: true unless ad-hoc. */
   hardenedRuntime?: boolean;
@@ -56,18 +56,27 @@ export interface SignConfig {
   };
 }
 
+export interface TrimConfig {
+  /** Bun trim features to keep even when static detection sees no use (e.g. `"interpreter"`, `"sqlite"`). */
+  allow?: string[];
+  /** Extra Bun trim features to remove explicitly (see bun.com/docs/compiler/size). */
+  remove?: string[];
+  /** Locales for `--trim-locales`. Defaults to en, language and the app's locales. False leaves the choice to Bun. */
+  locales?: string | string[] | false;
+}
+
 export interface BuildConfig {
   /** Target OS. Default: the host. Linux/Windows can be built from macOS (cross-compiled; --aot is host-only). */
   target?: "macos" | "linux" | "windows";
   /** Linux/Windows target architecture. Default: x64. */
   targetArch?: "x64" | "arm64";
-  /** Bun `--aot`: machine code at build time — a few MB smaller, and the app's own process about a
-   *  third lighter (measured: 66 → 46 MB idle, 107 → 50 MB after a burst of renders). Needs a Bun
-   *  that has it (canary today: `bun`). Default false. */
+  /** Compile to machine code with Bun 1.5+ on the host OS and architecture. Default false.
+   *  KITOP_AOT=1 enables it and KITOP_AOT=0 disables it. Fully AOT macOS apps omit JIT entitlements. */
   aot?: boolean;
-  /** Bun `--trim`: drop the Bun APIs the app never calls, the Bun command line first (~45 MB).
-   *  Default: on when the Bun compiling has it (canary today); `false` turns it off. */
-  trim?: boolean;
+  /** Bun `--trim`: drop unused Bun APIs (Bun 1.5+). Default: on when the compiling Bun supports it; `false` turns
+   *  it off. With `aot: true`, kitop scans the bundled server graph and strips unused optional subsystems and the
+   *  JS interpreter (`disallowCodeGenerationFromStrings: "strict"`) unless named in `trim.allow`. */
+  trim?: boolean | TrimConfig;
   /** Bun binary used to compile. Default: $KITOP_BUN or the running Bun. */
   bun?: string;
   /** Also build the x64 slice and lipo a universal app. */
@@ -309,10 +318,14 @@ export function resolveConfig(root: string, config: Partial<DesktopConfig>, conf
       throw new Error(`kitop: invalid or WebKit-reserved protocol "${scheme}"`);
   }
   const nativeDir = config.native === false ? null : resolve(root, config.native ?? "native");
-  // `KITOP_TARGET=windows vite build` builds another target without editing the config.
+  // `KITOP_TARGET=windows vite build` / `KITOP_AOT=1 vite build` override without editing the config.
   const envTarget = process.env.KITOP_TARGET as BuildConfig["target"] | undefined;
   const envArch = process.env.KITOP_TARGET_ARCH as BuildConfig["targetArch"] | undefined;
-  const build = envTarget || envArch ? { ...config.build, ...(envTarget && { target: envTarget }), ...(envArch && { targetArch: envArch }) } : config.build;
+  const aot = process.env.KITOP_AOT;
+  const envAot = aot === "1" || aot === "true" ? true : aot === "0" || aot === "false" ? false : undefined;
+  const build = envTarget || envArch || envAot !== undefined
+    ? { ...config.build, ...(envTarget && { target: envTarget }), ...(envArch && { targetArch: envArch }), ...(envAot !== undefined && { aot: envAot }) }
+    : config.build;
   const osPermissions: Record<string, string> = {};
   for (const [k, reason] of Object.entries(PAGE_PERMISSIONS)) if (config.permissions?.[k] !== false) osPermissions[k] = reason(appName);
   Object.assign(osPermissions, config.usageDescriptions);

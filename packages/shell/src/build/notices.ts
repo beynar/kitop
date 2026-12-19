@@ -9,7 +9,7 @@ import type { ResolvedConfig } from "../config.ts";
 
 export const NOTICES_FILE = "THIRD_PARTY_NOTICES.txt";
 /** The Bun whose LICENSE.md is in licenses/bun.md: the one CI builds with. */
-const BUN_LICENSE_VERSION = "1.4.4";
+const BUN_LICENSE_VERSION = "1.5.0";
 const shellRoot = resolve(import.meta.dir, "../..");
 const native = join(shellRoot, "native");
 

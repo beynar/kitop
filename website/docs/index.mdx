@@ -53,8 +53,10 @@ Hello-world app on macOS 26.5 (M4 Pro), all processes counted. Numbers from the 
 | Electron 45 | 258 MB | 115 MB | 303 ms | 88–149 MB |
 | Tauri 2.12 | 4 MB | 1.8 MB | 313 ms | 75–170 MB |
 | Electrobun 2.0 | 31 MB (187 MB installed) | 31 MB | 396 ms | 86 MB |
-| kitop, Bun stable | 86 MB | 39 MB | 378 ms | 87 MB |
-| kitop, `--aot --trim` (Bun canary) | 45 MB | 19 MB | 334 ms | 85 MB |
+| kitop, Bun 1.4.4 | 86 MB | 39 MB | 378 ms | 87 MB |
+| kitop, `--aot --trim` (Bun 1.4.4 canary) | 45 MB | 19 MB | 334 ms | 85 MB |
+
+For Bun 1.5 builds, see [AOT and smaller executables](/shipping/distribution#aot-and-smaller-executables).
 
 - **Electron** ships Chromium and Node; you write the main process and IPC yourself. kitop is 3 to 6 times smaller and runs your SvelteKit server unchanged.
 - **Tauri** is about 10 times smaller (no bundled server JavaScript runtime). kitop keeps SSR and server code in TypeScript on Bun, with Rust, Go, Swift, Objective-C, C, C++ or Node-API for native code.

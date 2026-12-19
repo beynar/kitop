@@ -6,7 +6,7 @@
 # Node and sv.
 FROM ubuntu:24.04
 ARG TARGETARCH
-ARG BUN_VERSION=1.4.4
+ARG BUN_VERSION=1.5.0
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential pkg-config ca-certificates curl unzip git file xz-utils \

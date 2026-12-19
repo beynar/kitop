@@ -34,7 +34,7 @@ CODESIGN_IDENTITY="Developer ID Application: You (TEAMID)" NOTARY_PROFILE=notary
 The pipeline:
 
 1. **Info.plist** from the config: `identifier`, `version`, URL `schemes`, document types (`fileTypes`), usage strings (`permissions`), `LSUIElement` (`trayOnly`), `build.minimumSystemVersion` (default `12.0`) and any extra `plist` keys.
-2. **Signing.** Nested code first, then the bundle, with the hardened runtime and the entitlements Bun's JIT needs, plus device entitlements derived from `permissions`. `sign.entitlements` adds more; `sign.provisioningProfile` embeds a profile (needed for APNs).
+2. **Signing.** Nested code first, then the bundle, with the hardened runtime and device entitlements derived from `permissions`. All builds allow loading bundled native libraries. Only builds with at least one non-AOT slice get the JIT entitlements. `sign.entitlements` adds more and `sign.provisioningProfile` embeds a profile (needed for APNs).
 3. **Notarization.** When an identity and a notary profile are set, a local pre-flight runs, then the app and the DMG are submitted with `notarytool` and stapled.
 
 Bundled sidecars and addons are nested code. On macOS each sidecar is signed before the app with the app's identity and the hardened runtime, but without the app's entitlement file, so a sidecar that needs an entitlement (JIT, camera, microphone) does not get it under the hardened runtime. The packager has no per-sidecar entitlements, so keep such work in the app process or in a binary that needs none. Notarization covers them. On Windows, bundled `.exe` sidecars and addons are included in Authenticode signing; on Linux there is no signing step.
@@ -68,7 +68,27 @@ sign: { identity: 'Developer ID Application: You (TEAMID)', notaryProfile: 'nota
 
 **Universal builds.** `build: { universal: true }` builds both arm64 and x64 slices (Bun cross-compiles the other executable slice) and lipos the executable, `libshell`, the plugins and compiled addons into one app. Prebuilt addons must already contain the slices you need; sidecars are copied without merging architectures.
 
-**Smaller builds.** `build.trim` drops the Bun APIs your app never calls (about 45 MB), and `build.aot` compiles to machine code at build time, which uses less memory. Both need a Bun that supports `--trim` and `--aot`: today that is canary, not stable, so default builds are larger. Point `build.bun` or `KITOP_BUN` at a canary binary; `bunx kitop doctor` reports whether yours qualifies. When available, `trim` is on by default (`trim: false` opts out, and the packager retries without it if the target runtime rejects it); `aot` is opt-in with `build: { aot: true }`, and is skipped for the other slice of a universal build and for Windows builds.
+## AOT and smaller executables
+
+Bun 1.5 ships two experimental compiler options. Run `bunx kitop doctor` to check the compiler selected by `build.bun`, `KITOP_BUN` or the running Bun, in that order.
+
+- **Trimming** is on by default when supported. Set `build.trim` to `false` to keep the runtime intact. When a cross-build runtime rejects trimming, kitop retries without it.
+- **Ahead-of-time compilation** turns JavaScript into machine code at build time. Set `build.aot` to `true` or run `KITOP_AOT=1 bunx kitop build --mac`. `KITOP_AOT=0` turns it off. AOT applies to the host OS and architecture on macOS, Windows and Linux. The other slice of a universal Mac app uses the normal compiler, so the app still gets JIT entitlements.
+
+With both options enabled, kitop scans the bundled server, workers, jobs and services. It removes development tools, optional Bun features it doesn't find and the JavaScript interpreter. By default, `eval` and `new Function` throw and `fn.toString()` omits function bodies. Test your packaged app, especially code that chooses APIs at runtime.
+
+```ts desktop.config.ts
+build: {
+  aot: true,
+  trim: {
+    allow: ['sqlite', 'interpreter'], // a dynamically loaded database and code generated from strings
+    remove: ['redis'],                // even if the bundle mentions it
+    locales: ['en', 'fr', 'de']
+  }
+}
+```
+
+`allow` wins over `remove`. Both use [Bun's feature names](https://bun.com/docs/compiler/size#feature-names) and apply to the AOT scan. With trimming on, kitop keeps `en`, the configured `language` and the keys of `locales` by default. Override them with an array or a comma-separated string. Set `trim.locales` to `false` to leave locale detection to Bun. On Linux and Windows requesting a removed locale can terminate the app. macOS uses the system's ICU data.
 
 ## Windows
 
@@ -132,7 +152,7 @@ Every build writes `THIRD_PARTY_NOTICES.txt` into what it ships: `Contents/Resou
 
 The system's web view (WKWebView, WebKitGTK, WebView2) isn't in the app, so it isn't listed. Neither are your native plugins' own dependencies, sidecars, Python packages, or files you add yourself: add their notices to your app.
 
-Bun's text is the one of the Bun version kitop is tested with, 1.4.4. Built with another Bun, the file says so. Show the file somewhere a user can find it, such as an About window, if a license you ship asks for that.
+Bun's text is the one of the Bun version kitop is tested with, 1.5.0. Built with another Bun, the file says so. Show the file somewhere a user can find it, such as an About window, if a license you ship asks for that.
 
 ## Signing options
 

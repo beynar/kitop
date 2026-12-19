@@ -76,7 +76,7 @@ shell on your machine. [Versions](https://kitop.beynar.workers.dev/reference/ver
 | `sidecars` | `{ name: 'bin/tool' }` or per platform `{ name: { macos, linux, windows } }` → `sidecar(name, args)` |
 | `bridge.allow` | ops pages may call (`'window.*'`, `'clipboard.readText'`); enforced natively; server code unrestricted (`permissions.pages` still accepted) |
 | `update` | `{ manifestUrl, publicKey, channel, privateKey, baseUrl }` |
-| `build` | `{ target, targetArch, aot, trim, bun, universal, dmg, zip, outDir, minimumSystemVersion }` — `trim` is on when the Bun compiling has it (canary today; `false` to opt out), `aot` opt-in |
+| `build` | `{ target, targetArch, aot, trim, bun, universal, dmg, zip, outDir, minimumSystemVersion }` — Bun 1.5 enables `trim` by default. Opt into ahead-of-time compilation with `aot: true` or `KITOP_AOT=1`. |
 | `sign` | `{ identity, entitlements, hardenedRuntime, notaryProfile, provisioningProfile }` — or `$CODESIGN_IDENTITY`, `$NOTARY_PROFILE` |
 | `plist` | extra Info.plist keys |
 
@@ -451,8 +451,8 @@ In `vite dev` the Dock shows the app's icon instead of Bun's.
 CODESIGN_IDENTITY="Developer ID Application: You (TEAMID)" NOTARY_PROFILE=notary bunx --bun vite build
 ```
 
-Signs nested code then the bundle with the hardened runtime and the entitlements Bun's
-JIT needs (plus device entitlements derived from `usageDescriptions`), notarizes and
+Signs nested code then the bundle with the hardened runtime and the entitlements Bun
+needs (JIT entitlements only when a slice needs them), adds device entitlements, notarizes and
 staples the app and the DMG, after a local pre-flight of Apple's requirements
 (`bunx kitop preflight App.app` runs it on any bundle). Without an identity builds are ad-hoc signed (runs
 locally, Gatekeeper blocks downloads). `build.universal` lipos arm64 + x64 (Bun cross-
@@ -475,8 +475,8 @@ main thread: Cocoa run loop (WKWebView)   ←→   Worker: Bun.serve (SvelteKit)
 | Electron 45 | 258 MB | 115 MB | 303 ms | 88–149 MB |
 | Tauri 2.12 | 4 MB | 1.8 MB | 313 ms | 75–170 MB |
 | Electrobun 2.0 | 31 MB (187 installed) | 31 MB | 396 ms | 86 MB |
-| **this, Bun stable** | 86 MB | 39 MB | 378 ms | 87 MB |
-| **this, `--aot --trim`** | 45 MB | 19 MB | 334 ms | 85 MB |
+| **this, Bun 1.4.4** | 86 MB | 39 MB | 378 ms | 87 MB |
+| **this, Bun 1.4.4 canary `--aot --trim`** | 45 MB | 19 MB | 334 ms | 85 MB |
 
 ## Tests in this repo
 
@@ -506,7 +506,9 @@ shared by Linux and Windows.
 
 Desktop only: macOS, Windows, Linux. iOS can't run Bun, so mobile isn't a target; for mobile, deploy the SvelteKit app and ship it as a PWA or wrap it (e.g. Capacitor).
 
-`trim`/`aot` need a Bun that has them (canary today): with it, notes is 51 MB instead of 86 (`--trim` drops the Bun command line, ~45 MB; background jobs don't need it). Cross builds aren't trimmed (the target's runtime can't be). Notarization needs your Developer ID
+With Bun 1.5, `build.aot` compiles for the host OS and architecture. Trimmed AOT builds disable code generation from strings and remove Bun features based on the server bundle. Test the packaged app, especially if it looks up APIs dynamically. Use `build.trim.allow` to retain specific features or `build.trim: false` to disable trimming. See [AOT and smaller executables](https://kitop.beynar.workers.dev/shipping/distribution#aot-and-smaller-executables).
+
+Notarization needs your Developer ID
 (the pipeline is implemented, not exercised here). See [AUDIT.md](AUDIT.md).
 
 ## Releasing

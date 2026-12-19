@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  BUN_VERSION: 1.4.4
+  BUN_VERSION: 1.5.0
 
 jobs:
   unit:
@@ -122,8 +122,11 @@ jobs:
         run: |
           bunx --bun vite build
           bun test --timeout 120000 tests/bridge.test.ts
-      - name: The build to distribute (--release, no list)
+      - name: The build to distribute (AOT, --release, no list)
         working-directory: examples/kit-conformance
         run: |
-          KIT_NO_LIST=1 bunx kitop build --mac --release
+          KIT_NO_LIST=1 KITOP_AOT=1 bunx kitop build --mac --release
+          codesign -d --entitlements - .desktop/dist/*.app > "$RUNNER_TEMP/entitlements.plist"
+          grep -q 'disable-library-validation' "$RUNNER_TEMP/entitlements.plist"
+          if grep -Eq 'allow-jit|allow-unsigned-executable-memory|disable-executable-page-protection' "$RUNNER_TEMP/entitlements.plist"; then exit 1; fi
           bun test --timeout 120000 tests/release.test.ts
