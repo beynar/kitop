@@ -15,8 +15,6 @@ import { logCrash, logFilePath } from "./logging.ts";
 import { appDirs } from "./os.ts";
 import type { InitMessage } from "./types.ts";
 
-declare var self: Worker;
-
 export type WorkerEnd = "quit" | "restart";
 
 /** `error`: the Worker's `error` event, if any. Exit code 0 with no error: server code's own `process.exit(0)`. */
@@ -63,7 +61,8 @@ export function startSupervisor(createWorker: () => Worker) {
     finish();
   });
 
-  self.addEventListener("message", (e: MessageEvent) => {
+  // Not `self.addEventListener`: Bun's --trim can't tell which API that is, and keeps them all.
+  addEventListener("message", (e: MessageEvent) => {
     const msg = e.data;
     if (msg?.type === "shutdown") {
       stopping = true;

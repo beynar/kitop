@@ -21,8 +21,6 @@ import { confirmWhenHealthy, shellUpdater } from "./updater/startup.ts";
 import type { InitMessage, ShellEvent } from "./types.ts";
 import type { WebSocketHandlers } from "./websocket.ts";
 
-declare var self: Worker;
-
 type KitHandler = (req: Request, server: Server<any>) => Response | Promise<Response>;
 export interface WorkerOptions {
   handler: KitHandler;
@@ -43,7 +41,8 @@ export function startWorker({ handler, routes = {}, websocket, mcp, testChannel 
   // keeps its state and the window its page. Without a handler Bun would end this Worker for it.
   // A thrown error isn't handled here: it ends the Worker, and supervisor.ts restarts the app.
   process.on("unhandledRejection", (err: any) => console.error("[shell] unhandled rejection:", err?.stack ?? err));
-  self.addEventListener("message", async (e: MessageEvent) => {
+  // Not `self.addEventListener`: Bun's --trim can't tell which API that is, and keeps them all.
+  addEventListener("message", async (e: MessageEvent) => {
     const msg = e.data;
     if (msg?.type === "init") {
       try {
@@ -163,7 +162,6 @@ async function init(msg: InitMessage, handler: KitHandler, routes: Record<string
 // a page staying up confirms a freshly applied update (updater/startup.ts).
 
 type Updates = ReturnType<typeof setupUpdater>;
-const UPDATER_KEY = Symbol.for("kitop.updater");
 let updateHealth: ReturnType<typeof confirmWhenHealthy> | undefined;
 
 function setupUpdater(msg: InitMessage) {
@@ -192,7 +190,7 @@ function setupUpdater(msg: InitMessage) {
       await updater.apply(staged, { relaunch: true });
     },
   };
-  (globalThis as any)[UPDATER_KEY] = api;
+  (globalThis as any)[Symbol.for("kitop.updater")] = api;
   // Bundled builds only: a bare binary under `bun` has nothing to roll back/confirm.
   if (isCompiledBinary()) updateHealth = confirmWhenHealthy(updater);
   return api;

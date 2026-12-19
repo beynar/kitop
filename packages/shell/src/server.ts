@@ -15,22 +15,20 @@ export { jobs } from "./jobs/host.ts";
 export type { JobContext, JobFunction, JobInfo, JobState, StartOptions } from "./jobs/host.ts";
 export type { MenuItemSpec, ShellEvent } from "./types.ts";
 
-const KEY = Symbol.for("kitop.api");
 
 export function isDesktop(): boolean {
-  return KEY in globalThis;
+  return Symbol.for("kitop.api") in globalThis;
 }
 
 export const desktop: DesktopApi = new Proxy({} as DesktopApi, {
   get(_, prop) {
-    const api = (globalThis as any)[KEY] as DesktopApi | undefined;
+    const api = (globalThis as any)[Symbol.for("kitop.api")] as DesktopApi | undefined;
     if (!api) throw new Error(`desktop.${String(prop)}: not running inside the kitop shell`);
     return (api as any)[prop];
   },
 });
 
-const READY = Symbol.for("kitop.ready");
-const queue = ((globalThis as any)[READY] ??= []) as Array<(api: DesktopApi) => void>;
+const queue = ((globalThis as any)[Symbol.for("kitop.ready")] ?? ((globalThis as any)[Symbol.for("kitop.ready")] = [])) as Array<(api: DesktopApi) => void>;
 
 /**
  * Runs `fn` once the shell is up (window created, server listening). App server
@@ -38,13 +36,13 @@ const queue = ((globalThis as any)[READY] ??= []) as Array<(api: DesktopApi) => 
  * hooks.server.ts. Never runs outside the shell.
  */
 export function onDesktopReady(fn: (api: DesktopApi) => void): void {
-  if (isDesktop()) fn((globalThis as any)[KEY]);
+  if (isDesktop()) fn((globalThis as any)[Symbol.for("kitop.api")]);
   else queue.push(fn);
 }
 
 /** @internal used by the Worker runtime. */
 export function installDesktopApi(api: DesktopApi) {
-  (globalThis as any)[KEY] = api;
+  (globalThis as any)[Symbol.for("kitop.api")] = api;
   for (const fn of queue.splice(0)) {
     try {
       fn(api);

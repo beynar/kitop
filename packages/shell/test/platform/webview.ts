@@ -151,6 +151,16 @@ export default async (t: Harness) => {
   rmSync(join(dir, "harness-download (2).txt"), { force: true });
   await wv(t, "setDownloadDirectory", { path: null });
 
+  // -- displayFrameRate: frames per second the page gets, at WebKit's usual rate and at the display's.
+  const fps = async () => (await wv(t, "executeJavaScript", { code: "new Promise(r => { let n = 0; const end = performance.now() + 600; const f = () => (++n, performance.now() < end ? requestAnimationFrame(f) : r(n / 0.6)); requestAnimationFrame(f); })" })).value as number;
+  const usual = await fps();
+  const rate = await wv(t, "setDisplayFrameRate", { enabled: true });
+  t.check("setDisplayFrameRate on → ok, and getInfo says so", rate.ok && (await wv(t, "getInfo", {})).value?.displayFrameRate === true, rate);
+  const fast = await fps();
+  // Only a display above 60 Hz shows the difference: the numbers say which it is.
+  t.check(`displayFrameRate: ${usual.toFixed(0)} fps → ${fast.toFixed(0)} fps (no slower)`, fast >= usual * 0.9, { usual, fast });
+  t.check("setDisplayFrameRate off", (await wv(t, "setDisplayFrameRate", { enabled: false })).ok && (await wv(t, "getInfo", {})).value?.displayFrameRate === false);
+
   // -- executeJavaScript
   t.check("executeJavaScript expression", (await wv(t, "executeJavaScript", { code: "1 + 2" })).value === 3);
   t.check("executeJavaScript JSON value", JSON.stringify((await wv(t, "executeJavaScript", { code: "({ a: [1, 'x', null], b: true })" })).value) === '{"a":[1,"x",null],"b":true}');

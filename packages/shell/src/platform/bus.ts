@@ -49,7 +49,8 @@ interface BusState {
 	nextChannelId: number;
 	watched: Set<string>;
 }
-const S: BusState = ((globalThis as Record<symbol, BusState | undefined>)[Symbol.for('kitop.bus')] ??= {
+type Shared = Record<symbol, BusState | undefined>;
+const S: BusState = (globalThis as Shared)[Symbol.for('kitop.bus')] ?? ((globalThis as Shared)[Symbol.for('kitop.bus')] = {
 	backend: null,
 	nextCallId: 1,
 	allowlist: null,

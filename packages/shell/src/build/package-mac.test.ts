@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { appendFileSync, copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { notarySubmit, verifyCodesign } from "./package.ts";
+import { dmgVolumeKB, notarySubmit, verifyCodesign } from "./package.ts";
 
 test("notarytool: no answer is tried again, a refusal isn't, and it stops somewhere", async () => {
   const replies = (...outs: string[]) => {
@@ -35,4 +35,10 @@ test.if(process.platform === "darwin")("for real: what doesn't verify stops the 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the DMG's volume has room to spare: hdiutil's own APFS size can be too small", () => {
+  // A --trim app of 70,784 KB that hdiutil left without room, every time.
+  expect(dmgVolumeKB(70_784)).toBe(101_325);
+  expect(dmgVolumeKB(0)).toBe(16_384);
 });

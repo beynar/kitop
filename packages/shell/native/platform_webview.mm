@@ -140,7 +140,7 @@ static NSString *const kWebviewScript =
      "document.addEventListener('DOMContentLoaded',()=>post({t:'ready'}));})();";
 
 static void close_requested(SDWebViewState *s) {
-  if (NSWindow *win = platform_window(s.nativeId)) [win performClose:nil]; // honours the close veto
+  if (NSWindow *win = platform_window(s.nativeId)) platform_window_perform_close(win); // honours the close veto
   else emit_for(s, @"closeRequested", @{});
 }
 
@@ -882,6 +882,27 @@ static id<NSObject> g_activity;                  // keeps App Nap off while ther
 
 static BOOL is_full_speed(WKWebView *wv) { return [g_full_speed containsObject:[NSValue valueWithNonretainedObject:wv]]; }
 
+// Page rendering at the display's rate (ProMotion: 120 Hz) instead of near 60 fps: WebKit's
+// PreferPageRenderingUpdatesNear60FPSEnabled feature, on by default, which Safari's Feature Flags
+// turn off. NO when this WebKit doesn't have it.
+static NSMutableSet *g_display_rate;
+static BOOL is_display_rate(WKWebView *wv) { return [g_display_rate containsObject:[NSValue valueWithNonretainedObject:wv]]; }
+
+BOOL platform_webview_set_display_frame_rate(WKWebView *wv, BOOL on) {
+  SEL list = NSSelectorFromString(@"_features"), set = NSSelectorFromString(@"_setEnabled:forFeature:");
+  WKPreferences *prefs = wv.configuration.preferences;
+  if (![WKPreferences respondsToSelector:list] || ![prefs respondsToSelector:set]) return NO;
+  id feature = nil;
+  for (id f in ((NSArray *(*)(id, SEL))objc_msgSend)(WKPreferences.class, list))
+    if ([[f valueForKey:@"key"] isEqual:@"PreferPageRenderingUpdatesNear60FPSEnabled"]) feature = f;
+  if (!feature) return NO;
+  ((void (*)(id, SEL, BOOL, id))objc_msgSend)(prefs, set, !on, feature);
+  g_display_rate = g_display_rate ?: [NSMutableSet set];
+  NSValue *key = [NSValue valueWithNonretainedObject:wv];
+  on ? [g_display_rate addObject:key] : [g_display_rate removeObject:key];
+  return YES;
+}
+
 void platform_webview_set_throttling(WKWebView *wv, BOOL enabled) {
   WKPreferences *prefs = wv.configuration.preferences;
   if (@available(macOS 14.0, *)) prefs.inactiveSchedulingPolicy = enabled ? WKInactiveSchedulingPolicySuspend : WKInactiveSchedulingPolicyNone;
@@ -1198,7 +1219,7 @@ void platform_register_webview(void) {
       @"url" : wv.URL.absoluteString ?: NSNull.null, @"title" : wv.title ?: @"", @"loading" : @(wv.loading),
       @"canGoBack" : @(wv.canGoBack), @"canGoForward" : @(wv.canGoForward), @"zoom" : @(wv.pageZoom),
       @"userAgent" : wv.customUserAgent.length ? wv.customUserAgent : NSNull.null, @"debug" : @(s.debug),
-      @"fileDrop" : @(s.fileDrop), @"contextMenu" : s.contextMode, @"backgroundThrottling" : @(!is_full_speed(wv)),
+      @"fileDrop" : @(s.fileDrop), @"contextMenu" : s.contextMode, @"backgroundThrottling" : @(!is_full_speed(wv)), @"displayFrameRate" : @(is_display_rate(wv)),
       @"recovery" : platform_lifecycle_recovery(wv)
     }];
     if (@available(macOS 13.3, *)) d[@"inspectable"] = @(wv.inspectable);
@@ -1224,6 +1245,11 @@ void platform_register_webview(void) {
     NSString *code = [c string:@"code"];
     if (!code) return [c fail:@"invalid_args" message:@"webview.executeJavaScript: `code` is required"];
     execute_js(s, code, c);
+  });
+  reg(@"setDisplayFrameRate", ^(PlatformCall *c, SDWebViewState *s, WKWebView *wv) {
+    if (!platform_webview_set_display_frame_rate(wv, [c boolean:@"enabled" or:YES]))
+      return [c fail:@"unsupported" message:@"webview.setDisplayFrameRate: this WebKit can't render above 60 fps on request"];
+    [c ok:nil];
   });
   reg(@"setBackgroundThrottling", ^(PlatformCall *c, SDWebViewState *s, WKWebView *wv) {
     platform_webview_set_throttling(wv, [c boolean:@"enabled" or:YES]);

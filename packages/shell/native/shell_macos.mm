@@ -103,6 +103,7 @@ static void reveal(Window *w) {
   if (w->shown) return;
   w->shown = true;
   NSWindow *win = w->window;
+  platform_window_anchor_will_show(w->id); // where it comes in
   NSDictionary *a = w->animation;
   double duration = a[@"duration"] ? [a[@"duration"] doubleValue] / 1000.0 : 0.18;
   if (!a || duration <= 0) {
@@ -361,38 +362,56 @@ static int create_window(NSDictionary *o) {
     dispatch_async(dispatch_get_main_queue(), ^{ [win orderOut:nil]; });
   }
 
+  // The size first: webview_set_size also sets a titled, resizable style mask, which would undo
+  // decorations, resizable and minimizable set before it.
+  int width = o[@"width"] ? [o[@"width"] intValue] : 1024;
+  int height = o[@"height"] ? [o[@"height"] intValue] : 720;
+  webview_set_size(wv, width, height, WEBVIEW_HINT_NONE);
+  if (o[@"minWidth"] || o[@"minHeight"])
+    win.contentMinSize = NSMakeSize([o[@"minWidth"] doubleValue], [o[@"minHeight"] doubleValue]);
   NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable;
   if (!o[@"minimizable"] || [o[@"minimizable"] boolValue]) mask |= NSWindowStyleMaskMiniaturizable;
-  if (!o[@"resizable"] || [o[@"resizable"] boolValue]) mask |= NSWindowStyleMaskResizable;
-  if (o[@"decorations"] && ![o[@"decorations"] boolValue]) mask = NSWindowStyleMaskBorderless | NSWindowStyleMaskResizable;
+  bool resizable = !o[@"resizable"] || [o[@"resizable"] boolValue];
+  if (resizable) mask |= NSWindowStyleMaskResizable;
+  bool frameless = o[@"decorations"] && ![o[@"decorations"] boolValue];
+  if (frameless) mask = NSWindowStyleMaskBorderless | (resizable ? NSWindowStyleMaskResizable : 0);
   win.styleMask = mask;
+  // AppKit keeps the content rect across a style change: without its title bar, the frame would
+  // lose that height. Frameless, the frame is the content: give it the size asked for.
+  if (frameless) [win setContentSize:NSMakeSize(width, height)];
   if ([o[@"titlebarTransparent"] boolValue]) {
     win.titlebarAppearsTransparent = YES;
     win.styleMask |= NSWindowStyleMaskFullSizeContentView;
   }
   if (o[@"movable"] && ![o[@"movable"] boolValue]) win.movable = NO;
-  if ([o[@"alwaysOnTop"] boolValue]) win.level = NSFloatingWindowLevel;
+  // alwaysOnTop: true, or a level (statusBar: over the menu bar). Checked by windows.create.
+  if ([o[@"alwaysOnTop"] isKindOfClass:NSString.class]) platform_window_set_top_level(win, YES, o[@"alwaysOnTop"]);
+  else if ([o[@"alwaysOnTop"] boolValue]) win.level = NSFloatingWindowLevel;
+  // Over the notch is over the menu bar: under it, the window would hide behind it.
+  else if (!o[@"alwaysOnTop"] && platform_anchor_is_notch(o[@"anchor"])) platform_window_set_top_level(win, YES, @"statusBar");
+  if (o[@"hasShadow"] && ![o[@"hasShadow"] boolValue]) win.hasShadow = NO;
+  if ([o[@"ignoresMouseEvents"] boolValue]) win.ignoresMouseEvents = YES;
+  if ([o[@"visibleOnAllWorkspaces"] boolValue]) win.collectionBehavior |= NSWindowCollectionBehaviorCanJoinAllSpaces;
   if (NSString *tab = o[@"tabbingIdentifier"]) win.tabbingIdentifier = tab;
   if (NSString *vibrancy = [o[@"vibrancy"] isKindOfClass:NSString.class] ? o[@"vibrancy"] : nil) {
     if (NSString *err = platform_window_set_vibrancy(win, w->id, vibrancy, o[@"vibrancyState"])) NSLog(@"[shell] window vibrancy: %@", err);
   }
   if (o[@"aspectRatio"] && [o[@"aspectRatio"] doubleValue] > 0) win.contentAspectRatio = NSMakeSize([o[@"aspectRatio"] doubleValue], 1);
   if (o[@"backgroundThrottling"] && ![o[@"backgroundThrottling"] boolValue]) platform_webview_set_throttling(w->webview, NO);
+  if ([o[@"displayFrameRate"] boolValue]) platform_webview_set_display_frame_rate(w->webview, YES);
   if ([o[@"transparent"] boolValue]) {
     win.opaque = NO;
     win.backgroundColor = NSColor.clearColor;
     [w->webview setValue:@NO forKey:@"drawsBackground"];
+    platform_window_mark_transparent(win);
   }
 
-  int width = o[@"width"] ? [o[@"width"] intValue] : 1024;
-  int height = o[@"height"] ? [o[@"height"] intValue] : 720;
-  webview_set_size(wv, width, height, WEBVIEW_HINT_NONE);
-  if (o[@"minWidth"] || o[@"minHeight"])
-    win.contentMinSize = NSMakeSize([o[@"minWidth"] doubleValue], [o[@"minHeight"] doubleValue]);
-  if (o[@"x"] && o[@"y"]) {
+  // An anchor places it below, once its parent is known.
+  id anchor = o[@"anchor"] && o[@"anchor"] != NSNull.null ? o[@"anchor"] : nil;
+  if (!anchor && o[@"x"] && o[@"y"]) {
     NSRect screen = NSScreen.screens.firstObject.frame;
     [win setFrameTopLeftPoint:NSMakePoint([o[@"x"] doubleValue], NSMaxY(screen) - [o[@"y"] doubleValue])];
-  } else {
+  } else if (!anchor) {
     [win center];
   }
   if (NSString *name = o[@"autosaveName"]) [win setFrameAutosaveName:name]; // persists frame in NSUserDefaults
@@ -409,6 +428,11 @@ static int create_window(NSDictionary *o) {
     platform_window_set_traffic_lights(win, w->webview, [NSValue valueWithPoint:NSMakePoint([at[@"x"] doubleValue], [at[@"y"] doubleValue])]);
   install_close_veto_hook(win);
   platform_window_configure_relationship(win, o);
+  if (anchor)
+    if (NSString *error = platform_window_set_anchor(w->id, anchor)) {
+      NSLog(@"[shell] window anchor: %@", error);
+      [win center];
+    }
   platform_window_observe(w->id, win);
   observe_window(w);
 
@@ -624,7 +648,7 @@ int shell_window_focus(int id) {
     [w->window makeKeyAndOrderFront:nil];
   });
 }
-int shell_window_close(int id) { WITH_WINDOW(id, [w->window performClose:nil]); }
+int shell_window_close(int id) { WITH_WINDOW(id, platform_window_perform_close(w->window)); }
 
 int shell_set_app_origin(const char *origin) {
   NSString *o = str(origin);

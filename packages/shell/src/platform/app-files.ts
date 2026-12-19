@@ -117,9 +117,9 @@ export const writeAppFile = (dir: AppDir, name: string, text: string) => run('wr
 
 /** Server side: answer the pages (installed once with the server runtime). */
 export function serveAppFiles(): void {
-	const g = globalThis as { __sdAppFiles?: boolean };
-	if (g.__sdAppFiles) return;
-	g.__sdAppFiles = true;
+	type Globals = { __sdAppFiles?: boolean };
+	if ((globalThis as Globals).__sdAppFiles) return;
+	(globalThis as Globals).__sdAppFiles = true;
 	onPlatform<{ channel: string; data: Request }>('message', async (m) => {
 		if (m?.channel !== CHANNEL.request) return;
 		const r = m.data;

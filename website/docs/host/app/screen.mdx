@@ -29,6 +29,7 @@ How-to: [Screens](/ui/platform-services#screens).
 | `bounds` | `WindowBounds` | Full display rectangle. |
 | `workArea` | `WindowBounds` | Usable rectangle excluding native panels or bars. |
 | `isPrimary` | `boolean` | Whether this is the primary display. |
+| `notch` | `WindowBounds \| null` | macOS: the camera housing at the top of a built-in display, between the menu bar's two halves, in the same coordinates as `bounds`. `null` without one, and on Linux and Windows. See [a view from the notch](/ui/windows#a-view-from-the-notch). |
 
 [`WindowBounds`](/host/windows/window) is `{ x: number; y: number; width: number; height: number }`. Display coordinates use a top-left origin with increasing `y` downward. Use the values in the platform's screen coordinate space, rather than assuming physical pixels.
 

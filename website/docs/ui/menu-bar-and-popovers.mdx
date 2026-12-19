@@ -139,13 +139,29 @@ host.popover.onHidden(({ id }) => {});
     closeOnEscape: { type: "boolean", default: "true" },
     activate: { type: "boolean", default: "true", description: "Activate the app on show so inputs take keystrokes." },
     transparent: { type: "boolean", default: "true", description: "The page background shows native material on macOS; ignored on Windows." },
-    animate: { type: "boolean", default: "true", description: "macOS arrowed popover animation; ignored on Linux/Windows." },
+    animate: { type: "boolean | { show, hide }", default: "true", description: "macOS: how a panel comes in and goes out (opacity, scale, offset, curve or spring); on or off for the arrowed popover. See Animating a panel below." },
     cornerRadius: { type: "number", default: "12", description: "macOS panel material corner radius; ignored on Linux/Windows." },
     debug: { type: "boolean", description: "Web Inspector." },
     tray: { type: "boolean", description: "Bind to the status item right away." },
     preload: { type: "boolean", default: "true", description: "Start loading at create; creation does not wait for readiness. false loads on first show." },
   }}
 />
+
+## Animating a panel
+
+On macOS, a panel fades in by default. Describe your own way in and out, the material and shadow included:
+
+```svelte
+<Popover
+  route="/palette" style="panel" position="center" shortcut="Ctrl+Alt+Space" width={680}
+  animate={{
+    show: { spring: { stiffness: 420, damping: 28 }, opacity: 0, scale: 0.94, origin: 'top' },
+    hide: { duration: 110, easing: 'easeIn', opacity: 0, scale: 0.98 },
+  }}
+/>
+```
+
+Each way takes a duration, a delay, a curve (named or cubic-bezier) or a spring, and the panel's opacity, scale, origin and offset at its far end. A show during a hide turns back from where the panel is. When the system reduces motion, only the fade plays unless the transition says otherwise. Every field is in [the reference](/host/windows/popover#transitions). Linux and Windows show and hide at once.
 
 ## Talking to the main window
 

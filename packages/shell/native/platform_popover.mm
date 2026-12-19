@@ -16,6 +16,210 @@
 // events.emit fans a {channel, data} message out to every page (popover ↔ windows).
 // Events: popoverReady, popoverShown, popoverHidden {id}.
 #include "platform_internal.h"
+#import <QuartzCore/QuartzCore.h>
+
+// ---------------------------------------------------------------------------
+// Panel transitions: how a `panel` comes in and goes out (create {animate}, show/hide {animate}).
+//
+// A look is the panel's state away from its place: opacity, scale around an origin, offset in
+// points (y down, as in CSS). A transition runs from the current look to another, so a show that
+// interrupts a hide turns back from where the panel is. Each frame sets the window's alpha and
+// frame; the content keeps its size and is drawn scaled (the scaler view's bounds), so the page
+// isn't laid out again while it runs.
+
+typedef struct {
+  double opacity, sx, sy, x, y;
+} PanelLook;
+
+static const PanelLook kRestLook = {1, 1, 1, 0, 0};
+
+typedef NS_ENUM(int, ReducedMotion) { ReducedFade, ReducedInstant, ReducedIgnore };
+
+typedef struct {
+  BOOL on;
+  double duration, delay; // seconds
+  double bezier[4];
+  BOOL spring;
+  double stiffness, damping, mass, velocity;
+  PanelLook look;   // the end away from its place: where a show starts, where a hide ends
+  double ox, oy;    // scale origin, fractions of the panel from its top left
+  ReducedMotion reduced;
+} PanelTransition;
+
+static BOOL is_bool(id v) { return v && CFGetTypeID((__bridge CFTypeRef)v) == CFBooleanGetTypeID(); }
+static BOOL is_number(id v) { return [v isKindOfClass:NSNumber.class] && !is_bool(v) && isfinite([v doubleValue]); }
+
+static PanelTransition default_transition(BOOL show) {
+  PanelTransition t = {};
+  t.on = YES;
+  t.duration = show ? 0.15 : 0.12;
+  double easeOut[4] = {0, 0, 0.58, 1}, easeIn[4] = {0.42, 0, 1, 1};
+  memcpy(t.bezier, show ? easeOut : easeIn, sizeof t.bezier);
+  t.stiffness = 300, t.damping = 30, t.mass = 1;
+  t.look = {0, 1, 1, 0, 0};
+  t.ox = t.oy = 0.5;
+  return t;
+}
+
+// `true`, `false` or a transition object into *out; an error message otherwise.
+static NSString *parse_transition(id v, BOOL show, PanelTransition *out) {
+  PanelTransition t = default_transition(show);
+  if (!v || [v isEqual:NSNull.null]) return *out = t, nil;
+  if (is_bool(v)) return t.on = [v boolValue], *out = t, nil;
+  if (![v isKindOfClass:NSDictionary.class]) return @"a transition is true, false or an object";
+  NSDictionary *d = v;
+  NSSet *known = [NSSet setWithArray:@[ @"duration", @"delay", @"easing", @"spring", @"opacity", @"scale", @"offset", @"origin", @"reducedMotion" ]];
+  for (NSString *k in d)
+    if (![known containsObject:k]) return [NSString stringWithFormat:@"unknown transition key `%@` (%@)", k, [known.allObjects componentsJoinedByString:@", "]];
+#define NUM(key, ok, msg)                                                                 \
+  id key = d[@ #key];                                                                    \
+  if (key && !(is_number(key) && (ok))) return @"`" #key "` " msg;
+  NUM(duration, [duration doubleValue] >= 0, "is a number of ms, 0 or more")
+  NUM(delay, [delay doubleValue] >= 0, "is a number of ms, 0 or more")
+  NUM(opacity, [opacity doubleValue] >= 0 && [opacity doubleValue] <= 1, "is a number from 0 to 1")
+#undef NUM
+  if (duration) t.duration = [duration doubleValue] / 1000;
+  if (delay) t.delay = [delay doubleValue] / 1000;
+  if (opacity) t.look.opacity = [opacity doubleValue];
+
+  id easing = d[@"easing"];
+  NSDictionary *named = @{@"linear" : @[ @0, @0, @1, @1 ], @"ease" : @[ @0.25, @0.1, @0.25, @1 ], @"easeIn" : @[ @0.42, @0, @1, @1 ],
+                          @"easeOut" : @[ @0, @0, @0.58, @1 ], @"easeInOut" : @[ @0.42, @0, @0.58, @1 ]};
+  NSArray *points = [easing isKindOfClass:NSString.class] ? named[easing] : easing;
+  if (easing) {
+    BOOL ok = [points isKindOfClass:NSArray.class] && points.count == 4;
+    for (NSUInteger i = 0; ok && i < 4; i++) ok = is_number(points[i]);
+    if (ok) ok = [points[0] doubleValue] >= 0 && [points[0] doubleValue] <= 1 && [points[2] doubleValue] >= 0 && [points[2] doubleValue] <= 1;
+    if (!ok) return @"`easing` is linear, ease, easeIn, easeOut, easeInOut or [x1, y1, x2, y2] with x1 and x2 from 0 to 1";
+    for (int i = 0; i < 4; i++) t.bezier[i] = [points[i] doubleValue];
+  }
+
+  id spring = d[@"spring"];
+  if (spring && !(is_bool(spring) || [spring isKindOfClass:NSDictionary.class])) return @"`spring` is true or { stiffness, damping, mass, velocity }";
+  if ([spring isKindOfClass:NSDictionary.class]) {
+    for (NSString *k in spring)
+      if (![@[ @"stiffness", @"damping", @"mass", @"velocity" ] containsObject:k]) return [NSString stringWithFormat:@"unknown spring key `%@` (stiffness, damping, mass, velocity)", k];
+    for (NSString *k in @[ @"stiffness", @"damping", @"mass" ])
+      if (spring[k] && !(is_number(spring[k]) && [spring[k] doubleValue] > 0)) return [NSString stringWithFormat:@"`spring.%@` is a number above 0", k];
+    if (spring[@"velocity"] && !is_number(spring[@"velocity"])) return @"`spring.velocity` is a number";
+    if (spring[@"stiffness"]) t.stiffness = [spring[@"stiffness"] doubleValue];
+    if (spring[@"damping"]) t.damping = [spring[@"damping"] doubleValue];
+    if (spring[@"mass"]) t.mass = [spring[@"mass"] doubleValue];
+    if (spring[@"velocity"]) t.velocity = [spring[@"velocity"] doubleValue];
+  }
+  t.spring = [spring isKindOfClass:NSDictionary.class] || [spring isEqual:@YES];
+
+  id scale = d[@"scale"];
+  if (is_number(scale) && [scale doubleValue] > 0) {
+    t.look.sx = t.look.sy = [scale doubleValue];
+  } else if ([scale isKindOfClass:NSDictionary.class] && (!scale[@"x"] || (is_number(scale[@"x"]) && [scale[@"x"] doubleValue] > 0)) &&
+             (!scale[@"y"] || (is_number(scale[@"y"]) && [scale[@"y"] doubleValue] > 0))) {
+    if (scale[@"x"]) t.look.sx = [scale[@"x"] doubleValue];
+    if (scale[@"y"]) t.look.sy = [scale[@"y"] doubleValue];
+  } else if (scale) {
+    return @"`scale` is a number above 0, or { x, y }";
+  }
+
+  id offset = d[@"offset"];
+  if (offset) {
+    if (![offset isKindOfClass:NSDictionary.class] || (offset[@"x"] && !is_number(offset[@"x"])) || (offset[@"y"] && !is_number(offset[@"y"])))
+      return @"`offset` is { x, y } in points, y down";
+    t.look.x = [offset[@"x"] doubleValue];
+    t.look.y = [offset[@"y"] doubleValue];
+  }
+
+  id origin = d[@"origin"];
+  NSDictionary *presets = @{@"center" : @[ @0.5, @0.5 ], @"top" : @[ @0.5, @0 ], @"bottom" : @[ @0.5, @1 ], @"left" : @[ @0, @0.5 ], @"right" : @[ @1, @0.5 ],
+                            @"topLeft" : @[ @0, @0 ], @"topRight" : @[ @1, @0 ], @"bottomLeft" : @[ @0, @1 ], @"bottomRight" : @[ @1, @1 ]};
+  if ([origin isKindOfClass:NSString.class] && presets[origin]) {
+    t.ox = [presets[origin][0] doubleValue], t.oy = [presets[origin][1] doubleValue];
+  } else if ([origin isKindOfClass:NSDictionary.class] && is_number(origin[@"x"]) && is_number(origin[@"y"])) {
+    t.ox = [origin[@"x"] doubleValue], t.oy = [origin[@"y"] doubleValue];
+  } else if (origin) {
+    return @"`origin` is center, top, bottom, left, right, topLeft, topRight, bottomLeft, bottomRight or { x, y } (fractions from the top left)";
+  }
+
+  id reduced = d[@"reducedMotion"];
+  NSDictionary *modes = @{@"fade" : @(ReducedFade), @"instant" : @(ReducedInstant), @"ignore" : @(ReducedIgnore)};
+  if (reduced && !([reduced isKindOfClass:NSString.class] && modes[reduced])) return @"`reducedMotion` is fade, instant or ignore";
+  if (reduced) t.reduced = (ReducedMotion)[modes[reduced] intValue];
+  return *out = t, nil;
+}
+
+// create {animate}: true (show fades in, hide is at once), false, or { show, hide }.
+static NSString *parse_animate(id v, PanelTransition *show, PanelTransition *hide) {
+  PanelTransition off = default_transition(NO);
+  off.on = NO;
+  *hide = off;
+  if ([v isKindOfClass:NSDictionary.class]) {
+    for (NSString *k in v)
+      if (![k isEqual:@"show"] && ![k isEqual:@"hide"]) return [NSString stringWithFormat:@"popover: `animate` is true, false or { show, hide } (got the key `%@`)", k];
+    NSString *e = parse_transition(v[@"show"], YES, show) ?: (v[@"hide"] ? parse_transition(v[@"hide"], NO, hide) : nil);
+    return e ? [@"popover: animate: " stringByAppendingString:e] : nil;
+  }
+  if (v && !is_bool(v) && ![v isEqual:NSNull.null]) return @"popover: `animate` is true, false or { show, hide }";
+  parse_transition(nil, YES, show);
+  show->on = !v || [v isEqual:NSNull.null] || [v boolValue];
+  return nil;
+}
+
+// What the system's Reduce Motion leaves of a transition.
+static PanelTransition effective(PanelTransition t) {
+  if (t.reduced == ReducedIgnore || !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return t;
+  if (t.reduced == ReducedInstant) t.on = NO;
+  t.look.sx = t.look.sy = 1, t.look.x = t.look.y = 0;
+  if (t.spring) t.spring = NO, t.duration = MIN(t.duration, 0.2);
+  return t;
+}
+
+// cubic-bezier(x1, y1, x2, y2) at x, as CSS: solve x(t) = x, then y(t).
+static double bezier_at(const double b[4], double x) {
+  double cx = 3 * b[0], bx = 3 * (b[2] - b[0]) - cx, ax = 1 - cx - bx;
+  double cy = 3 * b[1], by = 3 * (b[3] - b[1]) - cy, ay = 1 - cy - by;
+  auto X = [&](double t) { return ((ax * t + bx) * t + cx) * t; };
+  auto dX = [&](double t) { return (3 * ax * t + 2 * bx) * t + cx; };
+  double t = x;
+  for (int i = 0; i < 8; i++) {
+    double err = X(t) - x, d = dX(t);
+    if (fabs(err) < 1e-7) break;
+    if (fabs(d) < 1e-6) break;
+    t -= err / d;
+  }
+  if (fabs(X(t) - x) > 1e-5) { // Newton missed: bisect
+    double lo = 0, hi = 1;
+    t = x;
+    for (int i = 0; i < 40 && hi - lo > 1e-7; i++) (X(t) < x ? lo : hi) = t, t = (lo + hi) / 2;
+  }
+  return ((ay * t + by) * t + cy) * t;
+}
+
+// A damped spring from 0 to 1 at time s (seconds): its progress, which can overshoot.
+static double spring_at(const PanelTransition &t, double s) {
+  double w0 = sqrt(t.stiffness / t.mass), zeta = t.damping / (2 * sqrt(t.stiffness * t.mass));
+  double x0 = -1, v0 = t.velocity, disp;
+  if (zeta < 1) {
+    double wd = w0 * sqrt(1 - zeta * zeta);
+    disp = exp(-zeta * w0 * s) * (x0 * cos(wd * s) + (zeta * w0 * x0 + v0) / wd * sin(wd * s));
+  } else if (zeta == 1) {
+    disp = exp(-w0 * s) * (x0 + (v0 + w0 * x0) * s);
+  } else {
+    double wd = w0 * sqrt(zeta * zeta - 1);
+    disp = exp(-zeta * w0 * s) * (x0 * cosh(wd * s) + (zeta * w0 * x0 + v0) / wd * sinh(wd * s));
+  }
+  return 1 + disp;
+}
+
+// How long the spring takes to settle (within 0.1 % of its place and staying there), up to 10 s.
+static double spring_settle(const PanelTransition &t) {
+  double last = 0;
+  for (double s = 0; s <= 10; s += 1.0 / 240)
+    if (fabs(spring_at(t, s) - 1) > 0.001) last = s;
+  return MIN(10, last + 1.0 / 240);
+}
+
+static PanelLook mix(PanelLook a, PanelLook b, double k) {
+  return {a.opacity + (b.opacity - a.opacity) * k, a.sx + (b.sx - a.sx) * k, a.sy + (b.sy - a.sy) * k, a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k};
+}
 
 @interface SDPanel : NSPanel
 @end
@@ -31,6 +235,13 @@
 @property(nonatomic, copy) NSString *url;
 @property(nonatomic) CGFloat width, height;
 @property(nonatomic) BOOL closeOnEscape, activate, ready, loaded;
+@property(nonatomic) PanelTransition showTransition, hideTransition; // panel: create {animate}
+@property(nonatomic, strong) NSView *scaler;                      // panel: holds the content, drawn scaled
+@property(nonatomic) NSRect restFrame;                            // panel: its place, without the transition's look
+@property(nonatomic) PanelLook look;                              // panel: where the transition has it now
+@property(nonatomic) BOOL hiding;                                 // panel: going out (no longer shown)
+@property(nonatomic) double originX, originY;                     // panel: the running transition's scale origin
+@property(nonatomic, strong) NSTimer *ticker;
 @property(nonatomic, copy) void (^pendingShow)(void); // preload:false — show once the page is ready
 @property(nonatomic) NSRectEdge edge;
 @property(nonatomic, strong) id position; // panel placement: preset string or {x,y}
@@ -58,16 +269,17 @@ static SDPopover *find_native(int nativeId) {
 }
 
 static NSDictionary *describe(SDPopover *p) {
-  NSRect f = p.webview.window.frame; // AppKit screen coordinates
+  // AppKit screen coordinates; a panel's place, whatever a transition does to it now.
+  NSRect f = p.panel && !NSIsEmptyRect(p.restFrame) ? p.restFrame : p.webview.window.frame;
   return @{@"id" : p.ident, @"style" : p.style, @"shown" : @(p.shown), @"width" : @(p.width), @"height" : @(p.height),
            @"url" : p.url ?: NSNull.null, @"ready" : @(p.ready),
-           @"key" : @(p.webview.window.isKeyWindow), @"appActive" : @(NSApp.isActive),
+           @"key" : @(p.webview.window.isKeyWindow), @"appActive" : @(NSApp.isActive), @"animating" : @(p.ticker != nil),
            @"frame" : @{@"x" : @(f.origin.x), @"y" : @(f.origin.y), @"width" : @(f.size.width), @"height" : @(f.size.height)}};
 }
 
 @implementation SDPopover
 - (BOOL)shown {
-  return [self.style isEqual:@"panel"] ? self.panel.isVisible : self.popover.isShown;
+  return [self.style isEqual:@"panel"] ? self.panel.isVisible && !self.hiding : self.popover.isShown;
 }
 - (void)moveContainerInto:(NSView *)host {
   if (self.container.superview == host) return;
@@ -101,9 +313,93 @@ static NSDictionary *describe(SDPopover *p) {
                                                                  }];
 }
 - (void)dismissPanel {
-  if (!self.panel.isVisible) return;
-  [self.panel orderOut:nil];
+  [self hidePanel:self.hideTransition];
+}
+// The panel at `look`: its alpha, and a frame scaled around the origin and offset, while the
+// content keeps its size (the scaler's bounds) and is drawn scaled.
+- (void)apply:(PanelLook)l origin:(double)ox :(double)oy {
+  self.look = l;
+  NSRect r = self.restFrame;
+  double w = r.size.width, h = r.size.height, sw = w * MAX(0.01, l.sx), sh = h * MAX(0.01, l.sy);
+  double px = NSMinX(r) + ox * w, py = NSMaxY(r) - oy * h; // the origin, in screen points (y up)
+  NSRect f = NSMakeRect(px - ox * sw + l.x, py + oy * sh - l.y - sh, sw, sh);
+  self.panel.alphaValue = MIN(1, MAX(0, l.opacity));
+  self.scaler.autoresizesSubviews = NO;
+  [self.panel setFrame:f display:YES];
+  self.scaler.frame = self.panel.contentView.bounds;
+  self.scaler.bounds = NSMakeRect(0, 0, w, h);
+  self.container.frame = NSMakeRect(0, 0, w, h);
+  [self.panel invalidateShadow];
+}
+// Back at its place, with nothing scaled.
+- (void)settle {
+  self.look = kRestLook;
+  [self.panel setFrame:self.restFrame display:YES];
+  self.scaler.frame = self.panel.contentView.bounds;
+  self.scaler.bounds = NSMakeRect(0, 0, NSWidth(self.scaler.frame), NSHeight(self.scaler.frame));
+  self.scaler.autoresizesSubviews = YES;
+  self.container.frame = self.scaler.bounds;
+  self.panel.alphaValue = 1;
+}
+- (void)stopTransition {
+  [self.ticker invalidate];
+  self.ticker = nil;
+}
+- (BOOL)transitioning {
+  return self.ticker != nil;
+}
+// Its place moved or resized: during a transition the next frame uses it, otherwise it goes there.
+- (void)placeAt:(NSRect)f {
+  self.restFrame = f;
+  if (self.transitioning) [self apply:self.look origin:self.originX:self.originY];
+  else [self.panel setFrame:f display:YES];
+}
+// From the current look to `to`, then `done`.
+- (void)run:(PanelTransition)t to:(PanelLook)to done:(void (^)(void))done {
+  [self stopTransition];
+  PanelLook from = self.look;
+  self.originX = t.ox, self.originY = t.oy;
+  CFTimeInterval start = CACurrentMediaTime();
+  double length = t.spring ? spring_settle(t) : t.duration;
+  SDPopover *__weak weak = self;
+  void (^frame)(NSTimer *) = ^(NSTimer *timer) {
+    SDPopover *p = weak;
+    if (!p) return [timer invalidate];
+    double s = CACurrentMediaTime() - start - t.delay;
+    if (s < 0) return;
+    if (s >= length) {
+      [p stopTransition];
+      [p apply:to origin:t.ox:t.oy];
+      if (done) done();
+      return;
+    }
+    double k = t.spring ? spring_at(t, s) : bezier_at(t.bezier, length > 0 ? s / length : 1);
+    [p apply:mix(from, to, k) origin:t.ox:t.oy];
+  };
+  self.ticker = [NSTimer timerWithTimeInterval:1.0 / 120 repeats:YES block:frame];
+  [NSRunLoop.mainRunLoop addTimer:self.ticker forMode:NSRunLoopCommonModes];
+  frame(self.ticker);
+}
+- (void)hidePanel:(PanelTransition)t {
+  if (!self.panel.isVisible || self.hiding) return;
+  t = effective(t);
+  self.hiding = YES;
   [self didHide];
+  SDPopover *__weak weak = self;
+  void (^gone)(void) = ^{
+    SDPopover *p = weak;
+    if (!p) return;
+    [p.panel orderOut:nil];
+    p.hiding = NO;
+    p.panel.ignoresMouseEvents = NO;
+    [p settle];
+  };
+  if (!t.on) {
+    [self stopTransition];
+    return gone();
+  }
+  self.panel.ignoresMouseEvents = YES; // going away: clicks go to what's behind
+  [self run:t to:t.look done:gone];
 }
 - (void)didHide {
   [self stopDismissWatch];
@@ -143,6 +439,10 @@ static SDPopover *build(PlatformCall *c, NSString *ident, NSString **error) {
   SDPopover *p = [SDPopover new];
   p.ident = ident;
   p.nativeId = g_next_native++;
+  PanelTransition showT, hideT;
+  parse_animate(c.args[@"animate"], &showT, &hideT); // checked by popover.create
+  p.showTransition = showT;
+  p.hideTransition = hideT;
   p.style = [[c string:@"style"] isEqual:@"panel"] ? @"panel" : @"popover";
   p.behavior = [c string:@"behavior"] ?: @"transient";
   p.url = url;
@@ -165,6 +465,7 @@ static SDPopover *build(PlatformCall *c, NSString *ident, NSString **error) {
                                                                   forMainFrameOnly:YES]];
   NSRect frame = NSMakeRect(0, 0, p.width, p.height);
   p.webview = [[WKWebView alloc] initWithFrame:frame configuration:config];
+  if ([c boolean:@"displayFrameRate" or:NO]) platform_webview_set_display_frame_rate(p.webview, YES);
   p.webview.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   if ([c boolean:@"transparent" or:YES]) {
     [p.webview setValue:@NO forKey:@"drawsBackground"]; // let the popover's vibrancy show through
@@ -212,6 +513,10 @@ static SDPopover *build(PlatformCall *c, NSString *ident, NSString **error) {
     fx.layer.cornerRadius = [c number:@"cornerRadius" or:12];
     fx.layer.masksToBounds = YES;
     p.panel.contentView = fx;
+    p.scaler = [[NSView alloc] initWithFrame:fx.bounds];
+    p.scaler.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [fx addSubview:p.scaler];
+    p.look = kRestLook;
   } else {
     p.popover = [NSPopover new];
     NSViewController *vc = [NSViewController new];
@@ -221,7 +526,7 @@ static SDPopover *build(PlatformCall *c, NSString *ident, NSString **error) {
     p.popover.behavior = [p.behavior isEqual:@"manual"]          ? NSPopoverBehaviorApplicationDefined
                          : [p.behavior isEqual:@"semitransient"] ? NSPopoverBehaviorSemitransient
                                                                  : NSPopoverBehaviorTransient;
-    p.popover.animates = [c boolean:@"animate" or:YES];
+    p.popover.animates = p.showTransition.on;
     p.popover.delegate = p;
   }
   // preload (default): load now, keep warm — instant first show at the cost of a
@@ -234,6 +539,7 @@ static SDPopover *build(PlatformCall *c, NSString *ident, NSString **error) {
 }
 
 static void destroy(SDPopover *p) {
+  [p stopTransition];
   [p stopDismissWatch];
   if (p.popover.isShown) [p.popover close];
   [p.panel orderOut:nil];
@@ -373,15 +679,38 @@ static NSString *show(SDPopover *p, NSDictionary *args, int caller) {
 
 static NSString *show_now(SDPopover *p, NSDictionary *args, int caller) {
   if ([p.style isEqual:@"panel"]) {
+    SDPopover *__weak weak = p;
     NSRect f;
     if (NSString *e = panel_frame(p, args[@"position"] ?: p.position, &f)) return e;
     if (args[@"position"]) p.position = args[@"position"];
-    [p.panel setFrame:f display:NO];
-    [p moveContainerInto:p.panel.contentView];
+    PanelTransition t = p.showTransition;
+    if (args[@"animate"]) {
+      if (NSString *e = parse_transition(args[@"animate"], YES, &t)) return [@"popover.show: animate: " stringByAppendingString:e];
+    }
+    t = effective(t);
+    BOOL returning = p.hiding, appearing = !p.panel.isVisible;
+    [p moveContainerInto:p.scaler];
     // Since macOS 14 a background app's panel only reliably takes keystrokes once
     // the app is active (cooperative activation honors it after a click/hotkey).
     if (p.activate) [NSApp activateIgnoringOtherApps:YES];
-    [p.panel makeKeyAndOrderFront:nil];
+    p.hiding = NO;
+    p.panel.ignoresMouseEvents = NO;
+    if (appearing || returning) {
+      // In from the transition's look (the material and shadow too, which a CSS animation can't
+      // reach), or back from where a hide has it.
+      p.restFrame = f;
+      if (!t.on) {
+        [p stopTransition];
+        [p settle];
+      } else if (appearing) {
+        [p apply:t.look origin:t.ox:t.oy];
+      }
+      [p.panel makeKeyAndOrderFront:nil];
+      if (t.on) [p run:t to:kRestLook done:^{ [weak settle]; }];
+    } else {
+      [p placeAt:f];
+      [p.panel makeKeyAndOrderFront:nil];
+    }
     [p focusContent];
     [p startDismissWatch];
     platform_emit(@"popoverShown", @{@"id" : p.ident});
@@ -398,10 +727,10 @@ static NSString *show_now(SDPopover *p, NSDictionary *args, int caller) {
   return nil;
 }
 
-static void hide(SDPopover *p) {
+static void hide(SDPopover *p, const PanelTransition *t = nullptr) {
   if (!p.shown) return;
   if ([p.style isEqual:@"panel"]) {
-    [p dismissPanel];
+    [p hidePanel:t ? *t : p.hideTransition];
   } else {
     // Programmatic closes skip the fade: the animated close can stall until the
     // next input event (seen with helper-window anchors), leaving isShown stale.
@@ -473,6 +802,8 @@ void platform_register_popover(void) {
   install_escape_monitor();
   platform_register(@"popover", @"create", ^(PlatformCall *c) {
     if (!platform_webview_options_valid(c.args)) return [c fail:@"invalid_args" message:@"popover.create: unknown session or invalid recovery policy"];
+    PanelTransition showT, hideT;
+    if (NSString *e = parse_animate(c.args[@"animate"], &showT, &hideT)) return [c fail:@"invalid_args" message:e];
     NSString *ident = [c string:@"id"] ?: [NSString stringWithFormat:@"popover-%d", g_next_native];
     if (SDPopover *old = g_popovers[ident]) destroy(old); // re-create replaces
     NSString *error = nil;
@@ -486,13 +817,21 @@ void platform_register_popover(void) {
     if (NSString *e = show(p, c.args, c.callerWindow)) return [c fail:@"invalid_args" message:e];
     [c ok:describe(p)];
   });
+  // hide {animate}: this time, another transition than create's.
+  auto hide_with = ^NSString *(PlatformCall *c, SDPopover *p) {
+    PanelTransition t = p.hideTransition;
+    if (c.args[@"animate"])
+      if (NSString *e = parse_transition(c.args[@"animate"], NO, &t)) return [NSString stringWithFormat:@"popover.%@: animate: %@", c.op, e];
+    hide(p, &t);
+    return nil;
+  };
   reg(@"hide", ^(PlatformCall *c, SDPopover *p) {
-    hide(p);
+    if (NSString *e = hide_with(c, p)) return [c fail:@"invalid_args" message:e];
     [c ok:nil];
   });
   reg(@"toggle", ^(PlatformCall *c, SDPopover *p) {
     if (p.shown) {
-      hide(p);
+      if (NSString *e = hide_with(c, p)) return [c fail:@"invalid_args" message:e];
       return [c ok:@{@"shown" : @NO}];
     }
     if (NSString *e = show(p, c.args, c.callerWindow)) return [c fail:@"invalid_args" message:e];
@@ -502,10 +841,10 @@ void platform_register_popover(void) {
     p.width = MAX(40, [c number:@"width" or:p.width]);
     p.height = MAX(24, [c number:@"height" or:p.height]);
     if ([p.style isEqual:@"panel"]) {
-      NSRect f = p.panel.frame;
+      NSRect f = NSIsEmptyRect(p.restFrame) ? p.panel.frame : p.restFrame;
       NSRect next = NSMakeRect(f.origin.x, NSMaxY(f) - p.height, p.width, p.height); // keep the top edge
       if ([p.position isKindOfClass:NSString.class] && [p.position hasPrefix:@"tray"]) panel_frame(p, p.position, &next);
-      [p.panel setFrame:next display:YES animate:NO];
+      [p placeAt:next];
     } else {
       p.popover.contentSize = NSMakeSize(p.width, p.height);
     }
@@ -521,7 +860,7 @@ void platform_register_popover(void) {
     NSRect f;
     if (NSString *e = panel_frame(p, position, &f)) return [c fail:@"invalid_args" message:e];
     p.position = position;
-    [p.panel setFrame:f display:YES];
+    [p placeAt:f];
     [c ok:nil];
   });
   reg(@"isShown", ^(PlatformCall *c, SDPopover *p) { [c ok:@(p.shown)]; });

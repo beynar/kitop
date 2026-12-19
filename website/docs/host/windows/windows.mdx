@@ -45,18 +45,22 @@ Create a window and resolve `{ windowId: number; label: string }`. This starts p
 | `html` | `string` | None | HTML document instead of a route; `url` takes precedence. |
 | `title` | `string` | Native default; app name on Linux/Windows | Initial title. |
 | `x`, `y` | `number` | Centered | Initial frame position; supply both coordinates. |
+| `anchor` | `WindowAnchor` | None | macOS: keep the window at a place (the notch, a display, the cursor, the tray item, another window) instead of `x` and `y`. See [`setAnchor`](/host/windows/window#anchors). With `'notch'`, `alwaysOnTop` defaults to `'statusBar'`. |
 | `width` | `number` | `1024` | Initial content width. |
 | `height` | `number` | `720` | Initial content height. |
 | `minWidth`, `minHeight` | `number` | No explicit minimum | Minimum content size. |
 | `decorations` | `boolean` | `true` | `false` creates a borderless window. |
 | `visible` | `boolean` | `true` | Show on creation; `false` waits for an explicit `show()`. |
-| `alwaysOnTop` | `boolean` | `false` | Float above normal windows. |
+| `alwaysOnTop` | `boolean \| WindowLevel` | `false` | Float above normal windows: `true`, or a level as for [`setAlwaysOnTop`](/host/windows/window) (`'statusBar'` is over the menu bar on macOS). |
 | `resizable` | `boolean` | `true` | Allow resizing. |
 | `movable` | `boolean` | `true` | Whether the user can move it. |
 | `minimizable` | `boolean` | `true` | Allow minimizing. |
 | `focus` | `boolean` | `true` on macOS | macOS: request focus when showing. |
 | `animate` | `boolean \| WindowAnimation` | No animation | macOS presentation animation; `true` selects the defaults below. |
 | `transparent` | `boolean` | `false` | Transparent background; page content must paint any desired background. |
+| `hasShadow` | `boolean` | `true` | macOS: `false` creates it without a shadow, as [`setHasShadow`](/host/windows/window) would. |
+| `ignoresMouseEvents` | `boolean` | `false` | macOS: clicks go through to what's behind, as `setIgnoresMouseEvents`. |
+| `visibleOnAllWorkspaces` | `boolean` | `false` | macOS: on every Space, as `setVisibleOnAllWorkspaces`. |
 | `opacity` | `number` | `1` | Initial window alpha, intended range `0`–`1`. |
 | `titlebarTransparent` | `boolean` | `false` | macOS: blend the title bar into content. |
 | `vibrancy` | `VibrancyMaterial` | None | Material behind the page. macOS and Windows; a window without it where the system has none. |
@@ -64,11 +68,12 @@ Create a window and resolve `{ windowId: number; label: string }`. This starts p
 | `trafficLightPosition` | `{ x: number; y: number }` | System position | macOS close button's top-left in points from the window frame's top-left. |
 | `aspectRatio` | `number` | Unconstrained | Content width/height ratio while resizing. |
 | `backgroundThrottling` | `boolean` | `true` | macOS: `false` keeps the page running at full speed out of sight. |
+| `displayFrameRate` | `boolean` | `false` | macOS: render at the display's refresh rate (120 Hz on ProMotion) instead of near 60 fps. |
 | `tabbingIdentifier` | `string` | System default | macOS native tab group identifier. |
 
-Linux and Windows ignore `modal`, `type`, `recovery`, `focus`, `animate`, `titlebarTransparent`, `vibrancyState`, `trafficLightPosition`, `backgroundThrottling`, and `tabbingIdentifier`, and Linux ignores `vibrancy`. Do not rely on these options there. `titleBarStyle` belongs to main-window configuration and the runtime setter; it is not a field in the exported `WindowCreateOptions` type.
+Linux and Windows ignore `anchor`, `hasShadow`, `ignoresMouseEvents`, `visibleOnAllWorkspaces`, `modal`, `type`, `recovery`, `focus`, `animate`, `titlebarTransparent`, `vibrancyState`, `trafficLightPosition`, `backgroundThrottling`, `displayFrameRate`, and `tabbingIdentifier`, and Linux ignores `vibrancy`. Do not rely on these options there. `titleBarStyle` belongs to main-window configuration and the runtime setter; it is not a field in the exported `WindowCreateOptions` type.
 
-On macOS, invalid relationship/class/focusability options or an unknown session/recovery policy reject `invalid_args`; on Linux and Windows, an unknown parent or session does. Native creation failure rejects `internal`.
+On macOS, invalid relationship/class/focusability options, an unknown anchor or an unknown session/recovery policy reject `invalid_args`; on Linux and Windows, an unknown parent or session does. Native creation failure rejects `internal`.
 
 #### `WindowAnimation`
 
@@ -97,6 +102,7 @@ On macOS, invalid relationship/class/focusability options or an unknown session/
 | `focused` | `boolean` | Native focus state. |
 | `visible` | `boolean` | Native visibility observation; semantics differ by backend. |
 | `bounds` | `WindowBounds` | Outer frame: `{ x: number; y: number; width: number; height: number }`. |
+| `anchor` | `WindowAnchor \| null` (optional) | macOS: the [anchor](/host/windows/window#anchors) it's kept at, as given; `null` without one or once let go. |
 | `parentId` | `number \| null` (optional) | Parent, or `null`. |
 | `modal` | `boolean` (optional) | macOS modal-child policy. |
 | `type` | `'normal' \| 'panel'` (optional) | macOS native class. |

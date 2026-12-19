@@ -13,6 +13,8 @@ examples/
   notes/          the app most tests run against
   dashboard/, panes/   tabs, panes and a larger layout
   kit-conformance/     SvelteKit's features in the app, a closed bridge list, the build to distribute
+  launcher/            a menu-bar app: a Spotlight-style panel on a global shortcut, file search with mdfind
+  notch/               a view that grows out of the notch with a spring, its waves following the microphone
 website/          the documentation (blume): website/docs/**
 .github/workflows ci.yml, windows.yml, update-test.yml
 ```

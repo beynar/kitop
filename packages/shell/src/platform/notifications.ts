@@ -16,7 +16,7 @@
  */
 import { callPlatform, deliverPlatformEvent, NativeApiError, onPlatform, onPlatformReady, platformReady } from './bus';
 import type { PushTarget } from '../push/protocol.ts';
-import { CHANNEL, PUSH_CLIENT, type DesktopPushClient, type DesktopPushOp, type DesktopPushOps, type DesktopPushReply } from '../push/desktop-channel.ts';
+import { CHANNEL, type DesktopPushClient, type DesktopPushOp, type DesktopPushOps, type DesktopPushReply } from '../push/desktop-channel.ts';
 
 export type { PushTarget, WebPushTarget } from '../push/protocol.ts';
 
@@ -192,7 +192,7 @@ function selfHostedPush(): boolean {
 }
 async function desktopPush<O extends DesktopPushOp>(op: O): Promise<DesktopPushOps[O]> {
 	if (!isPage) {
-		const client = (globalThis as Record<symbol, DesktopPushClient | undefined>)[PUSH_CLIENT];
+		const client = (globalThis as Record<symbol, DesktopPushClient | undefined>)[Symbol.for('kitop.push.client')];
 		if (!client) throw new NativeApiError('unavailable', 'push: the self-hosted push client is not started yet (push.server)');
 		return client.run(op);
 	}
@@ -261,7 +261,8 @@ interface State {
 	bound: boolean;
 	observers: Map<string, Set<Listener>>;
 }
-const S: State = ((globalThis as Record<symbol, State | undefined>)[Symbol.for('kitop.notifications')] ??= {
+type Shared = Record<symbol, State | undefined>;
+const S: State = (globalThis as Shared)[Symbol.for('kitop.notifications')] ?? ((globalThis as Shared)[Symbol.for('kitop.notifications')] = {
 	listeners: new Map(),
 	retained: [],
 	seen: new Set(),
@@ -365,9 +366,10 @@ function handleResponse(r: WireResponse, opts: { target?: boolean; navigated?: b
 	// A pane's: its tab on screen, now or when the tabs are there (a click that launched the app).
 	const { view, quiet } = p as { view?: string; quiet?: string[] };
 	if (view && kind !== 'dismiss' && !(r.actionId && quiet?.includes(r.actionId))) {
-		const g = globalThis as { __desktopRevealView?: (view: string) => void; __desktopRevealLater?: string };
-		if (g.__desktopRevealView) g.__desktopRevealView(view);
-		else g.__desktopRevealLater = view;
+		type Globals = { __desktopRevealView?: (view: string) => void; __desktopRevealLater?: string };
+		const reveal = (globalThis as Globals).__desktopRevealView; // read first: Bun's --trim can't follow a call on globalThis
+		if (reveal) reveal(view);
+		else (globalThis as Globals).__desktopRevealLater = view;
 	}
 	const url = kind === 'dismiss' ? undefined : (r.actionId && p.actions?.[r.actionId]) || p.url;
 	let prevented = false;
@@ -594,10 +596,10 @@ export const notifications = {
 		if (o.data !== undefined) p.data = o.data;
 		if (Object.keys(actionUrls).length) p.actions = actionUrls;
 		// A pane's: its tab comes back on screen on a click, even with its view suspended by then.
-		const pane = globalThis as { __desktopView?: string; __desktopPaneView?: boolean };
-		if (pane.__desktopPaneView && pane.__desktopView) {
+		type PaneGlobals = { __desktopView?: string; __desktopPaneView?: boolean };
+		if ((globalThis as PaneGlobals).__desktopPaneView && (globalThis as PaneGlobals).__desktopView) {
 			const quiet = (o.actions ?? []).filter((a) => a.foreground === false).map((a) => a.id);
-			Object.assign(p, { view: pane.__desktopView, ...(quiet.length && { quiet }) });
+			Object.assign(p, { view: (globalThis as PaneGlobals).__desktopView, ...(quiet.length && { quiet }) });
 		}
 		const payload = Object.keys(p).length ? JSON.stringify(p) : undefined;
 		const at = o.at != null ? toMillis(o.at) : o.delay != null ? Date.now() + o.delay : null;
@@ -614,8 +616,8 @@ export const notifications = {
 		};
 		for (const k of Object.keys(args)) if (args[k] === undefined) delete args[k];
 		// A kept-alive tab's page (not a pane's): its window's router takes the click.
-		const view = globalThis as { __desktopTabView?: boolean; __desktopPaneView?: boolean };
-		if (view.__desktopTabView && !view.__desktopPaneView) args.toWindow = true;
+		type ViewGlobals = { __desktopTabView?: boolean; __desktopPaneView?: boolean };
+		if ((globalThis as ViewGlobals).__desktopTabView && !(globalThis as ViewGlobals).__desktopPaneView) args.toWindow = true;
 		const r = await callPlatform<{ id?: string; tag?: string; scheduled?: boolean; skipped?: boolean }>('notifications', 'show', args);
 		if (r?.skipped && !skippedSaid) {
 			skippedSaid = true;

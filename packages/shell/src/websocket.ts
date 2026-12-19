@@ -41,14 +41,13 @@ export function defineWebSocket<T = undefined>(handlers: WebSocketHandlers<T>): 
 
 type AnyHandlers = Callbacks<any> & { upgrade?: Upgrade<any> };
 
-const SERVER = Symbol.for("kitop.sockets.server");
-const g = globalThis as { [SERVER]?: Server<any> };
+type Globals = Record<symbol, Server<any> | undefined>;
 
 /** Server code anywhere (one server per app: shared through globalThis, whichever bundle calls it). */
 export const sockets = {
   /** Send to every socket subscribed to `topic` (objects as JSON). Returns false with no socket server. */
   publish(topic: string, data: string | ArrayBufferView | ArrayBuffer | object): boolean {
-    const server = g[SERVER];
+    const server = (globalThis as Globals)[Symbol.for("kitop.sockets.server")];
     if (!server) return false;
     const payload = typeof data === "string" || ArrayBuffer.isView(data) || data instanceof ArrayBuffer ? data : JSON.stringify(data);
     server.publish(topic, payload as string);
@@ -56,7 +55,7 @@ export const sockets = {
   },
   /** Sockets subscribed to `topic`. */
   subscribers(topic: string): number {
-    return g[SERVER]?.subscriberCount(topic) ?? 0;
+    return (globalThis as Globals)[Symbol.for("kitop.sockets.server")]?.subscriberCount(topic) ?? 0;
   },
 };
 
@@ -64,8 +63,8 @@ export const sockets = {
 
 /** The server sockets.publish goes through; `release` it when it stops (only if it's still this one). */
 export function socketServer(server: Server<any>) {
-  g[SERVER] = server;
-  return { release: () => void (g[SERVER] === server && delete g[SERVER]) };
+  (globalThis as Globals)[Symbol.for("kitop.sockets.server")] = server;
+  return { release: () => void ((globalThis as Globals)[Symbol.for("kitop.sockets.server")] === server && delete (globalThis as Globals)[Symbol.for("kitop.sockets.server")]) };
 }
 
 /** Does `pathname` upgrade? */

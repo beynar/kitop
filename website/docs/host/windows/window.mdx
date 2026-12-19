@@ -90,6 +90,7 @@ The table lists only the store's own versions; the service signatures are under 
 | `setBounds` | `x: number, y: number, width: number, height: number` | Set outer frame and refresh. |
 | `center` | None | Center and refresh. |
 | `positionTo` | `preset: WindowPositionPreset` | Apply a position preset and refresh. |
+| `setAnchor` | `anchor: WindowAnchor \| null` | Keep the window at a place, or let it go, and refresh. |
 | `setFullscreen` | `fullscreen: boolean` | Request native fullscreen, update the field, then refresh. |
 | `toggleFullscreen` | None | Toggle native fullscreen and update the field. |
 | `setSimpleFullscreen` | `enabled: boolean` | Set macOS simple fullscreen and update the field. |
@@ -153,7 +154,8 @@ Unless stated otherwise, setters and commands resolve `null`. Numeric coordinate
 | `innerPosition()` | `{ x: number; y: number }` | Content origin in screen coordinates. |
 | `setPosition(x: number, y: number)` | `null` | Move the frame. |
 | `center()` | `null` | Center on the screen/work area. |
-| `positionTo(preset: WindowPositionPreset)` | `null` | Position relative to screen, tray, or cursor. |
+| `positionTo(preset: WindowPositionPreset)` | `null` | Position once relative to screen, tray, or cursor. |
+| `setAnchor(anchor: WindowAnchor \| null)` | `null` | Keep it at a place: see [Anchors](#anchors). |
 | `setMinSize(width: number, height: number)` | `null` | Set minimum content size; `0, 0` clears the explicit constraint. |
 | `setMaxSize(width: number, height: number)` | `null` | Set maximum content size; a `0` axis clears its constraint. |
 | `getMinSize()`, `getMaxSize()` | `{ width: number; height: number }` | Content limits; `0` means unconstrained. |
@@ -166,6 +168,29 @@ Unless stated otherwise, setters and commands resolve `null`. Numeric coordinate
 | `isCursorHidden()` | `boolean` | Whether the app hid it. |
 
 `WindowPositionPreset` is `'center' | 'trayCenter' | 'trayLeft' | 'trayRight' | 'trayTop' | 'trayBottom' | 'cursorTopLeft' | 'cursorBottomLeft'`. Unknown presets reject `invalid_args`. Tray presets reject `unavailable` without a tray item on macOS/Windows; Linux cannot retrieve tray geometry and rejects `unavailable` for all tray presets.
+
+### Anchors
+
+`setAnchor(anchor, windowId?)` keeps a window at a place, `null` lets it go where it is. It's placed at once, then again when the displays change, when it resizes (it grows from its anchor), when its target moves, and each time it shows. Dragging it, `setPosition`, `setBounds`, `center` and `positionTo` let the anchor go; `setSize` keeps it. `getInfo().anchor` is the anchor in effect. The guide is [Keeping a window at a place](/ui/windows#keeping-a-window-at-a-place).
+
+```ts
+await host.window.setAnchor({ to: 'display', at: 'topRight', margin: 12 });
+await host.windows.setAnchor({ to: 'window', windowId: 0, side: 'right', gap: 8, fill: 'height' }, inspectorId);
+```
+
+`WindowAnchor` is a name or an object with `to`:
+
+| Form | Fields | Placement |
+| --- | --- | --- |
+| `'notch'`, `{ to: 'notch' }` | `display`, `offset` | Centered on the notch, from the display's top edge; the top middle of the primary display without one. |
+| `AnchorPosition`, `{ to: 'display' }` | `at` (default `'center'`), `display` (default `'cursor'`), `area` (`'work'` default, or `'full'`), `margin`, `fill`, `offset` | Inside the display's area. |
+| `'cursor'`, `{ to: 'cursor' }` | `side` (default `'bottom'`), `align` (default `'start'`), `gap`, `margin`, `offset` | Beside the cursor; placed again each time it shows. |
+| `'tray'`, `{ to: 'tray' }` | `side` (default `'bottom'`), `align` (default `'center'`), `gap`, `margin`, `offset` | Beside the menu bar icon. |
+| `{ to: 'window' }` | `windowId` (default: the parent, else the main window), `rect`, `at`, or `side` (default `'right'`), `align` (default `'start'`), `gap`, `margin`, `fill`, `offset` | Beside the window or the rect of its page, or inside it with `at`. |
+
+`AnchorPosition` is `'center' | 'top' | 'bottom' | 'left' | 'right' | 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight'`. `AnchorDisplay` is `'cursor' | 'primary' | number` (a `DisplayInfo.id`; a display that's gone falls back to the primary). `side` is `'top' | 'bottom' | 'left' | 'right'` and `align` `'start' | 'center' | 'end'`: beside its target, the window goes on the other side where it doesn't fit and is aligned the other way where it runs off the screen, then kept inside the work area, `margin` points from its edges. `gap` is the room between the target and the window. `fill: 'width' | 'height'` makes it as wide or as tall as the area or the window beside it (`'height'` with the left and right sides). `rect` is `{ x, y, width, height }` in the target window's page (CSS pixels), or an `Element` of the calling page.
+
+An unknown anchor, or fields that don't go together, reject `invalid_args` with what's wrong. A target that isn't there rejects `unavailable`: `'tray'` without a tray item, `{ to: 'window' }` without a window to follow. A window can't be anchored to itself, or to a window anchored to it. macOS only for now.
 
 For persistence, see [`host.windowState`](/host/windows/window-state).
 
@@ -225,7 +250,7 @@ The boolean setters below require the named boolean argument. They have no JavaS
 | `getOpacity()` | `{ opacity: number }` | Read alpha. |
 | `setTheme(theme: WindowTheme)` | `null` | `'light'`, `'dark'`, or `'system'`; macOS appearance override, or the title bar's mode elsewhere. On Windows and Linux the pages of all windows share one `prefers-color-scheme`: the last one set. |
 | `getTheme()` | `WindowTheme` | The window's own theme; `'system'` follows the app's. |
-| `setAlwaysOnTop(enabled: boolean)` | `null` | Float above normal windows. |
+| `setAlwaysOnTop(enabled: boolean, windowId?, level?: WindowLevel)` | `null` | Float above normal windows. `level` on macOS: `'floating'` (default, under the menu bar), `'statusBar'` (over the menu bar, and over full-screen apps), `'popUpMenu'` or `'screenSaver'`. An unknown level rejects `invalid_args`. Linux and Windows have one level on top: any level is that one. |
 | `setAlwaysOnBottom(enabled: boolean)` | `null` | Place below normal windows. |
 | `isAlwaysOnBottom()` | `boolean` | Whether it's set. |
 | `getLevel()` | `number` | `0` normal, `3` always on top. Always on bottom is below `0`: AppKit's own level on macOS, `-1` elsewhere. |
@@ -323,6 +348,7 @@ Applies to the service and its store wrappers. `—` means the call rejects or t
 | Store: `init`, `refresh`, `dispose`, `on`, `once`, `onCloseRequested` | ✓ | ✓ | ✓ |
 | Size, position, bounds, `center`, min/max size, scale factor, cursor point and warp | ✓ | ✓ | ✓ |
 | `positionTo` | ✓ | partial | ✓ |
+| `setAnchor`, `anchor` | ✓ | — | — |
 | `setAspectRatio`, `getAspectRatio` | ✓ | ✓ | ✓ |
 | `setCursorHidden`, `isCursorHidden` | ✓ | ✓ | ✓ |
 | `getControlsArea` | ✓ | partial | ✓ |

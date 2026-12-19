@@ -44,7 +44,7 @@ import type {
 	BatteryInfo, CaptureSource, UpdateEndpoints, DockProgress,
 	AppInfo, CapabilitiesReport, DiagnosticsInfo, DisplayInfo, SystemInfo,
 	ThermalState, ThemeInfo, TrayOptions, TrayClickRect, WindowBounds,
-	WindowControlsArea, WindowStateName, WindowPositionPreset, TitleBarStyle, WindowTheme,
+	WindowControlsArea, WindowStateName, WindowPositionPreset, TitleBarStyle, WindowTheme, WindowAnchor,
 } from './index';
 import type { PersistedWindowState, WindowStateFlag } from './windowState';
 import type {
@@ -70,7 +70,7 @@ export type {
 	MessageBoxOptions, PermissionName, PermissionStatus, SettingsPane,
 	SleepBlockType, SystemInfo, ThermalState, ThemeInfo, TitleBarStyle,
 	TrayOptions, TrayClickRect, UpdateEndpoints, ControlsRect, WindowControlsArea,
-	WindowBounds, WindowStateName, WindowPositionPreset, WindowTheme,
+	WindowBounds, WindowStateName, WindowPositionPreset, WindowTheme, WindowAnchor, AnchorPosition, AnchorDisplay,
 	DockProgress, DockProgressStatus, AboutPanelOptions,
 	CapturedImage, Position, Size,
 } from './index';
@@ -545,6 +545,10 @@ class WindowNamespace extends PlatformNamespace {
 	}
 	async positionTo(preset: WindowPositionPreset) {
 		await windowSvc.positionTo(preset);
+		this.#syncLater();
+	}
+	async setAnchor(anchor: WindowAnchor | null) {
+		await windowSvc.setAnchor(anchor);
 		this.#syncLater();
 	}
 	unminimize = windowSvc.unminimize;
@@ -1609,7 +1613,7 @@ export const permissions = new PermissionsNamespace();
 
 class WebviewNamespace extends PlatformNamespace {
 	#info = mirror(
-		['webview.setBackgroundThrottling', 'webview.setRecovery', 'webview.setZoom', 'webview.setUserAgent', 'webview.setFileDrop', 'webview.setContextMenu', 'webview.setInspectable'],
+		['webview.setBackgroundThrottling', 'webview.setDisplayFrameRate', 'webview.setRecovery', 'webview.setZoom', 'webview.setUserAgent', 'webview.setFileDrop', 'webview.setContextMenu', 'webview.setInspectable'],
 		() => webviewSvc.getInfo(),
 	);
 	#media = mirror('webview.setAudioMuted', () => webviewSvc.getMediaState());
@@ -1623,6 +1627,7 @@ class WebviewNamespace extends PlatformNamespace {
 	get contextMenu() { return this.#info.value?.contextMenu ?? null; }
 	get inspectable() { return this.#info.value?.inspectable ?? null; }
 	get backgroundThrottling() { return this.#info.value?.backgroundThrottling ?? null; }
+	get displayFrameRate() { return this.#info.value?.displayFrameRate ?? null; }
 	get recovery() { return this.#info.value?.recovery ?? null; }
 	get audioMuted() { return this.#media.value?.muted ?? null; }
 	get contentRules() { return this.#contentRules.value; }
@@ -1633,6 +1638,7 @@ class WebviewNamespace extends PlatformNamespace {
 	setContextMenu = thenPull(webviewSvc.setContextMenu, this.#info);
 	setInspectable = thenPull(webviewSvc.setInspectable, this.#info);
 	setBackgroundThrottling = thenPull(webviewSvc.setBackgroundThrottling, this.#info);
+	setDisplayFrameRate = thenPull(webviewSvc.setDisplayFrameRate, this.#info);
 	setRecovery = thenPull(webviewSvc.setRecovery, this.#info);
 	setAudioMuted = thenPull(webviewSvc.setAudioMuted, this.#media);
 	setContentRules = thenPull(webviewSvc.setContentRules, this.#contentRules);

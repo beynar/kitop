@@ -29,7 +29,8 @@ All fields in `PopoverCreateOptions` are optional:
 | `closeOnEscape` | `boolean` | `true` | Dismiss the focused popover with Escape. |
 | `activate` | `boolean` | `true` | Request activation on show so the page can accept keyboard input. |
 | `transparent` | `boolean` | `true` | Transparent page background; macOS shows native vibrancy behind it. Windows ignores this option. |
-| `animate` | `boolean` | `true` on macOS | Native macOS popover animation. Ignored on Linux and Windows. |
+| `animate` | `PopoverAnimation` | `true` on macOS | How it shows and hides: see [Transitions](#transitions). Left out, nothing moves when the system reduces motion. Ignored on Linux and Windows. |
+| `displayFrameRate` | `boolean` | `false` | macOS: render at the display's refresh rate (120 Hz on ProMotion) instead of near 60 fps. Ignored on Linux and Windows. |
 | `cornerRadius` | `number` | `12` on macOS | macOS panel material corner radius. Ignored on Linux and Windows. |
 | `debug` | `boolean` | `false` | Enable inspection. macOS `inspectable` requires 13.3+. |
 | `tray` | `boolean` | `false` | Bind immediately to the [tray](/host/input/tray) button for native click-to-toggle. |
@@ -49,6 +50,7 @@ Creation rejects `unavailable` if an app route needs an app origin that is not k
 | `width`, `height` | `number` | Content dimensions. |
 | `url` | `string \| null` | Page URL. |
 | `ready` | `boolean` | Whether the page has reported readiness. |
+| `animating` | `boolean` | macOS: a panel's transition is running. |
 
 ### `show(id?, options?)`
 
@@ -58,6 +60,7 @@ Show a popover and resolve `PopoverInfo`. For a lazy page, loading starts on fir
 | --- | --- | --- | --- |
 | `anchor` | `PopoverAnchor` | `'tray'` | Anchor for popover style. The default needs a tray item; without one, pass `anchor: 'cursor'` or a rectangle. |
 | `position` | `PanelPosition` | Stored creation position | Placement for panel style. |
+| `animate` | `boolean \| PopoverTransition` | Creation's `show` | This time, another [transition](#transitions) in (panel). |
 
 `PopoverAnchor` accepts:
 
@@ -81,13 +84,55 @@ await host.popover.show('quick', { anchor: 'cursor' });
 
 Unknown anchors/positions or a tray anchor without a tray item reject `invalid_args`.
 
-### `hide(id?)`
+### `hide(id?, options?)`
 
-Dismiss without destroying the page. Resolves `null`; page state remains available for the next show.
+Dismiss without destroying the page. Resolves `null`; page state remains available for the next show. `options.animate` (`boolean | PopoverTransition`) is this time's [transition](#transitions) out, instead of creation's `hide`.
 
 ### `toggle(id?, options?)`
 
-Hide a shown popover or show a hidden one. Accepts the same `anchor` and `position` options and defaults as `show()`. Resolves `{ shown: boolean }`.
+Hide a shown popover or show a hidden one. Accepts the same `anchor` and `position` options and defaults as `show()`, and `animate` for the way it goes. Resolves `{ shown: boolean }`.
+
+## Transitions
+
+On macOS, a `panel` can come in and go out animated: its opacity, its scale around an origin and an offset, with a curve or a spring, the material and shadow included. `animate` on `create` sets both ways:
+
+```ts
+await host.popover.create({
+  id: 'palette', route: '/palette', style: 'panel', position: 'center',
+  animate: {
+    show: { duration: 220, easing: [0.16, 1, 0.3, 1], opacity: 0, scale: 0.96, offset: { y: -8 }, origin: 'top' },
+    hide: { duration: 120, easing: 'easeIn', opacity: 0, scale: 0.98 },
+  },
+});
+```
+
+`animate: true`, the default, fades a panel in over 150 ms and hides it at once. `false` does neither. In `{ show, hide }`, each way is `true` (its default: in, 150 ms ease out from opacity 0; out, 120 ms ease in to opacity 0), `false`, or a `PopoverTransition`. A left-out `show` is `true`, a left-out `hide` is `false`.
+
+A `PopoverTransition` describes the end away from the panel's place: where a show starts, where a hide ends. All fields are optional:
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `duration` | `number` | `150` in, `120` out | In ms; `0` is at once. A spring sets its own. |
+| `delay` | `number` | `0` | In ms before it starts. |
+| `easing` | `'linear' \| 'ease' \| 'easeIn' \| 'easeOut' \| 'easeInOut' \| [x1, y1, x2, y2]` | `'easeOut'` in, `'easeIn'` out | A named curve or cubic-bezier control points, as CSS: `x1` and `x2` from 0 to 1, `y1` and `y2` free, so it can overshoot. |
+| `spring` | `true \| { stiffness?, damping?, mass?, velocity? }` | None | A physical spring instead of `duration` and `easing`. `true` is stiffness 300, damping 30, mass 1. Under critical damping (`damping` < 2√(stiffness × mass)) it overshoots and settles. `velocity` is toward its place, in its distances per second. |
+| `opacity` | `number` | `0` | From 0 to 1. |
+| `scale` | `number \| { x?, y? }` | `1` | Around `origin`. Above 1 it comes from bigger. The page isn't laid out again: it's drawn scaled. |
+| `offset` | `{ x?, y? }` | `{ x: 0, y: 0 }` | In points, y down: `{ y: -8 }` comes down from 8 points above. |
+| `origin` | `'center' \| 'top' \| 'bottom' \| 'left' \| 'right' \| 'topLeft' \| 'topRight' \| 'bottomLeft' \| 'bottomRight' \| { x, y }` | `'center'` | Where `scale` is anchored; `{ x, y }` in fractions of the panel from its top left. |
+| `reducedMotion` | `'fade' \| 'instant' \| 'ignore'` | `'fade'` | When the system reduces motion: `fade` keeps the opacity only (a spring becomes a 200 ms curve at most), `instant` shows or hides at once, `ignore` plays all of it. |
+
+A malformed transition, an unknown field included, rejects `invalid_args` and names it.
+
+What happens around a transition:
+
+- `popoverShown` and `popoverHidden` fire when it starts, and `isShown` changes then: a hidden panel going out is no longer shown, and lets clicks through.
+- A show during a hide turns back from where the panel is, and a hide during a show does the same the other way.
+- `setSize` and `setPosition` during a transition move its place: it goes on toward the new one.
+- `show`, `hide` and `toggle` take `animate` for that time only, such as `hide(id, { animate: false })` after the user picked a result.
+- An arrowed `popover` only knows on or off: `show: false` turns its native animation off, and any transition plays it.
+
+Linux and Windows show and hide at once and ignore `animate`.
 
 ### `setSize(size)`
 
@@ -144,8 +189,8 @@ Page-only convenience for `host.popover.hide(host.currentPopover()?.id)`. Resolv
 | Event | Typed helper | Payload | When |
 | --- | --- | --- | --- |
 | `popoverReady` | `onReady(fn)` | `{ id: string }` | Page reports readiness. |
-| `popoverShown` | `onShown(fn)` | `{ id: string }` | Popover is shown. |
-| `popoverHidden` | `onHidden(fn)` | `{ id: string }` | Popover is dismissed. |
+| `popoverShown` | `onShown(fn)` | `{ id: string }` | Popover is shown (a panel's transition in starts). |
+| `popoverHidden` | `onHidden(fn)` | `{ id: string }` | Popover is dismissed (a panel's transition out starts). |
 | `popoverResized` | `onResized(fn)` | `{ id: string; width: number; height: number }` | Size is changed. |
 
 Use `host.popover.onShown(fn)` or `host.on('popoverShown', fn)`. Each helper accepts its payload callback and returns an unsubscribe function. Events include all popovers; filter by `id`.

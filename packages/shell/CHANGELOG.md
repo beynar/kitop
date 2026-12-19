@@ -54,6 +54,11 @@ The native headers are `kitop.h` for the C ABI, `KitopObjC.h` and `KitopObjC.m` 
 **The command.** `kitop doctor` exits with status 1 when a check fails. It used to exit 0 whatever it found, so a script that ran it for the report now has to accept that.
 
 ### Added
+- macOS: `displayFrameRate: true` on a window (`desktop.config.ts` or `windows.create`), a popover or a view, and `host.webview.setDisplayFrameRate()`, render a page at the display's refresh rate, 120 Hz on ProMotion, instead of near 60 fps.
+- macOS: `DisplayInfo.notch`, the notch's rectangle at the top of a built-in display (`null` without one, and on Linux and Windows), and window levels over the menu bar: `setAlwaysOnTop(enabled, windowId, level)` and `alwaysOnTop: 'statusBar'` on `windows.create`, with `floating`, `statusBar`, `popUpMenu` and `screenSaver`. Levels over the menu bar also show over full-screen apps. Together they let a view grow out of the notch.
+- macOS: anchors keep a window at a place: `anchor` on `windows.create` and `host.window.setAnchor()`, to the notch, a position on a display, the cursor, the tray item or another window (beside it, inside it, or by an element of its page). The window is placed again when the displays change, when it resizes, when its target moves and when it shows; a drag, `setPosition`, `setBounds`, `center` and `positionTo` let it go. `WindowInfo.anchor` has the anchor in effect.
+- macOS: `hasShadow`, `ignoresMouseEvents` and `visibleOnAllWorkspaces` on `windows.create`, instead of calling their setters once the window is made.
+- macOS: a `style: 'panel'` popover comes in and goes out animated, its material and shadow included. It fades in by default. `animate: { show, hide }` describes each way: duration, delay, a named or cubic-bezier curve or a spring, and the opacity, scale, origin and offset at its far end. A show during a hide turns back from where the panel is. `show`, `hide` and `toggle` take `animate` for one time, `PopoverInfo.animating` says when one runs, and `reducedMotion` says what's left of it when the system reduces motion.
 - Every build writes `THIRD_PARTY_NOTICES.txt` into what it ships: the licenses of Bun, kitop, the native shell's libraries and every npm package with code in the app, read from each package at build time.
 - `kitop init` writes `bridge: { allow: [] }`, with what `host.store`, `host.windowState` and the rest need, and `notifications.*` when the pages use the web's `Notification` API.
 - `kitop doctor` checks that the project's own `sveltekit()` shows the options kitop reads (`api.options`).
@@ -128,7 +133,10 @@ The native headers are `kitop.h` for the C ABI, `KitopObjC.h` and `KitopObjC.m` 
 - Linux: `getAccessibility` also reads GNOME's high-contrast switch and `GTK_THEME`.
 
 ### Fixed
+- macOS: a `transparent: true` window stays transparent. Each page load updates the window's materials, and that update made the web view paint its white background again.
+- macOS: `windows.create` kept `decorations: false`, `resizable: false` and `minimizable: false`: the web view's sizing put a title bar and a resizable frame back right after, so a frameless window had a title bar and was pushed under the menu bar. A frameless window now also gets the size asked for, and `window.close` closes a window without a close button instead of beeping.
 
+- macOS: the DMG of some apps failed every time with "No space left on device" (seen with a `build.trim` build). hdiutil sized the APFS volume too small for the app; the build now gives it a size with room to spare.
 - macOS signing: when codesign refuses a file, the build shows what it said, not a raw buffer. A signing identity two keychain certificates share stops the build before it signs anything, and `kitop doctor` reports it. Both list the SHA-1 of each certificate to set as `CODESIGN_IDENTITY`.
 - A website whose SvelteKit doesn't show its options the way kitop reads them (`api.options`) stops with an error that names the SvelteKit version, as the desktop side does. It used to go on without them, and `.desktop` files and `routes.exclude` stopped applying without a word.
 - `kitop dev --windows` and `kitop build --windows` on a Windows machine: they looked for macOS's library, ran a shell script Windows can't run, and wrote imports with backslashes. They still need Docker Desktop in Linux containers mode, or a `shell.dll` from elsewhere, and `kitop doctor` says so.

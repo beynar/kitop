@@ -208,9 +208,9 @@ let lastHistoryCall: 'pushState' | 'replaceState' | 'popstate' = 'pushState';
 
 /** One `desktop:urlchange` event per client-side navigation (pushState, replaceState, back/forward). */
 function watchUrl(fn: () => void): () => void {
-	const g = globalThis as { __sdHistoryPatched?: boolean };
-	if (!g.__sdHistoryPatched) {
-		g.__sdHistoryPatched = true;
+	type Globals = { __sdHistoryPatched?: boolean };
+	if (!(globalThis as Globals).__sdHistoryPatched) {
+		(globalThis as Globals).__sdHistoryPatched = true;
 		for (const m of ['pushState', 'replaceState'] as const) {
 			const original = history[m].bind(history);
 			history[m] = (...args: Parameters<History['pushState']>) => {
@@ -1136,10 +1136,10 @@ export class TabGroup<T extends TabLike = TabLike> {
 		// What a notification's click waits for, to go to its tab.
 		let tabsBack: (() => void) | undefined;
 		if (this.panes && persist) {
-			const g = globalThis as { __desktopTabsBack?: Promise<void> };
+			type Globals = { __desktopTabsBack?: Promise<void> };
 			const back = new Promise<void>((resolve) => (tabsBack = resolve));
-			g.__desktopTabsBack = back;
-			void back.then(() => void (g.__desktopTabsBack === back && delete g.__desktopTabsBack));
+			(globalThis as Globals).__desktopTabsBack = back;
+			void back.then(() => void ((globalThis as Globals).__desktopTabsBack === back && delete (globalThis as Globals).__desktopTabsBack));
 			cleanups.push(() => tabsBack?.());
 		}
 		let connected = true;
@@ -1218,11 +1218,12 @@ export class TabGroup<T extends TabLike = TabLike> {
 			return true;
 		};
 		revealers.add(revealView);
-		const notified = globalThis as { __desktopRevealView?: (view: string) => void; __desktopRevealLater?: string };
-		notified.__desktopRevealView = (view) => {
-			if (![...revealers].some((reveal) => reveal(view))) notified.__desktopRevealLater = view; // for when its tabs are here
+		type Globals = { __desktopRevealView?: (view: string) => void; __desktopRevealLater?: string };
+		(globalThis as Globals).__desktopRevealView = (view) => {
+			if (![...revealers].some((reveal) => reveal(view))) (globalThis as Globals).__desktopRevealLater = view; // for when its tabs are here
 		};
-		if (notified.__desktopRevealLater && revealView(notified.__desktopRevealLater)) delete notified.__desktopRevealLater;
+		const later = (globalThis as Globals).__desktopRevealLater;
+		if (later && revealView(later)) delete (globalThis as Globals).__desktopRevealLater;
 		cleanups.push(() => void revealers.delete(revealView));
 		// A view's page was given the user's attention (a click on its notification): its tab on screen.
 		cleanups.push(
@@ -1249,10 +1250,10 @@ export class TabGroup<T extends TabLike = TabLike> {
 						if (lastHistoryCall !== 'popstate') delete entry.pageUrl;
 						else entry.traversal = true;
 						// goto(here, { refreshAll: true }) says so to no entry.
-						const g = globalThis as { __desktopGotoAsked?: { refreshAll?: boolean; invalidateAll?: boolean; persistState?: boolean; reset?: boolean } };
-						const asked = lastHistoryCall !== 'popstate' ? g.__desktopGotoAsked : undefined;
+						type Globals = { __desktopGotoAsked?: { refreshAll?: boolean; invalidateAll?: boolean; persistState?: boolean; reset?: boolean } };
+						const asked = lastHistoryCall !== 'popstate' ? (globalThis as Globals).__desktopGotoAsked : undefined;
 						const refresh = asked?.refreshAll ?? asked?.invalidateAll;
-						delete g.__desktopGotoAsked;
+						delete (globalThis as Globals).__desktopGotoAsked;
 						if (refresh) entry.refreshAll = true;
 						if (asked?.persistState !== undefined) entry.persistState = asked.persistState;
 						if (asked?.reset !== undefined) entry.reset = asked.reset;
@@ -1327,14 +1328,14 @@ export class TabGroup<T extends TabLike = TabLike> {
 			const tab = tabOf(e.id);
 			if (tab && load.move.at === position && load.count === this.#navigations.get(tab)) this.#takeBack(load.move);
 		});
-		const g = globalThis as { __desktopAddressFollows?: unknown; __desktopOnPopstate?: () => boolean };
+		type Globals = { __desktopAddressFollows?: unknown; __desktopOnPopstate?: () => boolean };
 		// Taking back a move takes the desktop plugin: it has the first word on a traversal.
-		if (g.__desktopAddressFollows) {
+		if ((globalThis as Globals).__desktopAddressFollows) {
 			tracking = true;
 			const at = indexOfEntry();
 			if (Number.isNaN(at)) History.prototype.replaceState.call(history, written(history.state), '');
 			else position = at;
-			g.__desktopOnPopstate = () => {
+			(globalThis as Globals).__desktopOnPopstate = () => {
 				if (!this.#undoing) return false;
 				this.#undoing = false;
 				position = indexOfEntry();
@@ -1347,7 +1348,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 			failed,
 			() => {
 				tracking = false;
-				delete g.__desktopOnPopstate;
+				delete (globalThis as Globals).__desktopOnPopstate;
 			},
 			onPlatform<{ id: string }>('viewFocused', (e) => {
 				const pane = this.panes!.paneOf(tabOf(e?.id) ?? '');
@@ -1568,15 +1569,15 @@ export class TabGroup<T extends TabLike = TabLike> {
 			e.preventDefault();
 			this.open(path, { background, reuse: !background && !blank });
 		};
-		const g = globalThis as { __desktopAddressFollows?: unknown; __desktopOnLink?: (e: MouseEvent) => void };
-		if (this.panes && g.__desktopAddressFollows) {
+		type Globals = { __desktopAddressFollows?: unknown; __desktopOnLink?: (e: MouseEvent) => void };
+		if (this.panes && (globalThis as Globals).__desktopAddressFollows) {
 			// Once the page's handlers had their say (they can cancel it), before SvelteKit has the click.
 			const stopped = (e: MouseEvent) => whenStopped(e, () => links(e));
-			g.__desktopOnLink = links;
+			(globalThis as Globals).__desktopOnLink = links;
 			addEventListener('click', stopped, true);
 			addEventListener('auxclick', links);
 			cleanups.push(() => {
-				delete g.__desktopOnLink;
+				delete (globalThis as Globals).__desktopOnLink;
 				removeEventListener('click', stopped, true);
 				removeEventListener('auxclick', links);
 			});

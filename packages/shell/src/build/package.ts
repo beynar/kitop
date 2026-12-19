@@ -64,7 +64,8 @@ export async function ensureLibshell(arch: Arch, os: LibOS = hostLibOS): Promise
     if (!existsSync(lib)) throw new Error(`libshell.so for linux-${arch} was not built (${lib})`);
     return lib;
   }
-  const newest = Math.max(...readdirSync(join(shellRoot, "native")).filter((f) => /\.(mm|h|cc)$/.test(f)).map((f) => statSync(join(shellRoot, "native", f)).mtimeMs));
+  const dirs = [join(shellRoot, "native"), join(shellRoot, "native", "portable")];
+  const newest = Math.max(...dirs.flatMap((d) => readdirSync(d).filter((f) => /\.(mm|h|cc|hpp)$/.test(f)).map((f) => statSync(join(d, f)).mtimeMs)));
   if (!existsSync(lib) || statSync(lib).mtimeMs < newest) {
     log(`native: building libshell (${arch})`);
     await $`${join(shellRoot, "native", "build-macos.sh")} ${clangArch(arch)}`.quiet();
@@ -459,12 +460,20 @@ async function packageMac(c: ResolvedConfig, stage: string): Promise<PackageResu
   return result;
 }
 
+/** The DMG's volume size. Left to hdiutil, an APFS volume can come out too small for what it
+ *  holds ("No space left on device", every time for the same app: seen with a `--trim` build).
+ *  A fifth more and 16 MB: the free space compresses to nothing in the DMG. */
+export function dmgVolumeKB(contentKB: number): number {
+  return Math.ceil(contentKB * 1.2) + 16 * 1024;
+}
+
 /** hdiutil fails now and then with nothing wrong with what it was given: seen on CI runners. */
 async function createDmg(volume: string, src: string, dmg: string) {
   const attempts = 4;
+  const size = `${dmgVolumeKB(Number((await $`du -sk ${src}`.text()).split("\t")[0]))}k`;
   for (let attempt = 1; ; attempt++) {
     rmSync(dmg, { force: true });
-    const r = await $`hdiutil create -volname ${volume} -srcfolder ${src} -fs APFS -format ULMO -ov ${dmg}`.nothrow().quiet();
+    const r = await $`hdiutil create -volname ${volume} -srcfolder ${src} -fs APFS -format ULMO -size ${size} -ov ${dmg}`.nothrow().quiet();
     if (r.exitCode === 0) return;
     const why = `${r.stderr}`.trim() || `exit code ${r.exitCode}`;
     if (attempt === attempts) throw new Error(`hdiutil could not make the DMG, ${attempts} times: ${why}`);

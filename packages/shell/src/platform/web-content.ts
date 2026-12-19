@@ -32,7 +32,8 @@ export type NavigationRequest = {
 	viewId: string;
 };
 export type NavigationPolicy = (request: NavigationRequest) => 'allow' | 'cancel' | Promise<'allow' | 'cancel'>;
-const navigationState = ((globalThis as Record<symbol, { off?: () => void } | undefined>)[Symbol.for('kitop.navigation-policy')] ??= {});
+type Shared = Record<symbol, { off?: () => void } | undefined>;
+const navigationState = (globalThis as Shared)[Symbol.for('kitop.navigation-policy')] ?? ((globalThis as Shared)[Symbol.for('kitop.navigation-policy')] = {});
 
 export const webContent = {
 	/** Global, including all sessions. The app origin and bridge are always exempt. */

@@ -90,6 +90,7 @@ The image is a PNG, JPEG or WebP of 1024 px or more; SVG works only when buildin
     trafficLightPosition: { type: "{ x: number; y: number }", description: "macOS close button position in points from the top left for `hidden` / `hiddenInset`; system position by default." },
     aspectRatio: { type: "number", description: "macOS width / height kept while resizing; unconstrained by default." },
     backgroundThrottling: { type: "boolean", default: "true", description: "macOS: `false` keeps the page running at full speed when hidden or covered." },
+    displayFrameRate: { type: "boolean", default: "false", description: "macOS: render at the display's refresh rate (120 Hz on ProMotion) instead of near 60 fps. See [Animation at the display's rate](/ui/windows#animation-at-the-displays-rate)." },
     visible: { type: "boolean", default: "true" },
     hiddenUntilReady: { type: "boolean", default: "true", description: "Invisible until DOMContentLoaded (no white flash)." },
     animate: { type: "boolean | WindowAnimation", default: "false", description: "Come in animated when it shows (macOS). `true` uses the animation defaults below. Elsewhere it shows at once." },

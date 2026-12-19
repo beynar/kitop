@@ -42,7 +42,8 @@ static json display_info(GdkMonitor *m, int index) {
               {"bounds", rect_json(g.x, g.y, g.width, g.height)},
               {"workArea", rect_json(wa.x, wa.y, wa.width, wa.height)},
               {"scaleFactor", gdk_monitor_get_scale_factor(m)},
-              {"isPrimary", m == primary_monitor()}};
+              {"isPrimary", m == primary_monitor()},
+              {"notch", nullptr}};
 }
 
 static int monitor_index(GdkMonitor *m) {

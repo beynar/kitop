@@ -69,6 +69,48 @@ export default async (t: Harness) => {
   else t.skip("panel light-dismiss on focus change", "app can't activate without user input (macOS cooperative activation)");
   await t.call("popover", "hide", { id: "panel" });
 
+  // Panel transitions: in and out, interrupted, per call, and refused when malformed.
+  const bad = (animate: unknown) => t.call("popover", "create", { id: "bad", route: "/", style: "panel", animate });
+  t.check("animate: unknown key → invalid_args", (await bad({ show: { durtion: 100 } })).error?.code === "invalid_args");
+  t.check("animate: opacity out of range → invalid_args", (await bad({ show: { opacity: 2 } })).error?.code === "invalid_args");
+  t.check("animate: bad easing → invalid_args", (await bad({ hide: { easing: [2, 0, 1, 1] } })).error?.code === "invalid_args");
+  t.check("animate: bad spring → invalid_args", (await bad({ show: { spring: { damping: 0 } } })).error?.code === "invalid_args");
+  t.check("animate: bad origin → invalid_args", (await bad({ show: { origin: "middle" } })).error?.code === "invalid_args");
+  const aready = t.waitEvent("popoverReady", 6000);
+  const animate = {
+    show: { duration: 400, easing: [0.2, 0.9, 0.1, 1], opacity: 0, scale: 0.9, offset: { y: -12 }, origin: "top", reducedMotion: "ignore" },
+    hide: { duration: 400, easing: "easeIn", opacity: 0, scale: { x: 1.04, y: 1.04 }, reducedMotion: "ignore" },
+  };
+  t.check("create panel with show and hide transitions", (await t.call("popover", "create", { id: "anim", route: "/?in=anim", style: "panel", width: 400, height: 120, position: "center", animate })).ok);
+  await aready;
+  const shownAt = t.waitEvent("popoverShown");
+  const a1 = await t.call("popover", "show", { id: "anim" });
+  t.check("show: popoverShown at once, shown, transition running", a1.ok && (await shownAt)?.id === "anim" && a1.value.shown === true && a1.value.animating === true, a1.value);
+  const place = a1.value.frame;
+  await t.sleep(150);
+  const mid = (await t.call("popover", "get", { id: "anim" })).value;
+  t.check("mid-show: get reports its place, not the transition's", mid.animating === true && mid.frame.x === place.x && mid.frame.y === place.y && mid.frame.width === 400, mid);
+  t.check("setSize during a transition", (await t.call("popover", "setSize", { id: "anim", width: 420, height: 140 })).ok);
+  await t.sleep(400);
+  const done = (await t.call("popover", "get", { id: "anim" })).value;
+  t.check("show settles at its place, at its new size", done.animating === false && done.frame.width === 420 && done.frame.height === 140, done);
+  const hiddenAt = t.waitEvent("popoverHidden");
+  t.check("hide: ok", (await t.call("popover", "hide", { id: "anim" })).ok);
+  t.check("hide: popoverHidden at once, no longer shown, still going out", (await hiddenAt)?.id === "anim" && (await t.call("popover", "isShown", { id: "anim" })).value === false && (await t.call("popover", "get", { id: "anim" })).value.animating === true);
+  await t.sleep(120);
+  const back = await t.call("popover", "show", { id: "anim" });
+  t.check("show during a hide turns back: shown again, still moving", back.ok && back.value.shown === true && back.value.animating === true, back.value);
+  await t.sleep(600);
+  t.check("…and settles shown", (await t.call("popover", "get", { id: "anim" })).value.shown === true && (await t.call("popover", "get", { id: "anim" })).value.animating === false);
+  t.check("hide {animate:false} this time: gone at once", (await t.call("popover", "hide", { id: "anim", animate: false })).ok && (await t.call("popover", "get", { id: "anim" })).value.animating === false);
+  const springy = await t.call("popover", "show", { id: "anim", animate: { spring: { stiffness: 400, damping: 18 }, scale: 0.8, reducedMotion: "ignore" } });
+  t.check("show with a spring, this time", springy.ok && springy.value.animating === true, springy);
+  t.check("hide {animate} malformed → invalid_args, and it stays", (await t.call("popover", "hide", { id: "anim", animate: { scale: -1 } })).error?.code === "invalid_args");
+  await t.sleep(1500);
+  t.check("the spring settles", (await t.call("popover", "get", { id: "anim" })).value.animating === false);
+  await t.call("popover", "hide", { id: "anim", animate: false });
+  await t.call("popover", "destroy", { id: "anim" });
+
   // preload:false — nothing loads until the first show, which waits for the page.
   t.check("lazy create", (await t.call("popover", "create", { id: "lazy", route: "/?lazy", preload: false })).value?.ready === false);
   await t.sleep(400);

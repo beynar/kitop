@@ -29,6 +29,8 @@ export interface WindowOptions {
   aspectRatio?: number;
   /** false: the page runs at full speed when hidden or covered (timers, audio, sockets). Default true. */
   backgroundThrottling?: boolean;
+  /** macOS: the page renders at the display's rate (120 Hz on ProMotion) instead of near 60 fps. Default false. */
+  displayFrameRate?: boolean;
   /** Come in animated when it shows (macOS): `true` or a WindowAnimation (duration, easing, offset, scale, opacity). */
   animate?: boolean | WindowAnimation;
   /** Keep the window invisible until DOMContentLoaded to avoid a white flash. Default true. */

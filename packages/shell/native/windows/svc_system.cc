@@ -33,7 +33,8 @@ static json display_info(HMONITOR mon) {
               {"bounds", dip(mi.rcMonitor)},
               {"workArea", dip(mi.rcWork)},
               {"scaleFactor", s},
-              {"isPrimary", (mi.dwFlags & MONITORINFOF_PRIMARY) != 0}};
+              {"isPrimary", (mi.dwFlags & MONITORINFOF_PRIMARY) != 0},
+              {"notch", nullptr}};
 }
 
 static BOOL CALLBACK collect_monitor(HMONITOR mon, HDC, LPRECT, LPARAM data) {

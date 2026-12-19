@@ -10,7 +10,7 @@ How-to: [Web view](/ui/web-view).
 
 ## Reactive fields
 
-`host.webview` has the calling page's settings without `await`: `zoom`, `userAgent`, `fileDrop`, `contextMenu`, `inspectable`, `backgroundThrottling`, `recovery`, `audioMuted` and `contentRules`. Like [`host.window`'s fields](/host/windows/window), each is `null` until it's known or on a platform without it, is read the first time you use it, is up to date once a setter resolves, and follows setters called from other contexts. If something the shell doesn't see changes a setting (a menu's zoom role, say), call `await host.webview.refresh()` to read the fields again.
+`host.webview` has the calling page's settings without `await`: `zoom`, `userAgent`, `fileDrop`, `contextMenu`, `inspectable`, `backgroundThrottling`, `displayFrameRate`, `recovery`, `audioMuted` and `contentRules`. Like [`host.window`'s fields](/host/windows/window), each is `null` until it's known or on a platform without it, is read the first time you use it, is up to date once a setter resolves, and follows setters called from other contexts. If something the shell doesn't see changes a setting (a menu's zoom role, say), call `await host.webview.refresh()` to read the fields again.
 
 ## Targets
 
@@ -107,6 +107,7 @@ Read a snapshot of the web view. `target` is `WebviewTarget`. Resolves `WebviewI
 | `contextMenu` | `ContextMenuMode` | Current context-menu mode. |
 | `inspectable` | `boolean`, optional | Inspector access; macOS includes it from 13.3 onward. |
 | `backgroundThrottling` | `boolean`, optional | State set by `setBackgroundThrottling`. |
+| `displayFrameRate` | `boolean`, optional | macOS: state set by `setDisplayFrameRate`. |
 | `recovery` | `WebviewRecovery`, optional | Policy set by `setRecovery`. |
 
 ### `setUserAgent(userAgent, target?)`
@@ -168,6 +169,12 @@ macOS 14+ uses the public inactive scheduling policy as well as available WebKit
 On Windows, WebView2 is told a page is hidden while its window or view is hidden or minimized, which is what slows it down; with `enabled: false` it isn't told, so `document.visibilityState` stays `visible`. A covered window isn't hidden, so it isn't throttled either way. WebView2 starts slowing timers some time after a page is first hidden: about 30 seconds on the test runner, then right away.
 
 Read the current state from `getInfo().backgroundThrottling`.
+
+### `setDisplayFrameRate(enabled, target?)`
+
+macOS: with `enabled: true`, the page renders at the display's refresh rate, 120 Hz on a ProMotion display, instead of WebKit's usual pace near 60 fps there. The page's rendering updates follow, and `requestAnimationFrame` with them. It costs energy: use it for the windows and panels that animate. `target` is `WebviewTarget`. Resolves `null`, and rejects `unsupported` if this WebKit can't, and on Linux and Windows. `getInfo().displayFrameRate` reads it back.
+
+It turns off WebKit's `PreferPageRenderingUpdatesNear60FPSEnabled` feature for that web view, the one Safari's Feature Flags show. On a display whose rate WebKit already follows (it did at 95 Hz on the test machine), nothing changes.
 
 ### `setAudioMuted(muted, target?)`
 
@@ -423,6 +430,7 @@ Download byte totals and fractions are `-1` when unknown; a known fraction is fr
 | `setRecovery` | ✓ | ✓ | ✓ |
 | `clearData` | ✓ | ✓ | partial¹⁰ |
 | `setBackgroundThrottling`, `setAudioMuted`, `pauseMedia`, `getMediaState` | ✓³ | ✓⁹ | ✓⁹ |
+| `setDisplayFrameRate` | ✓ | — | — |
 | `setContextMenu`, `getContextMenu` | ✓ | ✓ | partial⁴ |
 | `setFileDrop` | ✓ | ✓ | ✓ |
 | `setDownloadDirectory`, `getDownloadDirectory`, `download`, `cancelDownload`, `listDownloads` | ✓ | ✓ | ✓⁸ |

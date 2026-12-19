@@ -2,6 +2,23 @@
 // Events: displaysChanged.
 #include "platform_internal.h"
 
+// The camera housing at the top of the display, between the menu bar's two halves.
+BOOL platform_screen_notch(NSScreen *s, NSRect *rect) {
+  if (@available(macOS 12.0, *)) {
+    NSRect left = s.auxiliaryTopLeftArea, right = s.auxiliaryTopRightArea;
+    double h = s.safeAreaInsets.top;
+    if (h <= 0 || NSIsEmptyRect(left) || NSIsEmptyRect(right) || NSMinX(right) <= NSMaxX(left)) return NO;
+    if (rect) *rect = NSMakeRect(NSMaxX(left), NSMaxY(s.frame) - h, NSMinX(right) - NSMaxX(left), h);
+    return YES;
+  }
+  return NO;
+}
+
+static id notch_rect(NSScreen *s) {
+  NSRect r;
+  return platform_screen_notch(s, &r) ? platform_rect_dict(platform_to_top_left(r)) : (id)NSNull.null;
+}
+
 static NSDictionary *display_info(NSScreen *s) {
   CGDirectDisplayID did = [s.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
   id uuid = NSNull.null;
@@ -17,6 +34,7 @@ static NSDictionary *display_info(NSScreen *s) {
     @"workArea" : platform_rect_dict(platform_to_top_left(s.visibleFrame)),
     @"scaleFactor" : @(s.backingScaleFactor),
     @"isPrimary" : @(s == NSScreen.screens.firstObject),
+    @"notch" : notch_rect(s),
   };
 }
 

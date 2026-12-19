@@ -27,6 +27,7 @@ window: { width: 960, height: 680, minWidth: 520, minHeight: 400, autosaveName: 
     trafficLightPosition: { type: "{ x: number; y: number }", description: "The traffic lights at your own place (macOS, titleBarStyle hidden or hiddenInset). See Traffic lights below." },
     aspectRatio: { type: "number", description: "Width / height kept while the user resizes (16 / 9, 1 for a square)." },
     backgroundThrottling: { type: "boolean", default: "true", description: "false disables WebKit background throttling on macOS. See Running out of sight below." },
+    displayFrameRate: { type: "boolean", default: "false", description: "macOS: render at the display's refresh rate (120 Hz on ProMotion). See Animation at the display's rate below." },
     visible: { type: "boolean", default: "true", description: "Shown at launch. false creates it hidden (it still loads)." },
     hiddenUntilReady: { type: "boolean", default: "true", description: "Keep the window invisible until DOMContentLoaded, to avoid a white flash." },
     readyTimeoutMs: { type: "number", default: "3000", description: "How long hiddenUntilReady waits for the page before showing the window anyway (8000 in dev)." },
@@ -228,6 +229,16 @@ At run time, use `host.webview.setBackgroundThrottling(false)`. For an embedded 
 
 Disabling throttling costs energy and does not guarantee a timer rate; macOS can still throttle minimized windows. This option and `setBackgroundThrottling` are macOS-only. Put long-running work in [background jobs](/native/jobs) or [services](/native/services), where it does not depend on page timers.
 
+## Animation at the display's rate
+
+On a ProMotion display, the screen refreshes 120 times a second, but WebKit renders a page near 60 times a second there: an animation is smoother in a native app. `displayFrameRate: true` lets a page follow the display:
+
+```ts desktop.config.ts
+window: { displayFrameRate: true },
+```
+
+`windows.create`, `host.popover.create` and `host.view.create` take it too, and `host.webview.setDisplayFrameRate(true)` turns it on at run time. Twice the frames cost energy: keep it for what animates, such as a panel or a view that grows out of the notch. macOS only; Linux and Windows render at their own pace.
+
 ## No elastic overscroll
 
 On desktop, the bridge sets `:where(html, body) { overscroll-behavior: none }`, with zero specificity, so the page doesn't rubber-band. Bring it back with `html { overscroll-behavior: auto }`, or set it per scroll container.
@@ -242,7 +253,7 @@ host.windows.onClosed(({ windowId }) => console.log('closed', windowId));
 
 Window-targeted operations on `host.windows` take an optional trailing `windowId`; without it they target the calling page's window (the main window from server code). `0` is the main window. `host.windows.list()` returns `{ windowId, label, focused, visible, bounds }` rows, `host.windows.getInfo()` the calling window's own row, and `host.windows.get(label)` finds one.
 
-Common options: `label` (unique per app, so you can find the window with `host.windows.get(label)`), `path` (the app route, default `"/"`) or `url` (another origin gets no native bridge), `title`, `x`, `y`, `width`, `height`, `decorations: false` for a borderless window, `transparent`, `alwaysOnTop`, `visible` and `focus`. `parentId` and `focusable` too (see [Parents, modal children and panels](#parents-modal-children-and-panels)). On macOS also `animate` (see [Animation](#animation)), `modal` and `type`. The full list, with defaults, is in the [`create` reference](/host/windows/windows#createoptions).
+Common options: `label` (unique per app, so you can find the window with `host.windows.get(label)`), `path` (the app route, default `"/"`) or `url` (another origin gets no native bridge), `title`, `x`, `y` (or an `anchor`, see [Keeping a window at a place](#keeping-a-window-at-a-place)), `width`, `height`, `decorations: false` for a borderless window, `transparent`, `alwaysOnTop`, `visible` and `focus`. `parentId` and `focusable` too (see [Parents, modal children and panels](#parents-modal-children-and-panels)). On macOS also `animate` (see [Animation](#animation)), `modal` and `type`. The full list, with defaults, is in the [`create` reference](/host/windows/windows#createoptions).
 
 Windows emit events such as `onCreated`, `onClosed` and `onBoundsChanged`. Use [`host.broadcast`](/host/data/events#broadcast-between-contexts) to message between windows.
 
@@ -310,6 +321,65 @@ host.windows.create({
 />
 
 The same goes in `desktop.config.ts` for the main window (`window: { animate: … }`), and on [`<WindowTabs>`](/ui/tabs) for the windows tabs are dragged into (`windowAnimation`). macOS only for now: elsewhere the window shows at once.
+
+## Keeping a window at a place
+
+An anchor keeps a window at a place on the screen: under the notch, in a corner of a display, by the cursor, under the menu bar icon, beside another window. kitop places it, then places it again when the displays change, when the window resizes (it grows from its anchor: a toast in the top-right corner grows down and to the left), when its target moves, and each time it shows.
+
+```ts
+host.windows.create({ path: '/toast', width: 320, height: 80, anchor: { to: 'display', at: 'topRight', margin: 12 } });
+host.windows.create({ path: '/inspector', width: 300, anchor: { to: 'window', side: 'right', gap: 8, fill: 'height' } });
+host.window.setAnchor('cursor'); // later, at run time
+```
+
+| Anchor | Where | For |
+| --- | --- | --- |
+| `'notch'`, `{ to: 'notch' }` | Centered on the notch, from the display's top edge. Without a notch: the top middle of the primary display. | A view that grows out of the notch. |
+| `'topRight'`…, `{ to: 'display', at }` | A position in the work area of the display under the cursor (`display: 'primary'` or an id for another): `center`, `top`, `bottom`, `left`, `right`, `topLeft`, `topRight`, `bottomLeft`, `bottomRight`. | Toasts, HUDs, a launcher. |
+| `'cursor'`, `{ to: 'cursor' }` | Below the cursor and to its right, the other way where the screen ends. Placed again each time it shows. | A translation, a color picker, a rich context menu. |
+| `'tray'`, `{ to: 'tray' }` | Under the menu bar icon. | A window that opens from the icon. |
+| `{ to: 'window' }` | Beside another window (its parent, or the main window, unless `windowId`), inside it with `at`, or by an element of its page with `rect`. It follows that window when it moves or resizes. | An inspector, a floating toolbar, a badge, a list that runs past the window's edge. |
+
+What the object forms take:
+
+- `side` (`top`, `bottom`, `left`, `right`) and `align` (`start`, `center`, `end`) place it beside the cursor, the icon or the window. Where it doesn't fit, it goes on the other side, and along the side it's aligned the other way.
+- `gap` is the room between the target and the window; `margin`, the room kept from the edges of the screen (or of the area, with `at`).
+- `area: 'full'` uses the whole display, the menu bar and the Dock included; the default `'work'` leaves them out.
+- `fill: 'width'` or `'height'` makes it as wide or as tall as the display's area, or as the window it's beside: a bar along the bottom of the screen, a sidebar as tall as the main window.
+- `offset: { x, y }` moves it once placed: `{ to: 'display', at: 'top', offset: { y: 180 } }` is a launcher a little below the top.
+- `rect` is a rect of the target window's page, in CSS pixels, or an element of the calling page: `{ to: 'window', rect: button, side: 'bottom', align: 'start' }` opens a window under a button. It follows the window, not the page's scrolling: set it again after a scroll.
+
+Dragging the window lets the anchor go, and so do `setPosition`, `setBounds`, `center` and `positionTo`; `setAnchor(null)` does too. `setSize` keeps it. `host.window.getInfo()` has the anchor in effect in `anchor`. An anchor whose target isn't there rejects `unavailable` (`'tray'` without a tray item); an unknown one rejects `invalid_args`, with what's wrong.
+
+`positionTo` still places a window once, at a preset. macOS only for now: Linux and Windows don't take `anchor` or `setAnchor` yet.
+
+## A view from the notch
+
+On a Mac with a notch, a window can sit over it and grow out of it, as Dynamic Island apps do. Keep the window still, at the largest size the view reaches, and draw the motion in the page: a black shape the size of the notch that widens and drops. The window lets clicks through and never takes the focus, so the app in front keeps the keyboard.
+
+```ts
+const display = (await host.screen.getAllDisplays()).find((d) => d.notch);
+const notch = display?.notch ?? { width: 200, height: 0 }; // without one, a shape from the top edge
+await host.windows.create({
+  label: 'island', path: '/island',
+  width: notch.width + 360, height: notch.height + 100, // what the view reaches, with room for its shadow
+  anchor: 'notch', // centered on it, over the menu bar
+  decorations: false, transparent: true, resizable: false,
+  focusable: false, focus: false, type: 'panel',
+  hasShadow: false, // the page draws its own
+  ignoresMouseEvents: true, // clicks go through
+  visibleOnAllWorkspaces: true, // on every Space
+  displayFrameRate: true, // 120 Hz on a ProMotion display, not 60
+});
+```
+
+`notch` is `null` on a display without one; the anchor then puts the window at the top middle of the primary display. `examples/notch` grows a view out of the notch with a spring, and its waves follow the microphone.
+
+For the motion to stay smooth, the page has 8 ms a frame at 120 Hz:
+
+- Keep the window ordered in, even closed: a web view shown again paints again, and the opening loses its first frames.
+- Draw in a canvas and change no DOM each frame. Draw again only what moved: the shape on one canvas when it changes, what lives inside it on another.
+- Starting the microphone with `getUserMedia` freezes the page for 70 to 160 ms. Make the `AudioContext` when the page loads and keep it suspended, then start the microphone before the motion, not during it: the view opens some 80 ms later, with the sound there from its first frame.
 
 ## Confirm before closing
 

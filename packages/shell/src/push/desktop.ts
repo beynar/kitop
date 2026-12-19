@@ -7,7 +7,7 @@ import { callPlatform, deliverPlatformEvent, NativeApiError, onPlatform } from '
 import { notifications } from '../platform/notifications';
 import { createPushClient } from './client.ts';
 import {
-	CHANNEL, isDesktopPushOp, PUSH_CLIENT, type DesktopPushClient, type DesktopPushOps, type DesktopPushReply, type RelayedPushMessage,
+	CHANNEL, isDesktopPushOp, type DesktopPushClient, type DesktopPushOps, type DesktopPushReply, type RelayedPushMessage,
 } from './desktop-channel.ts';
 import type { WirePushMessage } from './protocol.ts';
 
@@ -44,8 +44,8 @@ async function present(m: WirePushMessage) {
 }
 
 export function startDesktopPush(server: string, dataDir: string): DesktopPushClient {
-	const g = globalThis as Record<symbol, DesktopPushClient | undefined>;
-	if (g[PUSH_CLIENT]) return g[PUSH_CLIENT]!;
+	type Globals = Record<symbol, DesktopPushClient | undefined>;
+	if ((globalThis as Globals)[Symbol.for('kitop.push.client')]) return (globalThis as Globals)[Symbol.for('kitop.push.client')]!;
 
 	const client = createPushClient({
 		server,
@@ -62,7 +62,7 @@ export function startDesktopPush(server: string, dataDir: string): DesktopPushCl
 			return result as DesktopPushOps[typeof op];
 		},
 	};
-	g[PUSH_CLIENT] = api;
+	(globalThis as Globals)[Symbol.for('kitop.push.client')] = api;
 
 	onPlatform<{ channel: string; data: unknown }>('message', async (m) => {
 		if (m?.channel !== CHANNEL.request) return;

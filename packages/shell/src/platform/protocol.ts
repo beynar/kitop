@@ -9,8 +9,8 @@ interface ProtocolState {
 	active: Map<string, Active>;
 	listening: boolean;
 }
-const key = Symbol.for('kitop.protocol');
-const state = ((globalThis as Record<symbol, ProtocolState | undefined>)[key] ??= {
+type Shared = Record<symbol, ProtocolState | undefined>;
+const state = (globalThis as Shared)[Symbol.for('kitop.protocol')] ?? ((globalThis as Shared)[Symbol.for('kitop.protocol')] = {
 	handlers: new Map(), active: new Map(), listening: false,
 });
 

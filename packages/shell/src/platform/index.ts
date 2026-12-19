@@ -197,6 +197,73 @@ export type WindowPositionPreset =
 	| 'cursorTopLeft'
 	| 'cursorBottomLeft';
 
+/** A place inside a display or a window. */
+export type AnchorPosition = 'center' | 'top' | 'bottom' | 'left' | 'right' | 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight';
+/** Which display: the one under the cursor (default), the primary one (with the menu bar), or a `DisplayInfo.id`. */
+export type AnchorDisplay = 'cursor' | 'primary' | number;
+type AnchorBeside = {
+	/** The side of the target the window goes on. It goes on the other side when it doesn't fit. */
+	side?: 'top' | 'bottom' | 'left' | 'right';
+	/** Along that side: lined up with the target's start, its middle or its end. */
+	align?: 'start' | 'center' | 'end';
+	/** Points between the target and the window. */
+	gap?: number;
+	/** Points kept between the window and the edges of the screen's work area. */
+	margin?: number;
+	/** Moved by this much once placed. */
+	offset?: { x?: number; y?: number };
+};
+/** Where a window is kept: placed now, and again when the displays change, when the window resizes
+ *  (it grows from its anchor), when its target moves and each time it shows. Dragging the window, or
+ *  `setPosition`, `setBounds`, `center` or `positionTo`, lets it go.
+ *
+ *  - `'notch'`: centered on the MacBook's notch, from the top edge (the top middle of the primary display
+ *    without one). Creating the window with it sets `alwaysOnTop: 'statusBar'` unless told otherwise.
+ *  - A position such as `'topRight'`: in the work area of the display under the cursor.
+ *  - `'cursor'`: at the cursor, below it and to its right, the other way where the screen ends.
+ *  - `'tray'`: under the menu bar icon.
+ *  - `{ to: 'window' }`: beside another window (its parent by default), inside it with `at`, or by an
+ *    element of its page with `rect`. */
+export type WindowAnchor =
+	| 'notch'
+	| 'cursor'
+	| 'tray'
+	| AnchorPosition
+	| { to: 'notch'; display?: AnchorDisplay; offset?: { x?: number; y?: number } }
+	| {
+			to: 'display';
+			/** Default 'center'. */
+			at?: AnchorPosition;
+			display?: AnchorDisplay;
+			/** 'work' (default) leaves the menu bar and the Dock out; 'full' is the whole display. */
+			area?: 'work' | 'full';
+			/** Points between the window and the area's edges. */
+			margin?: number;
+			/** As wide (or as tall) as the area, less the margins. */
+			fill?: 'width' | 'height';
+			offset?: { x?: number; y?: number };
+	  }
+	| ({ to: 'cursor' } & AnchorBeside)
+	| ({ to: 'tray' } & AnchorBeside)
+	| ({
+			to: 'window';
+			/** The window to follow. Default: the parent, else the main window. */
+			windowId?: number;
+			/** A rect of that window's page (CSS pixels, a getBoundingClientRect()) or an element of this
+			 *  page, to follow instead of the whole window. */
+			rect?: { x: number; y: number; width: number; height: number } | Element;
+			/** Inside the window instead of beside it. */
+			at?: AnchorPosition;
+			/** Beside it: as tall (left, right) or as wide (top, bottom) as the window. */
+			fill?: 'width' | 'height';
+	  } & AnchorBeside);
+
+/** An element becomes its rect: the anchor goes to the native side as JSON. */
+const anchorArgs = (anchor: WindowAnchor | null | undefined) => {
+	if (!anchor || typeof anchor !== 'object' || anchor.to !== 'window' || !anchor.rect || !('getBoundingClientRect' in anchor.rect)) return anchor;
+	return { ...anchor, rect: rectOf(anchor.rect.getBoundingClientRect()) };
+};
+
 /** Context handed to a PopoverPosition callback each time the popover
  *  resizes to its content — everything needed to compute an anchor. */
 export type PopoverPlacement = {
@@ -264,7 +331,9 @@ export type VibrancyState = 'followsWindow' | 'active' | 'inactive';
 /** Per-window NSAppearance — narrower than the app-level AppearancePreference. */
 export type WindowTheme = 'light' | 'dark' | 'system';
 
-/** Options for windows.create — every field optional. */
+/** How high a window floats (macOS): under the menu bar, over it as status items, over pop-up menus, over everything. */
+export type WindowLevel = 'floating' | 'statusBar' | 'popUpMenu' | 'screenSaver';
+
 /** How a window comes in when it shows — at launch, window.create, window.show (macOS; elsewhere
  *  it shows at once). `true` is the default one: 180 ms, ease out, from 10 points above, faded. */
 export type WindowAnimation = {
@@ -281,6 +350,7 @@ export type WindowAnimation = {
 	opacity?: number;
 };
 
+/** Options for windows.create — every field optional. */
 export type WindowCreateOptions = {
 	/** macOS: a child follows its parent; modal children are native sheets. */
 	parentId?: number;
@@ -308,8 +378,17 @@ export type WindowCreateOptions = {
 	decorations?: boolean;
 	/** Shown on creation (default true); `show` is accepted as an alias. */
 	visible?: boolean;
-	/** Float above normal windows (NSFloatingWindowLevel). */
-	alwaysOnTop?: boolean;
+	/** Kept at a place: the notch, a display, the cursor, the tray item, another window. Instead of `x` and `y`. */
+	anchor?: WindowAnchor;
+	/** false: no shadow (a page that draws its own, a shape that isn't a rectangle). */
+	hasShadow?: boolean;
+	/** Clicks go through the window to what's behind it. */
+	ignoresMouseEvents?: boolean;
+	/** On every Space (macOS) or workspace, not only the current one. */
+	visibleOnAllWorkspaces?: boolean;
+	/** Float above normal windows: `true` (floating, under the menu bar) or a level. macOS: `statusBar` and
+	 *  above are over the menu bar and over full-screen apps; elsewhere every level is just on top. */
+	alwaysOnTop?: boolean | WindowLevel;
 	resizable?: boolean;
 	movable?: boolean;
 	minimizable?: boolean;
@@ -335,6 +414,9 @@ export type WindowCreateOptions = {
 	aspectRatio?: number;
 	/** false: the page runs at full speed when hidden or covered (timers, audio, sockets). Default true. */
 	backgroundThrottling?: boolean;
+	/** macOS: the page renders at the display's rate (120 Hz on ProMotion) instead of near 60 fps, for
+	 *  smoother animation at some energy cost. Default false. Linux and Windows ignore it. */
+	displayFrameRate?: boolean;
 	/** Native tab group name — same id groups windows as tabs (macOS). */
 	tabbingIdentifier?: string;
 };
@@ -354,6 +436,8 @@ export interface WindowInfo {
 	/** On screen (not hidden or minimized away). */
 	visible: boolean;
 	bounds: WindowBounds;
+	/** The anchor it's kept at, as given; null once it's let go, or without one. */
+	anchor?: WindowAnchor | null;
 }
 
 /** A rect in window-frame coordinates — top-left origin, y down. */
@@ -390,7 +474,7 @@ export const windows = {
 	/** Open another window on an app route (`path`). Labels are unique
 	 *  (duplicate → `invalid_args`). */
 	create: (options: WindowCreateOptions = {}) =>
-		callPlatform<{ windowId: number; label: string }>('window', 'create', options),
+		callPlatform<{ windowId: number; label: string }>('window', 'create', { ...options, anchor: anchorArgs(options.anchor) }),
 	/** This page's own window (or `windowId`'s): its id, label, focus and bounds. */
 	getInfo: (windowId?: number) => callPlatform<WindowInfo>('window', 'getInfo', wid(windowId)),
 	/** Every open window — primary is `windowId` 0. */
@@ -473,8 +557,13 @@ export const windows = {
 	show: (windowId?: number) => callPlatform<null>('window', 'show', wid(windowId)),
 	setBounds: (x: number, y: number, width: number, height: number, windowId?: number) =>
 		callPlatform<null>('window', 'setBounds', { x, y, width, height, ...wid(windowId) }),
+	/** Placed once at a preset. `setAnchor` keeps it there. */
 	positionTo: (preset: WindowPositionPreset, windowId?: number) =>
 		callPlatform<null>('window', 'positionTo', { preset, ...wid(windowId) }),
+	/** Keep the window at a place (see WindowAnchor), or `null` to let it go where it is. Rejects
+	 *  `unavailable` when the target isn't there (no tray item, no such window). */
+	setAnchor: (anchor: WindowAnchor | null, windowId?: number) =>
+		callPlatform<null>('window', 'setAnchor', { anchor: anchorArgs(anchor) ?? null, ...wid(windowId) }),
 	/** The OS window-controls cluster (macOS traffic lights; caption buttons
 	 *  on Windows/Linux) in **window-frame coordinates** — measured from the
 	 *  window's top-left corner, y down. `contentTop` carries the drawable's
@@ -500,8 +589,10 @@ export const windows = {
 			'isSimpleFullscreen',
 			wid(windowId),
 		),
-	setAlwaysOnTop: (enabled: boolean, windowId?: number) =>
-		callPlatform<null>('window', 'setAlwaysOnTop', { enabled, ...wid(windowId) }),
+	/** `level` (macOS): floating (default), statusBar (over the menu bar, and over full-screen apps),
+	 *  popUpMenu, screenSaver. Elsewhere every level is just on top. */
+	setAlwaysOnTop: (enabled: boolean, windowId?: number, level?: WindowLevel) =>
+		callPlatform<null>('window', 'setAlwaysOnTop', { enabled, ...wid(windowId), ...(level ? { level } : {}) }),
 	setAlwaysOnBottom: (enabled: boolean, windowId?: number) =>
 		callPlatform<null>('window', 'setAlwaysOnBottom', { enabled, ...wid(windowId) }),
 	isAlwaysOnBottom: (windowId?: number) => callPlatform<boolean>('window', 'isAlwaysOnBottom', wid(windowId)),
@@ -666,6 +757,9 @@ export interface DisplayInfo {
 	bounds: WindowBounds;
 	workArea: WindowBounds;
 	isPrimary: boolean;
+	/** macOS: the camera housing at the top of a built-in display, between the menu bar's halves,
+	 *  in the same coordinates as `bounds`; null without one, and on Linux and Windows. */
+	notch?: WindowBounds | null;
 }
 
 export const screen = {
@@ -1353,14 +1447,13 @@ export interface AvailableUpdate {
 type UpdateInfoWire = Omit<AvailableUpdate, 'downloadAndInstall'>;
 
 /** In the Worker the shell installs an in-process implementation here. */
-const UPDATER_KEY = Symbol.for('kitop.updater');
 interface InProcessUpdater {
 	check(): Promise<UpdateInfoWire | null>;
 	install(): Promise<void>;
 }
 
 async function updaterCall<T>(op: 'check' | 'install'): Promise<T> {
-	const local = (globalThis as Record<symbol, InProcessUpdater | undefined>)[UPDATER_KEY];
+	const local = (globalThis as Record<symbol, InProcessUpdater | undefined>)[Symbol.for('kitop.updater')];
 	if (local) return (await local[op]()) as T;
 	if (typeof location === 'undefined') {
 		const { NativeApiError } = await import('./bus');
@@ -1399,6 +1492,34 @@ export type PopoverAnchor =
 	| { screen: { x: number; y: number; width: number; height: number } };
 export type PanelPosition = 'tray' | 'trayLeft' | 'trayRight' | 'center' | 'cursor' | { x: number; y: number };
 
+/** How a `panel` comes in or goes out (macOS). Each field describes the end away from its place:
+ *  where a show starts, where a hide ends. */
+export type PopoverTransition = {
+	/** In ms. Default 150 to show, 120 to hide; 0: at once. A spring sets its own. */
+	duration?: number;
+	/** In ms before it starts. Default 0. */
+	delay?: number;
+	/** A named curve or cubic-bezier control points, as in CSS. Default 'easeOut' to show, 'easeIn' to hide. */
+	easing?: 'linear' | 'ease' | 'easeIn' | 'easeOut' | 'easeInOut' | [x1: number, y1: number, x2: number, y2: number];
+	/** A physical spring instead of duration and easing: it can overshoot and settle. `true`: stiffness
+	 *  300, damping 30, mass 1. velocity: toward its place, in its distances per second. */
+	spring?: true | { stiffness?: number; damping?: number; mass?: number; velocity?: number };
+	/** 0–1. Default 0. */
+	opacity?: number;
+	/** Around `origin`. Default 1. The page isn't laid out again: it's drawn scaled. */
+	scale?: number | { x?: number; y?: number };
+	/** In points, y down. Default { x: 0, y: 0 }. */
+	offset?: { x?: number; y?: number };
+	/** Where the scale is anchored: a side, a corner or fractions of the panel from its top left. Default 'center'. */
+	origin?: 'center' | 'top' | 'bottom' | 'left' | 'right' | 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight' | { x: number; y: number };
+	/** When the system reduces motion: 'fade' (default) keeps only the opacity, 'instant' none, 'ignore' all of it. */
+	reducedMotion?: 'fade' | 'instant' | 'ignore';
+};
+
+/** `true` (default): a panel fades in and hides at once. `false`: neither. Or each way:
+ *  `true`, `false` or a transition. A `popover` style only knows on or off (`show`). */
+export type PopoverAnimation = boolean | { show?: boolean | PopoverTransition; hide?: boolean | PopoverTransition };
+
 export type PopoverCreateOptions = {
 	session?: string;
 	recovery?: WebviewRecovery;
@@ -1420,7 +1541,10 @@ export type PopoverCreateOptions = {
 	activate?: boolean;
 	/** Page background shows the native vibrancy. Default true. */
 	transparent?: boolean;
-	animate?: boolean;
+	/** How it shows and hides. When the system reduces motion and this is left out, it doesn't animate. */
+	animate?: PopoverAnimation;
+	/** macOS: render at the display's rate (120 Hz on ProMotion) instead of near 60 fps. */
+	displayFrameRate?: boolean;
 	cornerRadius?: number;
 	debug?: boolean;
 	/** Bind to the tray button right away. */
@@ -1438,6 +1562,8 @@ export interface PopoverInfo {
 	height: number;
 	url: string | null;
 	ready: boolean;
+	/** A panel's transition is running (macOS). */
+	animating?: boolean;
 }
 
 type PopoverId = { id?: string };
@@ -1445,10 +1571,12 @@ type PopoverId = { id?: string };
 export const popover = {
 	// Without a word from the app, it doesn't move when the system asks for less motion.
 	create: (options: PopoverCreateOptions) => callPlatform<PopoverInfo>('popover', 'create', reducesMotion() ? { animate: false, ...options } : options),
-	show: (id?: string, options: { anchor?: PopoverAnchor; position?: PanelPosition } = {}) =>
+	/** `animate`: this time, another transition than create's (panel). */
+	show: (id?: string, options: { anchor?: PopoverAnchor; position?: PanelPosition; animate?: boolean | PopoverTransition } = {}) =>
 		callPlatform<PopoverInfo>('popover', 'show', { id, ...options }),
-	hide: (id?: string) => callPlatform<null>('popover', 'hide', { id }),
-	toggle: (id?: string, options: { anchor?: PopoverAnchor; position?: PanelPosition } = {}) =>
+	hide: (id?: string, options: { animate?: boolean | PopoverTransition } = {}) => callPlatform<null>('popover', 'hide', { id, ...options }),
+	/** `animate` applies to the way it goes: in or out. */
+	toggle: (id?: string, options: { anchor?: PopoverAnchor; position?: PanelPosition; animate?: boolean | PopoverTransition } = {}) =>
 		callPlatform<{ shown: boolean }>('popover', 'toggle', { id, ...options }),
 	setSize: (size: { width?: number; height?: number } & PopoverId) =>
 		callPlatform<null>('popover', 'setSize', size),
@@ -1571,6 +1699,8 @@ export interface WebviewInfo extends WebviewSource {
 	inspectable?: boolean;
 	/** setBackgroundThrottling's state. */
 	backgroundThrottling?: boolean;
+	/** setDisplayFrameRate's state (macOS). */
+	displayFrameRate?: boolean;
 	/** setRecovery's state. */
 	recovery?: WebviewRecovery;
 }
@@ -1700,6 +1830,10 @@ export const webview = {
 	 *  types: all. Resolves to the sites cleared. */
 	clearData: (options: { types?: WebsiteDataType[]; app?: boolean } = {}) =>
 		callPlatform<{ cleared: string[] }>('webview', 'clearData', options),
+	/** macOS: render at the display's rate (120 Hz on ProMotion) instead of near 60 fps. Rejects
+	 *  `unsupported` where this WebKit can't; Linux and Windows reject it too. */
+	setDisplayFrameRate: (enabled: boolean, target: WebviewTarget = {}) =>
+		callPlatform<null>('webview', 'setDisplayFrameRate', { ...target, enabled }),
 	/** false: the page runs at full speed when hidden or covered (timers, audio, sockets), at an energy
 	 *  cost. Throttled by default. */
 	setBackgroundThrottling: (enabled: boolean, target: WebviewTarget = {}) =>
@@ -1810,6 +1944,8 @@ export const view = {
 		hidden?: boolean;
 		/** false: keeps running at full speed while hidden (macOS). Default true. */
 		backgroundThrottling?: boolean;
+		/** macOS: render at the display's rate (120 Hz on ProMotion) instead of near 60 fps. */
+		displayFrameRate?: boolean;
 		debug?: boolean;
 	}) => callPlatform<{ id: string; windowId: number }>('view', 'create', options),
 	setBounds: (id: string, bounds: ViewBounds) => callPlatform<null>('view', 'setBounds', { id, ...bounds }),

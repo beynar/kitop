@@ -4,9 +4,8 @@ import { channel, jsonValue, limits, type Packet } from './channel.ts';
 import type { ServiceExit, ServiceHandle, ServiceOptions } from './types.ts';
 export type * from './types.ts';
 
-const KEY = Symbol.for('kitop.services');
-const globalState = globalThis as typeof globalThis & { [KEY]?: Set<ServiceHandle> };
-const running = globalState[KEY] ??= new Set<ServiceHandle>();
+type Shared = Record<symbol, Set<ServiceHandle> | undefined>;
+const running = (globalThis as Shared)[Symbol.for('kitop.services')] ?? ((globalThis as Shared)[Symbol.for('kitop.services')] = new Set<ServiceHandle>());
 
 function command(name: string) {
   if (!/^[A-Za-z0-9_-]+$/.test(name)) throw new Error(`invalid service name "${name}"`);

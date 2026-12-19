@@ -33,7 +33,8 @@ export type PermissionHandler = (request: WebPermissionRequest) => WebPermission
 export type AuthChallengeHandler = (request: AuthChallenge) => AuthChallengeAnswer | Promise<AuthChallengeAnswer>;
 type Request<T> = T & { requestId: string };
 type PolicyState = { permission: PermissionHandler | null; auth: AuthChallengeHandler | null; listening: boolean };
-const state = ((globalThis as Record<symbol, PolicyState | undefined>)[Symbol.for('kitop.web-policy')] ??= {
+type Shared = Record<symbol, PolicyState | undefined>;
+const state = (globalThis as Shared)[Symbol.for('kitop.web-policy')] ?? ((globalThis as Shared)[Symbol.for('kitop.web-policy')] = {
 	permission: null, auth: null, listening: false,
 });
 function assertServer() {

@@ -66,6 +66,83 @@ export default async (t: Harness) => {
   for (const op of ["setAlwaysOnTop", "setHasShadow", "setMovable", "setMovableByWindowBackground", "setVisibleOnAllWorkspaces"]) {
     t.check(`${op} on/off`, (await t.call("window", op, { enabled: op !== "setHasShadow" && op !== "setMovable" })).ok && (await t.call("window", op, { enabled: op === "setHasShadow" || op === "setMovable" })).ok);
   }
+  // Levels: over the menu bar, and back.
+  const levels: Record<string, number> = { floating: 3, statusBar: 25, popUpMenu: 101, screenSaver: 1000 };
+  for (const [level, value] of Object.entries(levels))
+    t.check(`setAlwaysOnTop level ${level}`, (await t.call("window", "setAlwaysOnTop", { enabled: true, level })).ok && (await t.call("window", "getLevel")).value === value && (await t.call("window", "isAlwaysOnTop")).value === true);
+  t.check("setAlwaysOnTop off: normal level", (await t.call("window", "setAlwaysOnTop", { enabled: false, level: "statusBar" })).ok && (await t.call("window", "getLevel")).value === 0);
+  t.check("unknown level → invalid_args", (await t.call("window", "setAlwaysOnTop", { enabled: true, level: "sky" })).error?.code === "invalid_args");
+  // Creation options the window keeps: no frame, a fixed size, over the menu bar, where it was put.
+  const bare = await t.call("window", "create", { path: "/", label: "bare", decorations: false, resizable: false, minimizable: false, transparent: true, alwaysOnTop: "statusBar", x: 300, y: 0, width: 240, height: 60, focus: false });
+  if (bare.ok) {
+    const id = bare.value.windowId;
+    await t.sleep(300);
+    t.check("create decorations:false → no title bar", (await t.call("window", "hasDecorations", { windowId: id })).value === false);
+    t.check("create resizable:false → not resizable", (await t.call("window", "isResizable", { windowId: id })).value?.resizable === false);
+    t.check("create minimizable:false → not minimizable", (await t.call("window", "isMinimizable", { windowId: id })).value?.minimizable === false);
+    t.check("create alwaysOnTop statusBar → level 25", (await t.call("window", "getLevel", { windowId: id })).value === 25);
+    const b = (await t.call("window", "getBounds", { windowId: id })).value?.bounds;
+    t.check("create at y 0: over the menu bar, not pushed under it, at its size", b?.y === 0 && b?.x === 300 && b?.width === 240 && b?.height === 60, b);
+    const closed = await t.call("window", "close", { windowId: id });
+    let left = 0;
+    for (let i = 0; i < 20; i++) {
+      left = (await t.call("window", "list")).value.length;
+      if (left === 1) break;
+      await t.sleep(100);
+    }
+    t.check("the frameless window closes (only the main one left)", closed.ok && left === 1, { closed, left });
+  } else t.check("create a frameless window", false, bare);
+  t.check("windows.create alwaysOnTop: unknown level → invalid_args", (await t.call("window", "create", { path: "/", alwaysOnTop: "sky", visible: false })).error?.code === "invalid_args");
+
+  // Anchors: kept at a place, placed again when it resizes or its target moves, let go when moved.
+  const displays = (await t.call("screen", "getAllDisplays")).value as any[];
+  const primary = displays.find((d) => d.isPrimary) ?? displays[0];
+  const notched = displays.find((d) => d.notch) ?? primary;
+  const notchCenter = notched.notch ? notched.notch.x + notched.notch.width / 2 : primary.bounds.x + primary.bounds.width / 2;
+  const island = await t.call("window", "create", {
+    path: "/", label: "island", anchor: "notch", decorations: false, resizable: false, transparent: true, width: 300, height: 60, focus: false,
+    hasShadow: false, ignoresMouseEvents: true, visibleOnAllWorkspaces: true,
+  });
+  if (island.ok) {
+    const id = island.value.windowId;
+    await t.sleep(300);
+    const bounds = async () => (await t.call("window", "getBounds", { windowId: id })).value?.bounds;
+    let b = await bounds();
+    t.check("anchor notch: centered on the notch, from the top edge", near(b?.x + b?.width / 2, notchCenter) && b?.y === notched.bounds.y && b?.width === 300, { b, notchCenter });
+    t.check("anchor notch: over the menu bar unless told (level 25)", (await t.call("window", "getLevel", { windowId: id })).value === 25);
+    t.check("getInfo has the anchor", (await t.call("window", "getInfo", { windowId: id })).value?.anchor === "notch");
+    t.check("create hasShadow:false", (await t.call("window", "hasShadow", { windowId: id })).value === false);
+    t.check("create ignoresMouseEvents:true", (await t.call("window", "ignoresMouseEvents", { windowId: id })).value?.ignored === true);
+    t.check("create visibleOnAllWorkspaces:true", (await t.call("window", "isVisibleOnAllWorkspaces", { windowId: id })).value === true);
+    await t.call("window", "setSize", { width: 420, height: 80, windowId: id });
+    b = await bounds();
+    t.check("resized, it grows from its anchor (still centered)", near(b?.x + b?.width / 2, notchCenter) && b?.width === 420 && b?.y === notched.bounds.y, b);
+    const corner = await t.call("window", "setAnchor", { anchor: { to: "display", at: "bottomRight", display: "primary", margin: 10 }, windowId: id });
+    b = await bounds();
+    const wa = primary.workArea;
+    t.check("setAnchor display bottomRight: in the work area's corner", corner.ok && near(b?.x, wa.x + wa.width - 420 - 10) && near(b?.y, wa.y + wa.height - 80 - 10), { corner, b, wa });
+    const main = (await t.call("window", "getBounds", { windowId: 0 })).value.bounds;
+    const inside = await t.call("window", "setAnchor", { anchor: { to: "window", windowId: 0, at: "topLeft", margin: 10 }, windowId: id });
+    b = await bounds();
+    t.check("setAnchor window at topLeft: inside the main window", inside.ok && near(b?.x, main.x + 10) && near(b?.y, main.y + 10), { inside, b, main });
+    await t.call("window", "setPosition", { x: main.x + 40, y: main.y + 30, windowId: 0 });
+    await t.sleep(100);
+    const moved = (await t.call("window", "getBounds", { windowId: 0 })).value.bounds;
+    b = await bounds();
+    t.check("the main window moves: the anchored one follows", near(b?.x, moved.x + 10) && near(b?.y, moved.y + 10), { b, moved });
+    await t.call("window", "setPosition", { x: main.x, y: main.y, windowId: 0 });
+    t.check("anchored to itself → invalid_args", (await t.call("window", "setAnchor", { anchor: { to: "window", windowId: id }, windowId: id })).error?.code === "invalid_args");
+    t.check("anchored to a window that isn't there → unavailable", (await t.call("window", "setAnchor", { anchor: { to: "window", windowId: 999 }, windowId: id })).error?.code === "unavailable");
+    t.check("unknown anchor → invalid_args", (await t.call("window", "setAnchor", { anchor: "nowhere", windowId: id })).error?.code === "invalid_args");
+    t.check("an anchor that fails keeps the one before", (await t.call("window", "getInfo", { windowId: id })).value?.anchor?.to === "window");
+    await t.call("window", "setPosition", { x: 200, y: 200, windowId: id });
+    t.check("setPosition lets the anchor go", (await t.call("window", "getInfo", { windowId: id })).value?.anchor === null);
+    t.check("setAnchor null", (await t.call("window", "setAnchor", { anchor: "center", windowId: id })).ok && (await t.call("window", "setAnchor", { anchor: null, windowId: id })).ok &&
+      (await t.call("window", "getInfo", { windowId: id })).value?.anchor === null);
+    await t.call("window", "close", { windowId: id });
+    for (let i = 0; i < 20 && (await t.call("window", "list")).value.length > 1; i++) await t.sleep(100);
+  } else t.check("create a window anchored to the notch", false, island);
+  t.check("windows.create anchor: unknown → invalid_args", (await t.call("window", "create", { path: "/", anchor: { to: "moon" }, visible: false })).error?.code === "invalid_args");
   t.check("invalidateShadow", (await t.call("window", "invalidateShadow")).ok);
   t.check("setRepresentedFilename", (await t.call("window", "setRepresentedFilename", { path: "/etc/hosts" })).ok && (await t.call("window", "setRepresentedFilename", { path: null })).ok);
   t.check("setSimpleFullscreen on/off", (await t.call("window", "setSimpleFullscreen", { enabled: true })).ok && (await t.call("window", "isSimpleFullscreen")).value.simpleFullscreen === true && (await t.call("window", "setSimpleFullscreen", { enabled: false })).ok);

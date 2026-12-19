@@ -9,8 +9,6 @@ import type { JobInfo, JobState } from "./types.ts";
 
 export type { JobContext, JobFunction, JobInfo, JobState } from "./types.ts";
 
-const NAMES = Symbol.for("kitop.jobs.names");
-const STATE = Symbol.for("kitop.jobs");
 
 interface Running {
   proc: ReturnType<typeof Bun.spawn>;
@@ -29,7 +27,7 @@ interface Registry {
   historyFile: string | null;
 }
 
-const R: Registry = ((globalThis as any)[STATE] ??= {
+const R: Registry = (globalThis as any)[Symbol.for("kitop.jobs")] ?? ((globalThis as any)[Symbol.for("kitop.jobs")] = {
   jobs: new Map(),
   running: new Map(),
   queue: [],
@@ -66,7 +64,7 @@ function command(name: string): { argv: string[]; env: Record<string, string> } 
     return { argv: [process.execPath, process.env.KITOP_JOBS_RUNNER ?? join(import.meta.dir, "dev-runner.ts"), file], env: {} };
   }
   // Packaged app: the job is compiled into the executable; it runs it when started with KITOP_JOB.
-  const names = ((globalThis as any)[NAMES] as string[] | undefined) ?? [];
+  const names = ((globalThis as any)[Symbol.for("kitop.jobs.names")] as string[] | undefined) ?? [];
   if (!names.includes(name)) return `no job "${name}" (src/jobs/${name}.ts is bundled at build time)`;
   return { argv: [process.execPath], env: { KITOP_JOB: name } };
 }

@@ -208,4 +208,33 @@ WKNavigationResponsePolicy platform_webview_response_policy(WKNavigationResponse
 void platform_webview_download_started(int nativeId, WKDownload *download);
 /// File URLs from application:openURLs: (documents opened with the app).
 void platform_webview_open_files(NSArray<NSURL *> *files);
+
+// Always on top at a level: `floating` (default, under the menu bar), `statusBar` (over it, as status
+// items), `popUpMenu` or `screenSaver`. Levels over the menu bar also show over full-screen apps.
+// Off: back to normal. Returns an error message for an unknown level.
+NSString *_Nullable platform_window_set_top_level(NSWindow *_Nullable w, BOOL on, id _Nullable level);
+
+// Close a window as its close button would, the close veto and quit rules included, also when it
+// has none (frameless, or setClosable(false)), where performClose: would only beep.
+void platform_window_perform_close(NSWindow *w);
+
+// A window created `transparent`: its page never draws a background, whatever the materials do.
+void platform_window_mark_transparent(NSWindow *w);
+
+// The page renders at the display's rate (120 Hz on ProMotion) instead of near 60 fps. NO when this
+// WebKit can't.
+BOOL platform_webview_set_display_frame_rate(WKWebView *wv, BOOL on);
+
+// Anchors (platform_anchor.mm, portable/anchor.hpp): a window kept at a place on the screen — the
+// notch, a display, the cursor, the tray item, another window — placed again when the displays
+// change, when it resizes, when its target moves and when it shows. Dragging it, or setPosition,
+// setBounds, center and positionTo, let it go.
+NSString *_Nullable platform_anchor_check(id _Nullable anchor); // nil when valid
+BOOL platform_anchor_is_notch(id _Nullable anchor);
+NSString *_Nullable platform_window_set_anchor(int nativeId, id _Nullable anchor); // nil/NSNull clears; an error message, or nil
+void platform_window_clear_anchor(int nativeId);
+id _Nullable platform_window_anchor(int nativeId); // as given, for getInfo; nil without one
+void platform_window_anchor_will_show(int nativeId);
+// The notch of a display, in AppKit coordinates; NO without one.
+BOOL platform_screen_notch(NSScreen *s, NSRect *_Nullable rect);
 NS_ASSUME_NONNULL_END

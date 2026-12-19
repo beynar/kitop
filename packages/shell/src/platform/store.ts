@@ -59,7 +59,8 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 }
 
 export function quitFlushes(): Set<() => Promise<void>> {
-	return ((globalThis as Record<symbol, Set<() => Promise<void>> | undefined>)[Symbol.for('kitop.quitFlushes')] ??= new Set());
+	type Shared = Record<symbol, Set<() => Promise<void>> | undefined>;
+	return (globalThis as Shared)[Symbol.for('kitop.quitFlushes')] ?? ((globalThis as Shared)[Symbol.for('kitop.quitFlushes')] = new Set());
 }
 
 export const store = {

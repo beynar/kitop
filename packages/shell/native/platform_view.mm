@@ -281,6 +281,7 @@ void platform_register_view(void) {
     }
     if (@available(macOS 13.3, *)) v.webview.inspectable = [c boolean:@"debug" or:tab && page.inspectable];
     if (![c boolean:@"backgroundThrottling" or:YES]) platform_webview_set_throttling(v.webview, NO); // keeps running at full speed hidden
+    if ([c boolean:@"displayFrameRate" or:NO]) platform_webview_set_display_frame_rate(v.webview, YES);
     v.webview.navigationDelegate = v;
     [v.webview addObserver:v forKeyPath:@"title" options:0 context:nil];
     [v.webview addObserver:v forKeyPath:@"URL" options:0 context:nil];

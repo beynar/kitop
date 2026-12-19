@@ -461,6 +461,9 @@ static BOOL g_cursor_hidden = NO;
 // What the effects need from the window and the page, from all of them together: window vibrancy
 // or glass, and the CSS materials. The page draws no background while any is on; the window is
 // non-opaque while there's glass (its opacity and color come back after).
+static char kTransparentKey;
+void platform_window_mark_transparent(NSWindow *w) { objc_setAssociatedObject(w, &kTransparentKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+
 static void update_backdrop(NSWindow *w, WKWebView *page) {
   BOOL windowVibrancy = NO, windowGlass = NO;
   for (NSView *v in w.contentView.subviews) {
@@ -468,7 +471,10 @@ static void update_backdrop(NSWindow *w, WKWebView *page) {
     windowGlass |= [v.identifier isEqual:kGlassId];
   }
   NSDictionary *regions = objc_getAssociatedObject(w, &kRegionsKey);
-  if (page) [page setValue:@(!(windowVibrancy || windowGlass || regions.count)) forKey:@"drawsBackground"];
+  // A transparent window's page never draws one: the materials update each page sends at load
+  // would otherwise paint it white again.
+  BOOL transparent = [objc_getAssociatedObject(w, &kTransparentKey) boolValue];
+  if (page) [page setValue:@(!(transparent || windowVibrancy || windowGlass || regions.count)) forKey:@"drawsBackground"];
   BOOL clear = windowGlass || [objc_getAssociatedObject(w, &kRegionGlassKey) boolValue];
   NSArray *saved = objc_getAssociatedObject(w, &kGlassSavedKey);
   if (clear && !saved) {
@@ -685,6 +691,26 @@ static void reg_flag(NSString *setter, NSString *getter, NSString *key, void (^s
     reg(getter, ^(PlatformCall *c, NSWindow *w, int) { [c ok:@{key : @(get(w))}]; });
 }
 
+void platform_window_perform_close(NSWindow *w) {
+  if (w.styleMask & NSWindowStyleMaskClosable) return [w performClose:nil];
+  id<NSWindowDelegate> d = w.delegate;
+  if ([d respondsToSelector:@selector(windowShouldClose:)] && ![d windowShouldClose:w]) return;
+  [w close];
+}
+
+NSString *platform_window_set_top_level(NSWindow *w, BOOL on, id level) {
+  NSDictionary<NSString *, NSNumber *> *levels = @{@"floating" : @(NSFloatingWindowLevel), @"statusBar" : @(NSStatusWindowLevel),
+                                                   @"popUpMenu" : @(NSPopUpMenuWindowLevel), @"screenSaver" : @(NSScreenSaverWindowLevel)};
+  if (level && ![level isEqual:NSNull.null] && !([level isKindOfClass:NSString.class] && levels[level]))
+    return [NSString stringWithFormat:@"unknown level `%@` (floating, statusBar, popUpMenu, screenSaver)", level];
+  NSInteger value = on ? levels[[level isKindOfClass:NSString.class] ? level : @"floating"].integerValue : NSNormalWindowLevel;
+  w.level = value;
+  // Over the menu bar is over full-screen apps too, as the menu bar is.
+  NSWindowCollectionBehavior aux = NSWindowCollectionBehaviorFullScreenAuxiliary;
+  w.collectionBehavior = value > NSFloatingWindowLevel ? (w.collectionBehavior | aux) : (w.collectionBehavior & ~aux);
+  return nil;
+}
+
 static void set_mask(NSWindow *w, NSWindowStyleMask bit, BOOL on) {
   w.styleMask = on ? (w.styleMask | bit) : (w.styleMask & ~bit);
 }
@@ -710,6 +736,7 @@ static NSDictionary *info_row(int id) {
     @"focused" : @(w.isKeyWindow),
     @"visible" : @(w.isVisible),
     @"bounds" : platform_rect_dict(platform_to_top_left(w.frame)),
+    @"anchor" : platform_window_anchor(id) ?: NSNull.null,
   };
 }
 
@@ -770,6 +797,10 @@ void platform_register_window(void) {
   register_test_scroll();
   // ── multi-window ──────────────────────────────────────────────────────
   platform_register(@"window", @"create", ^(PlatformCall *c) {
+    // A level by name: checked here, without a window (nil takes the messages and does nothing).
+    if ([c.args[@"alwaysOnTop"] isKindOfClass:NSString.class])
+      if (NSString *e = platform_window_set_top_level(nil, YES, c.args[@"alwaysOnTop"])) return [c fail:@"invalid_args" message:[@"window.create: alwaysOnTop: " stringByAppendingString:e]];
+    if (NSString *e = platform_anchor_check(c.args[@"anchor"])) return [c fail:@"invalid_args" message:[@"window.create: anchor: " stringByAppendingString:e]];
     int id = platform_create_window(c.args);
     if (id == -6) return [c fail:@"invalid_args" message:@"window.create: invalid parent, modal, type or focusable option"];
     if (id == -5) return [c fail:@"invalid_args" message:@"window.create: unknown session or invalid recovery policy"];
@@ -826,7 +857,8 @@ void platform_register_window(void) {
   reg(@"getBounds", ^(PlatformCall *c, NSWindow *w, int) {
     [c ok:@{@"bounds" : platform_rect_dict(platform_to_top_left(w.frame)), @"state" : state_name(w)}];
   });
-  reg(@"setBounds", ^(PlatformCall *c, NSWindow *w, int) {
+  reg(@"setBounds", ^(PlatformCall *c, NSWindow *w, int id) {
+    platform_window_clear_anchor(id);
     NSRect r = NSMakeRect([c number:@"x" or:0], [c number:@"y" or:0], [c number:@"width" or:w.frame.size.width],
                           [c number:@"height" or:w.frame.size.height]);
     [w setFrame:platform_from_top_left(r) display:YES];
@@ -861,18 +893,21 @@ void platform_register_window(void) {
     NSRect r = platform_to_top_left([w contentRectForFrameRect:w.frame]);
     [c ok:@{@"x" : @(r.origin.x), @"y" : @(r.origin.y)}];
   });
-  reg(@"setPosition", ^(PlatformCall *c, NSWindow *w, int) {
+  reg(@"setPosition", ^(PlatformCall *c, NSWindow *w, int id) {
+    platform_window_clear_anchor(id);
     NSRect r = platform_to_top_left(w.frame);
     r.origin = NSMakePoint([c number:@"x" or:r.origin.x], [c number:@"y" or:r.origin.y]);
     [w setFrame:platform_from_top_left(r) display:YES];
     [c ok:nil];
   });
-  reg(@"center", ^(PlatformCall *c, NSWindow *w, int) {
+  reg(@"center", ^(PlatformCall *c, NSWindow *w, int id) {
+    platform_window_clear_anchor(id);
     [w center];
     [c ok:nil];
   });
-  reg(@"positionTo", ^(PlatformCall *c, NSWindow *w, int) {
+  reg(@"positionTo", ^(PlatformCall *c, NSWindow *w, int id) {
     NSString *preset = [c string:@"preset"] ?: @"";
+    platform_window_clear_anchor(id);
     NSRect f = platform_to_top_left(w.frame);
     NSPoint mouse = NSEvent.mouseLocation;
     NSRect m = platform_to_top_left(NSMakeRect(mouse.x, mouse.y, 0, 0));
@@ -896,6 +931,12 @@ void platform_register_window(void) {
       return [c fail:@"invalid_args" message:[NSString stringWithFormat:@"window.positionTo: unknown preset `%@`", preset]];
     }
     [w setFrame:platform_from_top_left(f) display:YES];
+    [c ok:nil];
+  });
+  // Kept at a place: placed now, and again whenever that place moves. null lets it go.
+  reg(@"setAnchor", ^(PlatformCall *c, NSWindow *, int id) {
+    if (NSString *error = platform_window_set_anchor(id, c.args[@"anchor"]))
+      return [c fail:[error hasPrefix:@"no "] ? @"unavailable" : @"invalid_args" message:[@"window.setAnchor: " stringByAppendingString:error]];
     [c ok:nil];
   });
   reg(@"setMinSize", ^(PlatformCall *c, NSWindow *w, int) {
@@ -1040,7 +1081,8 @@ void platform_register_window(void) {
   reg(@"isHovered", ^(PlatformCall *c, NSWindow *w, int) { [c ok:@{@"hovered" : @(NSPointInRect(NSEvent.mouseLocation, w.frame))}]; });
   reg(@"isOccluded", ^(PlatformCall *c, NSWindow *w, int) { [c ok:@(!(w.occlusionState & NSWindowOcclusionStateVisible))]; });
   reg(@"isVisible", ^(PlatformCall *c, NSWindow *w, int) { [c ok:@(w.isVisible && w.alphaValue > 0)]; });
-  reg(@"show", ^(PlatformCall *c, NSWindow *w, int) {
+  reg(@"show", ^(PlatformCall *c, NSWindow *w, int id) {
+    if (!w.isVisible || w.alphaValue == 0) platform_window_anchor_will_show(id); // the cursor may be elsewhere now
     if (w.alphaValue == 0) w.alphaValue = 1;
     platform_window_present(w);
     [c ok:nil];
@@ -1056,7 +1098,7 @@ void platform_register_window(void) {
       return;
     }
     [c ok:nil];
-    [w performClose:nil];
+    platform_window_perform_close(w);
   });
   reg(@"setCloseVeto", ^(PlatformCall *c, NSWindow *, int id) {
     BOOL on = [c boolean:@"enabled" or:YES];
@@ -1080,7 +1122,11 @@ void platform_register_window(void) {
   });
 
   // ── z-order + chrome ──────────────────────────────────────────────────
-  reg_flag(@"setAlwaysOnTop", nil, nil, ^(NSWindow *w, BOOL on) { w.level = on ? NSFloatingWindowLevel : NSNormalWindowLevel; }, nil);
+  reg(@"setAlwaysOnTop", ^(PlatformCall *c, NSWindow *w, int) {
+    if (NSString *e = platform_window_set_top_level(w, [c boolean:@"enabled" or:YES], c.args[@"level"]))
+      return [c fail:@"invalid_args" message:[@"window.setAlwaysOnTop: " stringByAppendingString:e]];
+    [c ok:nil];
+  });
   reg_flag(@"setAlwaysOnBottom", nil, nil, ^(NSWindow *w, BOOL on) { w.level = on ? kCGDesktopIconWindowLevel + 1 : NSNormalWindowLevel; }, nil);
   reg_flag(@"setResizable", @"isResizable", @"resizable", ^(NSWindow *w, BOOL on) { set_mask(w, NSWindowStyleMaskResizable, on); },
            ^BOOL(NSWindow *w) { return (w.styleMask & NSWindowStyleMaskResizable) != 0; });
