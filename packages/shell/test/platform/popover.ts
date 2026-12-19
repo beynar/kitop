@@ -69,6 +69,36 @@ export default async (t: Harness) => {
   else t.skip("panel light-dismiss on focus change", "app can't activate without user input (macOS cooperative activation)");
   await t.call("popover", "hide", { id: "panel" });
 
+  if (process.platform === "darwin") await checkPanelTransitions(t);
+  else {
+    // Linux and Windows ignore animate, including values that macOS would reject.
+    const ready = t.waitEvent("popoverReady", 6000);
+    const panel = await t.call("popover", "create", { id: "anim", route: "/", style: "panel", animate: { show: { opacity: 2 } } });
+    t.check("create ignores animate", panel.ok && (await ready)?.id === "anim", panel);
+    const shown = await t.call("popover", "show", { id: "anim", animate: { duration: 1000, opacity: 0 } });
+    t.check("show is immediate", shown.value?.shown === true && !shown.value.animating, shown);
+    const hidden = await t.call("popover", "hide", { id: "anim", animate: { scale: -1 } });
+    t.check("hide is immediate", hidden.ok && (await t.call("popover", "isShown", { id: "anim" })).value === false, hidden);
+    await t.call("popover", "destroy", { id: "anim" });
+  }
+
+  // preload:false — nothing loads until the first show, which waits for the page.
+  t.check("lazy create", (await t.call("popover", "create", { id: "lazy", route: "/?lazy", preload: false })).value?.ready === false);
+  await t.sleep(400);
+  t.check("lazy: not loaded before show", (await t.call("popover", "get", { id: "lazy" })).value.ready === false);
+  const lazyShown = t.waitEvent("popoverShown", 4000);
+  t.check("lazy show", (await t.call("popover", "show", { id: "lazy", anchor: { x: 10, y: 10, width: 20, height: 20 } })).ok);
+  t.check("lazy: shown after its page is ready", (await lazyShown)?.id === "lazy" && (await t.call("popover", "get", { id: "lazy" })).value.ready === true);
+  await t.call("popover", "destroy", { id: "lazy" });
+  t.check("destroy", (await t.call("popover", "destroy", { id: "panel" })).ok && (await t.call("popover", "destroy", { id: "pop" })).ok);
+  t.check("list empty", (await t.call("popover", "list")).value.length === 0);
+  t.check("unknown id → invalid_args", (await t.call("popover", "show", { id: "pop" })).error?.code === "invalid_args");
+  const pl = await t.pageCall("popover", "list");
+  t.check("page bridge: popover.list", (pl as any).ok, pl);
+  t.skip("Escape / click-outside dismissal of the arrow popover", "needs real input events");
+};
+
+async function checkPanelTransitions(t: Harness) {
   // Panel transitions: in and out, interrupted, per call, and refused when malformed.
   const bad = (animate: unknown) => t.call("popover", "create", { id: "bad", route: "/", style: "panel", animate });
   t.check("animate: unknown key → invalid_args", (await bad({ show: { durtion: 100 } })).error?.code === "invalid_args");
@@ -110,19 +140,4 @@ export default async (t: Harness) => {
   t.check("the spring settles", (await t.call("popover", "get", { id: "anim" })).value.animating === false);
   await t.call("popover", "hide", { id: "anim", animate: false });
   await t.call("popover", "destroy", { id: "anim" });
-
-  // preload:false — nothing loads until the first show, which waits for the page.
-  t.check("lazy create", (await t.call("popover", "create", { id: "lazy", route: "/?lazy", preload: false })).value?.ready === false);
-  await t.sleep(400);
-  t.check("lazy: not loaded before show", (await t.call("popover", "get", { id: "lazy" })).value.ready === false);
-  const lazyShown = t.waitEvent("popoverShown", 4000);
-  t.check("lazy show", (await t.call("popover", "show", { id: "lazy", anchor: { x: 10, y: 10, width: 20, height: 20 } })).ok);
-  t.check("lazy: shown after its page is ready", (await lazyShown)?.id === "lazy" && (await t.call("popover", "get", { id: "lazy" })).value.ready === true);
-  await t.call("popover", "destroy", { id: "lazy" });
-  t.check("destroy", (await t.call("popover", "destroy", { id: "panel" })).ok && (await t.call("popover", "destroy", { id: "pop" })).ok);
-  t.check("list empty", (await t.call("popover", "list")).value.length === 0);
-  t.check("unknown id → invalid_args", (await t.call("popover", "show", { id: "pop" })).error?.code === "invalid_args");
-  const pl = await t.pageCall("popover", "list");
-  t.check("page bridge: popover.list", (pl as any).ok, pl);
-  t.skip("Escape / click-outside dismissal of the arrow popover", "needs real input events");
-};
+}
