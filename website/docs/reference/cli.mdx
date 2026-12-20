@@ -136,4 +136,6 @@ These are what `kitop dev` and `kitop build` run. With `desktop()`, they're the 
 | `bunx --bun vite build` | Build and package for `build.target` (default: the host) into `build.outDir` (default `.desktop/dist`). |
 | `KITOP_TARGET=<target> bunx --bun vite build` | Another target without editing the config |
 
+When Vite generates source maps, the plugin maps its changes to SvelteKit's client and server back to the original files. This keeps stack traces and breakpoints aligned in both the desktop app and the website.
+
 Run [end-to-end tests](/features/testing) with `bun test --timeout 30000 tests/`. They drive the built app, so build first.

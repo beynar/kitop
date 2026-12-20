@@ -57,3 +57,5 @@ git push origin "refs/tags/v$version"
 [`publish.yml`](.github/workflows/publish.yml) runs [CI](.github/workflows/ci.yml) again on the tag and checks that its name matches the version. It publishes with provenance to `next` for `-next.N` versions and `latest` otherwise. A rerun accepts an existing version only when the tarball matches npm's integrity value.
 
 The first release registers the package interactively. Once it exists, configure [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/) for GitHub Actions, repository `beynar/kitop`, workflow `publish.yml`, with direct publishing enabled. No registry token is stored in GitHub.
+
+After creating or replacing the trusted publisher, publish a new version through the workflow [within two days](https://docs.npmjs.com/trusted-publishers/#trusted-publisher-configuration-expiry). A run that skips an existing version does not validate the configuration.

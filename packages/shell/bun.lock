@@ -8,6 +8,7 @@
         "@atlaskit/pragmatic-drag-and-drop": "^4.0.0",
         "@modelcontextprotocol/client": "^2.4.0",
         "@modelcontextprotocol/server": "^2.4.0",
+        "magic-string": "^1.4.5",
       },
       "devDependencies": {
         "axe-core": "4.10.3",

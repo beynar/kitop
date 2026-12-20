@@ -2,6 +2,11 @@
 
 Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.dev/reference/versioning) says what each kind of release may change.
 
+## 0.1.1-next.0
+
+- `kitop create` now reads the counter with `$derived(await getClicks())`. New projects build without Svelte's `const_tag_deprecated` warning.
+- The Vite plugin now maps its edits to SvelteKit's client and server back to the original files, for both desktop and website builds. This fixes Vite's `SOURCEMAP_BROKEN` warning.
+
 ## 0.1.0
 
 The first npm release. Install `kitop` and import its subpaths directly, for example `kitop/vite`, `kitop/config` and `kitop/test`. Run `bunx kitop create my-app` to start a project. The platform components now export their TypeScript declarations.

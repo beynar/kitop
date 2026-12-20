@@ -3,11 +3,13 @@
 // and in CI against its newest release in the peer range: a SvelteKit that changes them fails here first.
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { SourceMap } from "node:module";
 import { dirname, join } from "node:path";
 import { sveltekit } from "@sveltejs/kit/vite";
 import { createBuilder } from "vite";
 import kit from "@sveltejs/kit/package.json";
 import { flatPlugins, kitOptions, kitOptionsProblem, routesOverlay } from "./routes-overlay.js";
+import { desktop } from "./plugin.js";
 
 // In the package, so that the project's files find svelte and SvelteKit in its node_modules.
 const shellRoot = join(import.meta.dir, "..");
@@ -16,6 +18,51 @@ afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })))
 
 test("sveltekit() shows the options kitop reads", async () => {
   expect(kitOptionsProblem(await flatPlugins(sveltekit()))).toBeNull();
+});
+
+test("the desktop and website plugins map runtime edits back to SvelteKit's client and server", async () => {
+  const cwd = process.cwd();
+  const env = process.env.NODE_ENV;
+  const target = process.env.KITOP_TARGET;
+  const dir = mkdtempSync(join(shellRoot, ".kit-contract-"));
+  dirs.push(dir);
+  try {
+    process.chdir(dir);
+    process.env.NODE_ENV = "production";
+    delete process.env.KITOP_TARGET;
+    const plugins = await flatPlugins([desktop({ website: false, config: { appName: "Contract" } }), desktop()]);
+    const marker = plugins.find((p) => p.name === "kitop:hydration-marker");
+    const host = plugins.find((p) => p.name === "kitop:website-host");
+    const runtime = join(dirname(require.resolve("@sveltejs/kit/package.json")), "src/runtime");
+    for (const [file, wrapper, token] of [
+      ["client/client.js", "data-desktop-hydrated", "resolve_intent(url, 'goto')"],
+      ["server/index.js", "__desktopWithRequest(request", "import('./instance.js')"],
+    ] as const) {
+      const id = join(runtime, file).replaceAll("\\", "/");
+      const source = readFileSync(id, "utf8");
+      const position = (code: string) => {
+        const lines = code.split("\n");
+        const line = lines.findIndex((s) => s.includes(token));
+        expect(line).toBeGreaterThan(-1);
+        return [line, lines[line]!.indexOf(token)] as const;
+      };
+      const [originalLine, originalColumn] = position(source);
+      for (const plugin of [marker, host]) {
+        const result = plugin.transform(source, id);
+        expect(result.code).toContain(plugin === marker ? wrapper : "website.js");
+        expect(result.map.sourcesContent).toEqual([source]);
+        const map = new SourceMap(JSON.parse(result.map.toString()));
+        expect(map.findEntry(...position(result.code))).toMatchObject({ originalSource: id, originalLine, originalColumn });
+      }
+    }
+    for (const plugin of [marker, host]) expect(plugin.transform("export const value = 42;", "app.js")).toBeUndefined();
+  } finally {
+    process.chdir(cwd);
+    if (target === undefined) delete process.env.KITOP_TARGET;
+    else process.env.KITOP_TARGET = target;
+    if (env === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = env;
+  }
 });
 
 test("without them, both sides fail and name the SvelteKit installed", async () => {

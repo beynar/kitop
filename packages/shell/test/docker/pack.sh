@@ -68,6 +68,10 @@ rm src/all-exports.ts
 
 step "vite build (libshell compiled from the installed sources)"
 quiet bunx --bun vite build
+if grep -E 'const_tag_deprecated|kitop:hydration-marker.*SOURCEMAP_BROKEN' "$T/out.log"; then
+  echo "kitop create emitted a deprecated Svelte tag or an incomplete source map"
+  exit 1
+fi
 [ -f node_modules/kitop/native/build/linux-*/libshell.so ] || { echo "libshell was not built from the installed package"; exit 1; }
 
 step "the built app"

@@ -45,7 +45,7 @@ Step by step: [Convert a SvelteKit app](/convert-sveltekit-app). `init` writes `
 
 <Steps>
   <Step title="Run the app">
-    `bun run dev` (`bunx --bun vite dev`) opens the native window on the Vite server: HMR in the window, the Web Inspector, and server code reaching native APIs through an RPC bridge. The first run compiles the native shell, which takes a while. A new project shows a button, "Clicked 0 times", that increments through a remote function.
+    `bun run dev` (`bunx --bun vite dev`) opens the native window on the Vite server: HMR in the window, the Web Inspector, and server code reaching native APIs through an RPC bridge. The first run compiles the native shell, which takes a while. A new project shows a button, "Clicked 0 times". Clicking it runs a remote command that increments the counter and refreshes the query. The page reads the result with `$derived(await getClicks())`.
   </Step>
   <Step title="Edit freely">
     Svelte files hot-reload. Editing `desktop.config.ts` restarts the dev server and shell; changing existing plugin sources under `native/` rebuilds the plugins and restarts the shell. Native sources do not hot-reload in place. Closing the window ends `vite dev` by default (`exitOnClose: false` keeps Vite running).

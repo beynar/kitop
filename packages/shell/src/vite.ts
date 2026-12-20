@@ -27,11 +27,12 @@ interface Plugin {
   name: string;
   apply?: "serve" | "build";
   configureServer?(server: ViteDevServer): void | Promise<void>;
-  transform?(code: string, id: string): string | undefined | null;
+  transform?(code: string, id: string): { code: string; map: SourceMap } | undefined;
   [key: string]: unknown;
 }
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import MagicString, { type SourceMap } from "magic-string";
 import { ICON_CANDIDATES, findIcon, loadConfig, sidecarEntries, usageDescriptions, type DesktopConfig, type ResolvedConfig } from "./config.ts";
 import { kitOptions, routesOverlay, type RoutesOptions } from "./routes-overlay.js";
 import desktopAdapter from "./adapter.js";
@@ -106,6 +107,10 @@ function notices(): Plugin {
   };
 }
 
+function mappedRuntime(source: MagicString, id: string) {
+  return { code: source.toString(), map: source.generateMap({ source: id, includeContent: true, hires: true }) };
+}
+
 // SvelteKit has no public "hydrated" signal; tests (and apps) need one. Wrap the
 // client runtime's start(): once it resolves, <html data-desktop-hydrated> is set
 // and a `desktop:hydrated` event fires. No-op if Kit's code changes shape.
@@ -131,35 +136,36 @@ function hydrationMarker(permissionsConfig: Record<string, string>, notification
     }),
     transform(code, id) {
       // The `host` global in server code: installed with SvelteKit's server runtime.
-      if (/@sveltejs[\\/]kit[\\/]src[\\/]runtime[\\/]server[\\/]index\.js/.test(id))
-        return (
-          `import { withRequest as __desktopWithRequest } from ${hostServer};\n${code.replace("export async function configure(", "async function __desktop_configure(")}` +
+      if (/@sveltejs[\\/]kit[\\/]src[\\/]runtime[\\/]server[\\/]index\.js/.test(id)) {
+        const source = new MagicString(code).prepend(`import { withRequest as __desktopWithRequest } from ${hostServer};\n`);
+        if (code.includes("export async function configure(")) {
           // Each request knows whether a view made it (X-Desktop-View): see host/server.ts.
           // Kit 3 serves through configure() (dev, adapters, Server): wrap the instance's respond.
-          (code.includes("export async function configure(")
-            ? `\nexport async function configure(opts) {\n\tconst instance = await __desktop_configure(opts);\n\treturn { ...instance, respond: (request, options) => __desktopWithRequest(request, () => instance.respond(request, options)) };\n}\n`
-            : "")
-        );
+          source.replace("export async function configure(", "async function __desktop_configure(");
+          source.append(`\nexport async function configure(opts) {\n\tconst instance = await __desktop_configure(opts);\n\treturn { ...instance, respond: (request, options) => __desktopWithRequest(request, () => instance.respond(request, options)) };\n}\n`);
+        }
+        return mappedRuntime(source, id);
+      }
       if (!/@sveltejs[\\/]kit[\\/]src[\\/]runtime[\\/]client[\\/]client\.js/.test(id)) return;
       // Kit 3: start() → async _start() (hydration + first navigation).
       if (!code.includes("async function _start(")) return;
-      return (
+      const source = new MagicString(code)
         // …and in the page, before the app's components load.
-        `import ${hostClient};\n` +
-        code
-          .replace("async function _start(", "async function __desktop_start(")
-          // The window's address moves through entries of its own (a pane's, a kept tab's), so Kit can be at an
-          // index it has dropped from its table. Writing the scroll there threw, in the middle of a navigation:
-          // that one never ended, and neither did any after it.
-          .replace("history_info[index].scroll = scroll_state();", "(history_info[index] ??= {}).scroll = scroll_state();")
-          // What goto() was asked: its entry doesn't say (refreshAll), nor does a navigation canceled before one.
-          .replace("export async function goto(url, opts = {}) {", "export async function goto(url, opts = {}) {\n\tglobalThis.__desktopGotoAsked = opts;")
-          // Going to the page it has, the address elsewhere (a kept-alive tab's, a pane's): it keeps
-          // \`page\`, which has the address in it, and would go there instead.
-          .replace(
-            "if (navigation_result.props.page.url.pathname !== url.pathname) {",
-            "if (url.href === current.url?.href) navigation_result.props.page.url = new URL(url);\n\tif (navigation_result.props.page.url.pathname !== url.pathname) {",
-          ) +
+        .prepend(`import ${hostClient};\n`)
+        .replace("async function _start(", "async function __desktop_start(")
+        // The window's address moves through entries of its own (a pane's, a kept tab's), so Kit can be at an
+        // index it has dropped from its table. Writing the scroll there threw, in the middle of a navigation:
+        // that one never ended, and neither did any after it.
+        .replace("history_info[index].scroll = scroll_state();", "(history_info[index] ??= {}).scroll = scroll_state();")
+        // What goto() was asked: its entry doesn't say (refreshAll), nor does a navigation canceled before one.
+        .replace("export async function goto(url, opts = {}) {", "export async function goto(url, opts = {}) {\n\tglobalThis.__desktopGotoAsked = opts;")
+        // Going to the page it has, the address elsewhere (a kept-alive tab's, a pane's): it keeps
+        // \`page\`, which has the address in it, and would go there instead.
+        .replace(
+          "if (navigation_result.props.page.url.pathname !== url.pathname) {",
+          "if (url.href === current.url?.href) navigation_result.props.page.url = new URL(url);\n\tif (navigation_result.props.page.url.pathname !== url.pathname) {",
+        );
+      source.append(
         // Before SvelteKit's own, in the order they're registered: its router starts later. A traversal for
         // nobody to see (\`split\`), and a link's click once the page had its say, before SvelteKit has it.
         `\nif (typeof document !== 'undefined') {\n\taddEventListener('popstate', (e) => { if (globalThis.__desktopOnPopstate?.()) e.stopImmediatePropagation(); }, true);\n\tdocument.documentElement.addEventListener('click', (e) => globalThis.__desktopOnLink?.(e));\n}\n` +
@@ -194,6 +200,7 @@ function hydrationMarker(permissionsConfig: Record<string, string>, notification
         `addEventListener('popstate', (event) => {\n\tconst index = get_history_metadata(event.state)?.historyIndex;\n\tif ((!index || index === current_history_index) && page.url.href !== location.href) update_page({ url: new URL(location.href) });\n});\n` +
         `async function _start(...args) {\n\tconst r = await __desktop_start(...args);\n\tdocument.documentElement.setAttribute('data-desktop-hydrated', '');\n\twindow.dispatchEvent(new Event('desktop:hydrated'));\n\treturn r;\n}\n`
       );
+      return mappedRuntime(source, id);
     },
   };
 }

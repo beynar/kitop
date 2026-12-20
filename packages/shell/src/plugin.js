@@ -6,6 +6,7 @@
 //   plugins: [sveltekit(), desktop({ website: false })]        a desktop app only
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import MagicString from "magic-string";
 import { writeHostTypes } from "./host/types-file.js";
 import { routesOverlay } from "./routes-overlay.js";
 
@@ -25,7 +26,9 @@ function websiteHost() {
       ...(/[\\/]node_modules[\\/]/.test(shellRoot) ? { optimizeDeps: { exclude: ["kitop"] } } : {}),
     }),
     transform(code, id) {
-      if (/@sveltejs[\\/]kit[\\/]src[\\/]runtime[\\/](client[\\/]client|server[\\/]index)\.js/.test(id)) return { code: `import ${JSON.stringify(file)};\n${code}`, map: null };
+      if (!/@sveltejs[\\/]kit[\\/]src[\\/]runtime[\\/](client[\\/]client|server[\\/]index)\.js/.test(id)) return;
+      const source = new MagicString(code).prepend(`import ${JSON.stringify(file)};\n`);
+      return { code: source.toString(), map: source.generateMap({ source: id, includeContent: true, hires: true }) };
     },
   };
 }
