@@ -6,6 +6,8 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { launch, type AppHandle } from 'kitop/test';
 
 const name = process.env.A11Y_APP ?? 'panes';
+/** The tabs' pages in the window's own web view (`retain`): the app built with it, or its dev server told. */
+const retain = process.env.A11Y_RETAIN === '1';
 const axeSource = await Bun.file(Bun.resolveSync('axe-core/axe.min.js', import.meta.dir)).text();
 
 /** What the framework renders itself. A `tab`, `start` or `end` snippet's content, and the page in a panel, aren't. */
@@ -55,7 +57,7 @@ const focusTab = async (id: string) => {
 };
 
 beforeAll(async () => {
-	app = await launch(name === 'dashboard' ? { dev: true, env: { VITE_TABS_SPLIT: process.env.A11Y_SPLIT ?? '0' } } : {});
+	app = await launch(name === 'dashboard' ? { dev: true, env: { VITE_TABS_SPLIT: process.env.A11Y_SPLIT ?? '0', VITE_TABS_RETAIN: retain ? '1' : '0' } } : {});
 	await app.waitFor(() => !!document.querySelector('[role=tab]') && !!(globalThis as any).__tabs, { timeout: 40_000 });
 	// The real keyboard goes to the focused window.
 	await app.platform('window', 'focus');
@@ -130,6 +132,7 @@ if (name === 'panes') {
 		await app.waitFor(() => !!document.querySelector('[data-sd-splitter]'));
 		expect(verdict('two panes', await app.eval<Found[]>(auditCode))).toEqual([]);
 		expect((await structure()).dangling).toEqual([]);
+		if (retain) return;
 		// In a view: the page alone, none of the framework's roles.
 		await until(() => inView<boolean>(b, `document.documentElement.hasAttribute('data-desktop-hydrated')`), 'its page hydrated', 20_000);
 		expect(await inView<number>(b, `document.querySelectorAll('[role=tab], [role=tablist], [role=tabpanel], [data-sd-tabbar]').length`)).toBe(0);
@@ -187,9 +190,12 @@ if (name === 'panes') {
 	test('F6 gets out of a web view to the bar, and back; Enter goes in from a tab', async () => {
 		await reset();
 		const b = await open('/threads/1');
-		const hasKeyboard = () => inView<boolean>(b, `document.hasFocus()`);
-		await until(() => inView<boolean>(b, `document.documentElement.hasAttribute('data-desktop-hydrated')`), 'its page hydrated', 20_000);
-		await app.platform('view', 'focus', { id: `app-${b}` });
+		const hasKeyboard = () => (retain ? app.eval<boolean>(`document.hasFocus() && !!document.getElementById('app-panel-${b}')?.contains(document.activeElement)`) : inView<boolean>(b, `document.hasFocus()`));
+		if (retain) await app.eval(`(document.querySelector('#app-panel-${b} :is(a, button, input, [tabindex])')?.focus(), true)`);
+		else {
+			await until(() => inView<boolean>(b, `document.documentElement.hasAttribute('data-desktop-hydrated')`), 'its page hydrated', 20_000);
+			await app.platform('view', 'focus', { id: `app-${b}` });
+		}
 		await until(hasKeyboard, 'the view has the keyboard');
 		await key('F6');
 		await until(async () => (await focusedTab()) === b, 'the keyboard on its tab');

@@ -1,0 +1,613 @@
+// A tab whose page stays: its own SvelteKit router (kit.ts), its own `page`, its place in the history.
+// Hidden, its page is out of sight and its effects are paused; what it shows and its state stay.
+import { getContext, setContext } from 'svelte';
+import type { Navigation, NavigationTarget } from '$app/navigation';
+import type { Pending } from '../../navigation/pending.svelte.ts';
+import type { RetainedTabs } from './group.svelte.ts';
+import { claim, elementsOf, tabOf } from './leaks.ts';
+
+/** SvelteKit's tree of components: a layout, the page under it (runtime/props.svelte.js). */
+export interface RenderNode {
+	component: unknown;
+	error?: unknown;
+	data: Record<string, unknown>;
+	child?: RenderNode;
+}
+type Uses = { url: boolean; route: boolean; parent: boolean; params: Set<string>; search_params: Set<string>; dependencies: Set<string> };
+export interface BranchNode {
+	loader: unknown;
+	data: Record<string, unknown> | null;
+	server: { uses?: Uses } | null;
+	universal: { uses?: Uses } | null;
+}
+type Branch = (BranchNode | undefined)[];
+type Route = { id: string; layouts: ([boolean, unknown] | undefined)[]; leaf: [boolean, unknown] };
+export interface RouterState {
+	branch: Branch;
+	error: unknown;
+	url: URL;
+	params: Record<string, string>;
+	route: Route | null;
+	nav: unknown;
+}
+export type Result = { state: RouterState; props: { tree: RenderNode; page: Record<string, unknown> } };
+type Props = { tree: RenderNode; form: unknown; error: unknown; components: unknown[]; onerror: (error: unknown, reset: () => void) => void };
+type Fn = (...args: any[]) => any;
+type Metadata = { historyIndex: number; navigationIndex: number; state: string; persistState: boolean; resetIndex: number; pageUrl?: string };
+export type Where = { type: string; url: URL; reset?: boolean; replace_state?: boolean; state?: unknown; persist_state?: boolean; event?: Event; action_result?: unknown };
+
+/** A tab's router: `createRouter` in kit.ts. */
+export interface Router {
+	current: RouterState;
+	readonly metadata: Metadata;
+	readonly scroll?: { x: number; y: number };
+	goto: Fn;
+	_goto: Fn;
+	navigate(options: Where): Promise<void>;
+	return_to(url: URL): Promise<void>;
+	refresh_later(stale: Stale): Promise<void>;
+	adopt(index: number, node: BranchNode): void;
+	persist_state(): void;
+	stop(): void;
+	[name: string]: any;
+}
+/** The window's router, as kit.ts shows it. */
+export interface WindowKit {
+	readonly app: { hash: boolean };
+	current: RouterState;
+	readonly props: Props;
+	readonly page: PageLike;
+	readonly callbacks: { before: Set<Fn>; on: Set<Fn>; after: Set<Fn> };
+	readonly caches: Record<string, unknown>;
+	readonly HISTORY_METADATA_KEY: string;
+	Props: new (props: object) => Props;
+	RenderNode: new (component: unknown, error?: unknown) => RenderNode;
+	update_page(page: object): void;
+	set_navigation(navigation: Navigation | null): void;
+	apply(result: Result): void;
+	leave(options: Where): Promise<void>;
+	stringify(value: unknown): string;
+	parse(text: string): any;
+	router(): Promise<{ createRouter(tab: RetainedTab, main: WindowKit): Router }>;
+}
+export interface PageLike {
+	url: URL;
+	params: Record<string, string>;
+	route: { id: string | null };
+	data: Record<string, any>;
+	form: any;
+	error: any;
+	state: Record<string, any>;
+	status: number;
+	shallow: any;
+}
+export type Stale = { all: boolean; resources: (string | URL | ((url: URL) => boolean))[] };
+type Entry = { key: number; state: Record<string, unknown> | null; url: URL };
+
+const KEY = Symbol.for('kitop.tab');
+const DEPTH = Symbol.for('kitop.depth');
+/** How many layouts are around the component being set up. */
+export const layoutDepth = () => getContext<number | undefined>(DEPTH) ?? 0;
+export const provideDepth = (depth: number) => void setContext(DEPTH, depth);
+/** Unlike those of the entries left by an earlier page (a reload). */
+let seq = Date.now();
+
+/** The tab whose component is running (its setup, its template, its effects), and whatever it calls then. */
+export function contextTab(): RetainedTab | undefined {
+	try {
+		return getContext<RetainedTab | undefined>(KEY);
+	} catch {
+		return undefined; // no component running
+	}
+}
+export const provideTab = (tab: RetainedTab) => void setContext(KEY, tab);
+
+/** SvelteKit's `page`, one per tab. */
+class PageState implements PageLike {
+	data = $state.raw<Record<string, any>>({});
+	form = $state.raw<any>(null);
+	error = $state.raw<any>(null);
+	params = $state.raw<Record<string, string>>({});
+	route = $state.raw<{ id: string | null }>({ id: null });
+	shallow = $state.raw<any>(null);
+	state = $state.raw<Record<string, any>>({});
+	status = $state.raw(200);
+	url = $state.raw(new URL('a:'));
+}
+const PAGE = ['data', 'form', 'error', 'params', 'route', 'shallow', 'state', 'status', 'url'] as const;
+export const pageOf = (page: PageLike) => Object.fromEntries(PAGE.map((key) => [key, page[key]])) as unknown as PageLike;
+
+/** What a tab's page registered, then what the layout did when the tab is the window's. */
+class Callbacks extends Set<Fn> {
+	#outside: () => Iterable<Fn>;
+	constructor(outside: () => Iterable<Fn>) {
+		super();
+		this.#outside = outside;
+	}
+	/** The page's alone. */
+	run(navigation: unknown) {
+		super.forEach((fn) => fn(navigation));
+	}
+	override *[Symbol.iterator](): SetIterator<Fn> {
+		yield* super[Symbol.iterator]();
+		yield* this.#outside();
+	}
+	override forEach(fn: (value: Fn, key: Fn, set: Set<Fn>) => void) {
+		for (const callback of this) fn(callback, callback, this);
+	}
+}
+
+/** The registrations of `snapshot()` in a tab, and SvelteKit's functions over them (client/snapshots.js). */
+class Snapshots {
+	readonly snapshot_registrations = new Set<{ id: string; capture(): unknown; restore(value: unknown): void; reset?(): void }>();
+	readonly navigation_snapshots: Record<number, Record<string, string>> = {};
+	get_idle_history_index: () => number | null = () => null;
+	#kit: WindowKit;
+	constructor(kit: WindowKit) {
+		this.#kit = kit;
+	}
+	capture = (index: number) => {
+		if (!this.snapshot_registrations.size) return void delete this.navigation_snapshots[index];
+		this.navigation_snapshots[index] = Object.fromEntries([...this.snapshot_registrations].map(({ id, capture }) => [id, this.#kit.stringify(capture())]));
+	};
+	restore = (index: number, reset?: Set<unknown>) => {
+		const values = this.navigation_snapshots[index];
+		for (const r of this.snapshot_registrations) {
+			if (values && Object.hasOwn(values, r.id)) r.restore(this.#kit.parse(values[r.id]!));
+			else if (reset?.has(r)) r.reset?.();
+		}
+	};
+}
+
+type Scrolled = { x: number; y: number };
+/** Where an element is under another, by position: to find it again once the page was made again. */
+const pathTo = (el: Element, root: Element): number[] => {
+	const path: number[] = [];
+	for (let node: Element | null = el; node && node !== root; node = node.parentElement) path.unshift(Array.prototype.indexOf.call(node.parentElement?.children ?? [], node));
+	return path;
+};
+
+export class RetainedTab {
+	/** Its tab's id. A restored tab takes the one the window opened with. */
+	id = $state('');
+	/** On screen. */
+	shown = $state(false);
+	/** Its effects run: a moment longer than it's shown, for those that follow `shown`. */
+	running = $state(true);
+	/** It has a page: not before its first navigation is over. */
+	ready = $state(false);
+	readonly group: RetainedTabs;
+	readonly #state = new PageState();
+	#navigation = $state.raw<Navigation | null>(null);
+	/** `page` and `navigating`, as its components read them. */
+	readonly page: PageLike;
+	readonly navigating: Record<string, any>;
+	readonly callbacks: { before: Callbacks; on: Callbacks; after: Callbacks };
+	readonly snapshots: Snapshots;
+	props: Props = $state.raw()!;
+	router: Router | null = null;
+	/** What its router rendered last. */
+	result: RouterState | null = null;
+	pending?: Pending;
+	/** What `invalidate` asked for while it was hidden. */
+	stale: Stale | null = null;
+	/** While it runs what it missed, or what another pane just ran: when that was asked. */
+	since = 0;
+	/** The caches of queries are the window's: one tab refreshes them for all. */
+	quiet = false;
+	closed = false;
+	title: string | undefined;
+	entry: Entry;
+	/** Whether the window's history has its entry: Back can go there. */
+	written = false;
+	/** SvelteKit's tables of scroll positions and snapshots (sessionStorage, in a window). */
+	readonly tables: Record<string, unknown> = {};
+	readonly #listeners = new Map<string, Fn[]>();
+	#panel: HTMLElement | null = null;
+	#autoscroll = true;
+	#focus: HTMLElement | null = null;
+	/** What scrolls around it (the window, the layout's containers), while it's hidden. */
+	readonly #around = new Map<Element, Scrolled>();
+	/** Its own containers, once scrolled. */
+	readonly #inside = new Map<Element, Scrolled>();
+	#lost: { path: number[]; at: Scrolled }[] = [];
+	#loading: Promise<void> | null = null;
+
+	constructor(group: RetainedTabs, id: string, url: URL) {
+		this.group = group;
+		this.id = id;
+		this.entry = { key: ++seq, state: null, url };
+		const { kit } = group;
+		const page = this.#state;
+		this.page = Object.defineProperties({}, Object.fromEntries(PAGE.map((key) => [key, { enumerable: true, get: () => page[key] }]))) as PageLike;
+		const navigation = (key: string) => ({ enumerable: true, get: () => (this.#navigation as Record<string, any> | null)?.[key] ?? null });
+		this.navigating = Object.defineProperties({}, Object.fromEntries(['from', 'to', 'type', 'willUnload', 'delta', 'complete'].map((key) => [key, navigation(key)])));
+		this.callbacks = {
+			before: new Callbacks(() => group.outside('before', this)),
+			on: new Callbacks(() => group.outside('on', this)),
+			after: new Callbacks(() => group.outside('after', this)),
+		};
+		this.snapshots = new Snapshots(kit);
+		page.url = url;
+		this.#fresh();
+	}
+
+	/** In the pane in focus, on screen: the window's address, title and shortcuts are its. */
+	get focused(): boolean {
+		return this.shown && this.group.focused === this;
+	}
+
+	/** On its way to its first page. */
+	get entering(): boolean {
+		return !this.ready || (this.#navigation?.type as string) === 'enter';
+	}
+
+	get navigation(): Navigation | null {
+		return this.#navigation;
+	}
+
+	/** Its page, under the tabs' layout. */
+	get child(): RenderNode | undefined {
+		let node: RenderNode | undefined = this.props.tree;
+		for (let i = 0; node && i <= this.group.depth; i++) node = node.child;
+		return node;
+	}
+
+	/** SvelteKit's root renders its page with this, in place of the window's. */
+	readonly view = ((tab: RetainedTab) => ({
+		get page() { return tab.page; },
+		get components() { return tab.props.components; },
+		get onerror() { return tab.props.onerror; },
+		get form() { return tab.props.form; },
+		get error() { return tab.props.error; },
+		get pending() { return tab.pending; },
+	}))(this);
+
+	/** No page yet, or no longer. */
+	#fresh() {
+		const { kit } = this.group;
+		this.props = new kit.Props({
+			page: this.page,
+			tree: new kit.RenderNode(kit.props.tree.component),
+			form: undefined,
+			error: undefined,
+			// Its page threw while rendering: the nearest error page takes its place, and `page` says so.
+			onerror: (error: any, reset: () => void) => {
+				if (error && typeof error === 'object') Object.assign(this.#state, { error, status: error.status ?? 500 });
+				this.group.broke(this, reset);
+			},
+		});
+	}
+
+	/** The window's tree, down to the tabs' layout: a node is one router's to write. */
+	#layouts(page: boolean): RenderNode {
+		const { kit, depth } = this.group;
+		const copy = (from: RenderNode, left: number): RenderNode => {
+			const node = new kit.RenderNode(from.component, from.error);
+			node.data = from.data;
+			node.child = from.child && left > 0 ? copy(from.child, left - 1) : page ? from.child : undefined;
+			return node;
+		};
+		return copy(kit.props.tree, depth);
+	}
+
+	/** The page the window has already: the tab it opened with, or a navigation of the window's own router. */
+	take(): void {
+		const { kit } = this.group;
+		this.props.tree = this.#layouts(true);
+		this.props = Object.assign(new kit.Props({ page: this.page, tree: this.props.tree, form: kit.props.form, error: kit.props.error, onerror: this.props.onerror }), { components: this.props.components });
+		Object.assign(this.#state, pageOf(kit.page));
+		this.result = kit.current;
+		this.#setEntry({ state: history.state, url: new URL(location.href) });
+		if (this.router) {
+			this.router.stop();
+			this.router = null;
+			this.connect();
+		}
+		this.ready = true;
+	}
+
+	/** Its router, starting from what the window's has. */
+	connect(): void {
+		if (this.router || this.closed || !this.group.create) return;
+		this.#listeners.clear();
+		if (!this.ready) this.props.tree = this.#layouts(false); // SvelteKit takes from it the data that didn't change
+		this.router = this.group.create(this);
+	}
+
+	/** Where its router starts from: its page, or the window's layouts with no page under them. */
+	get start(): { current: RouterState } {
+		const from = this.result ?? this.group.kit.current;
+		return { current: { ...from, branch: this.ready ? [...from.branch] : from.branch.slice(0, this.group.layout + 1) } };
+	}
+
+	/** Loads its page: the first time, or again once its memory was freed. */
+	load(): Promise<void> {
+		return (this.#loading ??= this.group.connected
+			.then(() => {
+				if (this.closed || this.ready) return;
+				const back = !!this.entry.state?.[this.group.kit.HISTORY_METADATA_KEY];
+				this.connect();
+				const url = new URL(this.entry.url);
+				return back ? this.router!.return_to(url) : this.router!.navigate({ type: 'enter', url, replace_state: true });
+			})
+			.finally(() => (this.#loading = null)));
+	}
+
+	/** Its page is gone, to load again when it's shown: its place in its history and its scroll stay. */
+	unload(): void {
+		if (this.#panel) this.#lost = [...this.#inside].filter(([el, at]) => this.#panel!.contains(el) && (at.x || at.y)).map(([el, at]) => ({ path: pathTo(el, this.#panel!), at }));
+		this.router?.persist_state();
+		this.router?.stop();
+		this.router = null;
+		this.result = null;
+		this.ready = false;
+		this.stale = null;
+		this.#navigation = null;
+		this.#inside.clear();
+		this.#fresh();
+	}
+
+	close(): void {
+		this.closed = true;
+		this.router?.stop();
+		this.router = null;
+		this.#listeners.clear();
+	}
+
+	/** Runs what SvelteKit listens to in a window: for a tab, only what's its own. */
+	dispatch(type: string, event: unknown = {}): void {
+		for (const fn of this.#listeners.get(type) ?? []) void fn(event);
+	}
+
+	/** An entry of its own, back in the window's history: its router goes there. */
+	traverse(entry: { key: number; state: Record<string, unknown>; url: URL }): void {
+		const from = this.entry;
+		this.#setEntry(entry, entry.key);
+		this.#before = from;
+		this.written = true;
+		if (this.router && this.ready) this.dispatch('popstate', { state: entry.state });
+	}
+	/** Where it was before a traversal, if its page cancels it. */
+	#before: Entry | null = null;
+
+	#setEntry(entry: { state: Record<string, unknown> | null; url: URL }, key = ++seq): void {
+		this.entry = { key, state: entry.state, url: entry.url };
+		this.group.moved(this);
+	}
+
+	#write(state: Record<string, unknown> | null, url: string | URL | null | undefined, replace: boolean): void {
+		const to = url == null || url === '' ? this.entry.url : new URL(url, this.entry.url);
+		this.#before = null;
+		this.#setEntry({ state, url: new URL(to) }, replace ? this.entry.key : ++seq);
+		if (!replace) this.written = false;
+		this.group.wrote(this, replace);
+	}
+
+	readonly container = {
+		addEventListener: (type: string, fn: Fn) => this.#listen(type, fn),
+		querySelectorAll: (selector: string) => this.#panel?.querySelectorAll(selector) ?? [],
+	};
+	#listen(type: string, fn: Fn): void {
+		this.#listeners.set(type, [...(this.#listeners.get(type) ?? []), fn]);
+	}
+
+	byId(id: string): HTMLElement | null {
+		const selector = `#${CSS.escape(id)}`;
+		for (const root of [this.#panel, ...elementsOf(this)]) {
+			const el = root?.matches(selector) ? root : root?.querySelector(selector);
+			if (el) return el as HTMLElement;
+		}
+		return null;
+	}
+	#fragment(url: URL): HTMLElement | null {
+		const id = this.group.kit.app.hash ? (url.hash.split('#', 3)[2] ?? '') : url.hash.slice(1);
+		return id ? this.byId(decodeURIComponent(id)) : null;
+	}
+	contains(node: Node | null): boolean {
+		return !!node && tabOf(node) === this;
+	}
+	get panel(): HTMLElement | null {
+		return this.#panel;
+	}
+	setTitle(title: string): void {
+		this.title = title;
+		this.group.titled(this);
+	}
+
+	/** What the source of SvelteKit's router finds in place of the page's globals and of its modules (kit.ts). */
+	get scope() {
+		const tab = this;
+		const address = () => tab.entry.url;
+		const { snapshots } = this;
+		return {
+			page: this.page,
+			update_page: (page: object) => {
+				Object.assign(this.#state, page);
+				this.group.paged(this, page);
+			},
+			set_navigation: (navigation: Navigation | null) => {
+				this.#navigation = navigation;
+				this.group.navigates(this);
+			},
+			storage: { get: (key: string) => this.tables[key], set: (key: string, value: unknown) => void (this.tables[key] = value) },
+			history: {
+				scrollRestoration: 'manual',
+				get state() { return tab.entry.state; },
+				pushState: (state: any, _: string, url?: string | URL) => this.#write(state, url, false),
+				replaceState: (state: any, _: string, url?: string | URL) => this.#write(state, url, true),
+				// Only to take back a traversal its page cancelled.
+				go: () => {
+					if (this.#before) this.entry = this.#before;
+					this.group.takeBack(this);
+				},
+			},
+			location: {
+				get href() { return address().href; },
+				set href(url: string) { location.href = url; },
+				get origin() { return address().origin; },
+				get protocol() { return address().protocol; },
+				get host() { return address().host; },
+				get pathname() { return address().pathname; },
+				get search() { return address().search; },
+				get hash() { return address().hash; },
+				replace: (url: string) => location.replace(url),
+				reload: () => location.reload(),
+			},
+			addEventListener: (type: string, fn: Fn) => this.#listen(type, fn),
+			resolve_url: (url: string | URL) => (url instanceof URL ? url : new URL(url, address())),
+			scroll_state: (): Scrolled => this.scroll,
+			scrollTo: (x: number | ScrollToOptions, y?: number) => this.#scrollTo(typeof x === 'number' ? { x, y: y! } : { x: x.left ?? this.scroll.x, y: x.top ?? this.scroll.y }),
+			disable_scroll_handling: () => void (this.#autoscroll = false),
+			restore_scroll: (url: URL, reset: boolean, popped?: Scrolled) => {
+				if (reset && this.#autoscroll) {
+					const element = popped ? null : this.#fragment(url);
+					if (element && this.shown) element.scrollIntoView();
+					else this.#scrollTo(popped ?? { x: 0, y: 0 });
+				}
+				this.#autoscroll = true;
+			},
+			blur_active_element: (reset: boolean) => {
+				const el = document.activeElement;
+				if (reset && el instanceof HTMLElement && el !== document.body && (this.contains(el) || (this.focused && !tabOf(el)))) el.blur();
+			},
+			reset_focus: (url: URL) => {
+				if (!this.focused) return;
+				const auto = this.#panel?.querySelector<HTMLElement>('[autofocus]');
+				if (auto) return auto.focus();
+				const el = this.#fragment(url) ?? document.body;
+				const tabindex = el.getAttribute('tabindex');
+				el.setAttribute('tabindex', '-1');
+				el.focus({ preventScroll: true });
+				if (tabindex === null) el.removeAttribute('tabindex');
+				else el.setAttribute('tabindex', tabindex);
+				getSelection()?.removeAllRanges();
+			},
+			init_transport: () => {},
+			set_match_implementation: () => {},
+			init_snapshots: (fn: () => number | null) => void (snapshots.get_idle_history_index = fn),
+			capture_navigation_snapshot: snapshots.capture,
+			current_registrations: () => new Set(snapshots.snapshot_registrations),
+			delete_navigation_snapshot: (index: number) => void delete snapshots.navigation_snapshots[index],
+			persist_navigation_snapshots: snapshots.capture,
+			restore_navigation_snapshot: snapshots.restore,
+		};
+	}
+
+	/** Asked by its router, after `beforeNavigate`: whether this navigation isn't its own to do. */
+	elsewhere(route: Route, options: Where): Promise<boolean> {
+		return this.group.elsewhere(this, route, options);
+	}
+	/** The index of the tabs' layout among a route's. */
+	get layout(): number {
+		return this.group.layout;
+	}
+	/** An error page above the tabs' layout would replace it, with the other tabs: it's drawn in this one. */
+	within(found: Branch | undefined, branch: Branch, failed: number): Branch | undefined {
+		if (!found || failed <= this.layout || found.length > this.layout + 1) return found;
+		return [...branch.slice(0, this.layout + 1), found.at(-1)];
+	}
+	fresh(uses: Uses): boolean {
+		return this.since > 0 && this.group.loadedAt(uses) >= this.since;
+	}
+	/** Nothing at an address that isn't a page of the app's. */
+	async missing(url: URL): Promise<boolean> {
+		try {
+			return (await fetch(url, { method: 'HEAD', headers: { accept: 'text/html' } })).status === 404;
+		} catch {
+			return true;
+		}
+	}
+	leaves(result: Result): boolean {
+		return this.group.leaves(result);
+	}
+	applied(state: RouterState): void {
+		this.ready = true;
+		this.result = state;
+		this.group.applied(this);
+	}
+
+	/** Its page's and its layouts' data put together again, one of them having changed. */
+	compose(branch: Branch): void {
+		let data: Record<string, unknown> = {};
+		let node: RenderNode | undefined = this.props.tree;
+		for (const loaded of branch) {
+			if (!loaded || !node) continue;
+			data = node.data = { ...data, ...loaded.data };
+			node = node.child;
+		}
+		this.#state.data = data;
+	}
+
+	/** Where the window's page is scrolled for it, or was when it left. */
+	get scroll(): Scrolled {
+		const el = this.#scroller;
+		if (this.shown) return { x: el.scrollLeft, y: el.scrollTop };
+		return this.#around.get(el) ?? this.#inside.get(el) ?? { x: 0, y: 0 };
+	}
+	#scrollTo(at: Scrolled): void {
+		const el = this.#scroller;
+		if (this.shown) el.scrollTo({ left: at.x, top: at.y, behavior: 'instant' });
+		else (el === this.#panel ? this.#inside : this.#around).set(el, at);
+	}
+	/** What scrolls its page: the window, or its own element in a pane. */
+	get #scroller(): Element {
+		return this.#panel?.hasAttribute('data-sd-pane-page') ? this.#panel : document.scrollingElement!;
+	}
+
+	/** Its element, once drawn. */
+	mount = (panel: HTMLElement) => {
+		this.#panel = panel;
+		claim(panel, this);
+		// Browsers don't all keep where an element was scrolled once it's no longer drawn.
+		const scrolled = (e: Event) => {
+			if (e.target instanceof Element && this.shown) this.#inside.set(e.target, { x: e.target.scrollLeft, y: e.target.scrollTop });
+		};
+		panel.addEventListener('scroll', scrolled, { capture: true, passive: true });
+		return () => {
+			panel.removeEventListener('scroll', scrolled, { capture: true });
+			if (this.#panel === panel) this.#panel = null;
+		};
+	};
+
+	/** About to leave the screen. */
+	remember(): void {
+		const active = document.activeElement;
+		this.#focus = active instanceof HTMLElement && this.contains(active) ? active : null;
+		this.#around.clear();
+		for (let el = this.#panel?.parentElement; el; el = el.parentElement) if (el.scrollTop || el.scrollLeft) this.#around.set(el, { x: el.scrollLeft, y: el.scrollTop });
+	}
+
+	/** Back on screen, drawn. */
+	restore(): void {
+		const put = (el: Element, at: Scrolled) => {
+			if (el.scrollLeft !== at.x) el.scrollLeft = at.x;
+			if (el.scrollTop !== at.y) el.scrollTop = at.y;
+		};
+		for (let el = this.#panel?.parentElement; el; el = el.parentElement) put(el, this.#around.get(el) ?? { x: 0, y: 0 });
+		for (const { path, at } of this.#lost) {
+			const el = path.reduce<Element | undefined>((node, i) => node?.children[i], this.#panel ?? undefined);
+			if (el) this.#inside.set(el, at);
+		}
+		this.#lost = [];
+		for (const [el, at] of this.#inside) {
+			if (this.contains(el)) put(el, at);
+			else this.#inside.delete(el);
+		}
+	}
+
+	/** The keyboard where it was in its page, once the press on its tab is over. */
+	refocus(): void {
+		const el = this.#focus;
+		this.#focus = null;
+		if (!el) return;
+		requestAnimationFrame(() => {
+			const at = document.activeElement;
+			const free = !at || at === document.body || (!!at.closest('[data-sd-tabbar]') && this.group.keyboard);
+			if (this.focused && el.isConnected && free) el.focus({ preventScroll: true });
+		});
+	}
+}
+
+/** SvelteKit's navigation target for a tab's address. */
+export const targetOf = (page: PageLike): NavigationTarget => ({ url: page.url, params: page.params, route: page.route, scroll: null }) as unknown as NavigationTarget;

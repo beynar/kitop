@@ -8,7 +8,7 @@
 // `isolated` tabs live in their own web view (their own process): a third-party page (`url`) or
 // an app route kept apart from the page. The window's address is the active tab's, a kept-alive
 // one's too (page.url, the sidebar): its page isn't rendered in the window, its view shows it.
-import { getContext, setContext, tick } from 'svelte';
+import { getContext, setContext, tick, untrack } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
 import { callPlatform, onPlatform, platformReady, reducesMotion, STATE_CHANNEL, watchPlatformOp } from '../platform/bus';
 import { readAppFile, writeAppFile } from '../platform/app-files';
@@ -16,6 +16,8 @@ import type { WindowAnimation } from '../platform/index';
 import { whenStopped } from './panes-drag.ts';
 import { contentBox, deliverState, dropView, forgetMissed, navigateView, prepareView, navigationTaken, retargetView, viewComing, whenSettled, type GotoOptions } from './isolated.ts';
 import { PaneLayout, type PaneZone } from './panes.svelte.ts';
+import { viewSkeletons } from '../navigation/pending.svelte.ts';
+import { RetainedTabs, canRetain } from './retained/group.svelte.ts';
 
 /** A tab: yours, of any shape — an `id`, the fields the bar knows, and your own. */
 export interface TabLike {
@@ -56,6 +58,9 @@ export interface TabsOptions<T extends TabLike = TabLike> {
 	keepAlive?: string[];
 	/** Split the window into panes: every tab in its own web view, its pane a place on screen. */
 	split?: boolean;
+	/** Keep the page of each app route's tab in the window, hidden while another is shown: back to it,
+	 *  nothing loads and nothing is made again. `max`: how many; the least recently shown goes first. */
+	retain?: boolean | { max?: number };
 	/** Tabs can be dragged to another place in the bar. Default true. */
 	reorderable?: boolean;
 	/** A new tab (⌘T, the + button) — without it, no new-tab affordance. */
@@ -264,6 +269,10 @@ export class TabGroup<T extends TabLike = TabLike> {
 	#store: TabStore<T>;
 	/** Where the tabs are on screen (`split`), else null. */
 	readonly panes: PaneLayout | null;
+	/** Its tabs keep their page in the window (`retain`). */
+	readonly retains: boolean;
+	/** Those pages, in the browser. */
+	readonly retained: RetainedTabs | null = null;
 	/** The keyboard is in the window's page by choice (moving along a bar, in a field): a view coming
 	 *  on screen leaves it there. */
 	pageKeyboard = false;
@@ -307,15 +316,81 @@ export class TabGroup<T extends TabLike = TabLike> {
 		this.#store = store;
 		const o = this.options;
 		this.embedded = embedded;
-		this.panes = o.split ? new PaneLayout() : null;
+		// Not with this SvelteKit: the tabs navigate, in one bar (a view per tab isn't what was asked for).
+		this.retains = !!o.retain && !forView() && canRetain();
+		this.panes = o.split && (this.retains || !o.retain || forView()) ? new PaneLayout() : null;
 		// It starts on the page it's on.
 		if (!this.items.length && isPage) this.items = [{ id: newId(), path: here() } as T];
 		this.panes?.reconcile(this.items.map((t) => t.id));
 		if (!this.active) this.activeId = this.items[0]?.id ?? null;
+		if (this.retains && isPage) this.retained = this.#retain();
 		if (this.active) {
 			this.panes?.activate(this.active.id);
 			this.#show(this.active);
 		}
+	}
+
+	/** The panes, each tab in its own web view: `split` without `retain`. */
+	get #viewPanes(): PaneLayout | null {
+		return this.retains ? null : this.panes;
+	}
+
+	#retain(): RetainedTabs {
+		const group = this;
+		const first = this.active;
+		return new RetainedTabs(
+			{
+				get activeId() { return group.activeId; },
+				get pageKeyboard() { return group.pageKeyboard; },
+				get: (id) => this.get(id),
+				isIsolated: (tab) => this.isIsolated(tab as T),
+				keepsAlive: (path) => this.keepsAlive(path),
+				onScreen: () => (this.panes ? this.panes.panes.map((p) => p.shown) : [this.shown]).filter((id) => id !== null),
+				activate: (id) => this.activate(id, 'user', { keyboard: false }),
+				open: (path) => this.open(path),
+				update: (id, patch) => this.update(id, patch as Partial<Omit<T, 'id'>>),
+				loaded: () => this.#settle(),
+				addressed: () => {
+					address.path = here();
+				},
+				titled: (id, title) => void (title && this.get(id)?.title !== title && this.update(id, { title } as Partial<Omit<T, 'id'>>)),
+			},
+			first && !this.isIsolated(first) ? first.id : null,
+			{
+				max: () => {
+					const { retain } = this.options;
+					return (typeof retain === 'object' ? retain.max : undefined) ?? Infinity;
+				},
+				skeletons: viewSkeletons(),
+			},
+		);
+	}
+
+	/** `retain`: each place shows its active tab once there's something of it to show, until then the one before. */
+	#settle(): void {
+		const { retained } = this;
+		if (!retained) return;
+		const ready = (id: string | null, shown: string | null) => {
+			const tab = id !== null && id !== shown && this.get(id);
+			return tab && !this.isIsolated(tab) && (retained.want(tab) || retained.drawn(tab.id)) ? tab : undefined;
+		};
+		for (const pane of this.panes?.panes ?? []) {
+			const tab = ready(pane.active, pane.shown);
+			if (tab) pane.shown = tab.id;
+		}
+		const pane = this.panes?.focused;
+		const tab = pane ? this.get((pane.active === this.activeId && pane.shown === pane.active && pane.active) || '') : ready(this.activeId, this.shown);
+		if (tab && !this.isIsolated(tab)) {
+			this.shown = tab.id;
+			this.#lastPage = tab.id;
+		}
+		retained.sync();
+	}
+
+	/** The window at a tab's address, without navigating there. */
+	#address(tab: T, path: string, replace = false, entry?: GotoOptions): void {
+		if (this.retained) this.retained.aside(tab.id, path, replace);
+		else showAddress(path, replace, entry);
 	}
 
 	get options(): TabsOptions<T> {
@@ -353,13 +428,13 @@ export class TabGroup<T extends TabLike = TabLike> {
 
 	/** In its own web view: another site, a kept-alive route, or `isolated`. */
 	isIsolated(tab: T): boolean {
-		if (this.panes) return true;
+		if (this.#viewPanes) return true;
 		return tab.isolated ?? (tab.url !== undefined || (tab.path !== undefined && this.keepsAlive(tab.path)));
 	}
 
 	/** Whether the page is on screen (not a tab's own view). */
 	get pageShown(): boolean {
-		if (this.panes) return false;
+		if (this.#viewPanes) return false;
 		const tab = this.get(this.shown ?? '');
 		return !tab || !this.isIsolated(tab);
 	}
@@ -367,7 +442,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 	/** Whether the page renders: not at the address of a tab in its own view (a kept-alive route,
 	 *  an isolated tab) — its view runs that page. */
 	get pageRendered(): boolean {
-		if (this.panes) return false;
+		if (this.#viewPanes) return false;
 		const path = address.path;
 		return !this.keepsAlive(path) && !this.items.some((t) => t.path === path && (t.id === this.activeId || t.id === this.shown) && this.isIsolated(t));
 	}
@@ -375,7 +450,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 	/** Whether a path is one of the `keepAlive` routes. */
 	keepsAlive(path: string): boolean {
 		const routes = this.options.keepAlive;
-		const at = this.panes ? decodedPath(pathOnly(path)) : pathOnly(path);
+		const at = this.panes || this.retains ? decodedPath(pathOnly(path)) : pathOnly(path);
 		return !!routes?.length && routes.some((id) => routeMatcher(id).test(at));
 	}
 
@@ -400,7 +475,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 	 *  isolated (its own web view stays in its window). In panes every tab is in its own view: an
 	 *  app route opens again in the new window. */
 	canDetach(tab: T): boolean {
-		return this.isClosable(tab) && (!!this.panes || !this.isIsolated(tab)) && tab.path !== undefined && this.#detachable(tab);
+		return this.isClosable(tab) && (!!this.#viewPanes || !this.isIsolated(tab)) && tab.path !== undefined && this.#detachable(tab);
 	}
 
 	/** Right to left or not, as the panes are drawn now: a side means where it looks. */
@@ -427,7 +502,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 
 	/** The same route's address. In panes a tab's path comes from its page, encoded (/caf%C3%A9). */
 	#samePath(a: string, b: string): boolean {
-		return this.panes ? decodedPath(pathOnly(a)) === decodedPath(pathOnly(b)) : pathOnly(a) === pathOnly(b);
+		return this.panes || this.retains ? decodedPath(pathOnly(a)) === decodedPath(pathOnly(b)) : pathOnly(a) === pathOnly(b);
 	}
 
 	/** Tabs that came through `items`, not `open`, count for `maxViews`, and those gone don't. */
@@ -442,7 +517,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 
 	/** Whether a path's tab would run in its own view (what a spare or a view made ahead is for). */
 	#ownView(path: string): boolean {
-		return !!this.panes || this.keepsAlive(path);
+		return !!this.#viewPanes || this.keepsAlive(path);
 	}
 
 	/** Open a tab — a path or a URL, or a tab — right after the active one by default. An existing
@@ -598,13 +673,14 @@ export class TabGroup<T extends TabLike = TabLike> {
 	focusContent(id: string = this.activeId ?? ''): void {
 		const tab = this.get(id);
 		if (!tab || !isPage) return;
-		if (this.panes || this.isIsolated(tab)) {
+		if (this.isIsolated(tab)) {
 			this.pageKeyboard = false;
 			if (platformReady()) void callPlatform('view', 'focus', { id: `${this.id}-${id}` }).catch(() => {});
 			return;
 		}
 		// Not one to stay focusable: a press in the page would land on it rather than on the body.
-		const panel = document.querySelector<HTMLElement>('[data-sd-tabcontent]');
+		const panel = this.retains ? document.getElementById(`${this.id}-panel-${id}`) : document.querySelector<HTMLElement>('[data-sd-tabcontent]');
+		if (this.retains) this.pageKeyboard = false;
 		if (!panel) return;
 		panel.tabIndex = -1;
 		panel.focus();
@@ -834,12 +910,13 @@ export class TabGroup<T extends TabLike = TabLike> {
 		if (this.panes) {
 			this.panes.activate(id);
 			// Drawn already (the other pane's tab on screen): the window's address, the keyboard.
-			if (this.panes.paneOf(id)?.shown === id) this.reveal(id);
-			if (keyboard && isPage && platformReady()) void callPlatform('view', 'focus', { id: `${this.id}-${id}` }).catch(() => {});
+			if (this.panes.paneOf(id)?.shown === id && this.isIsolated(tab)) this.reveal(id);
+			if (keyboard && this.isIsolated(tab) && isPage && platformReady()) void callPlatform('view', 'focus', { id: `${this.id}-${id}` }).catch(() => {});
 		}
 		// A tab of the page is shown once the page is at its path; an isolated tab once its view
 		// is drawn (see reveal).
-		if (!this.isIsolated(tab)) {
+		if (this.retained) this.#settle();
+		else if (!this.isIsolated(tab)) {
 			if (tab.path !== undefined && isPage && tab.path !== here()) goTo(tab.path);
 			else this.#show(tab);
 		}
@@ -867,7 +944,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 	 *  the address already, its path is out of date. */
 	followAddress(id: string): void {
 		const tab = this.get(id);
-		if (tab && id === this.activeId && tab.path !== undefined && isPage && tab.path !== here() && !this.#going.has(id)) showAddress(tab.path, false, this.#entries.get(id));
+		if (tab && id === this.activeId && tab.path !== undefined && isPage && tab.path !== here() && !this.#going.has(id)) this.#address(tab, tab.path, false, this.#entries.get(id));
 	}
 
 	/** Tabs whose page is being replaced by a load: where to. */
@@ -880,9 +957,11 @@ export class TabGroup<T extends TabLike = TabLike> {
 	#entries = new Map<string, GotoOptions>();
 
 	#show(tab: T): void {
+		if (this.retained && !this.isIsolated(tab)) return this.#settle();
 		this.shown = tab.id;
 		if (!this.isIsolated(tab)) this.#lastPage = tab.id;
 		else this.#used(tab.id);
+		this.retained?.sync();
 	}
 
 	/** A tab in its own view was opened or shown: running again, and within `maxViews`. */
@@ -924,7 +1003,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 	 *  (taken as is), else at the app's root (taken to the tab's route). */
 	#warm(): void {
 		const o = this.options;
-		if (!this.#connections || !o.prewarm || (!o.keepAlive?.length && !this.panes) || this.#spare || !isPage || embedded || !platformReady()) return;
+		if (!this.#connections || !o.prewarm || (!o.keepAlive?.length && !this.#viewPanes) || this.#spare || !isPage || embedded || !platformReady()) return;
 		const fixed = (o.keepAlive ?? [])
 			.filter((id) => !id.includes('['))
 			.map((id) => '/' + id.split('/').filter((p) => p && !/^\(.+\)$/.test(p)).join('/'))
@@ -1190,8 +1269,16 @@ export class TabGroup<T extends TabLike = TabLike> {
 					const title = active && this.titleOf(active);
 					if (title && platformReady()) void callPlatform('window', 'setTitle', { title }).catch(() => {});
 					// In panes no route of the window's page gives it a <title>: it names the document too.
-					if (title && this.panes && isPage) document.title = title;
+					if (title && this.#viewPanes && isPage) document.title = title;
 				});
+				// A pane's active tab isn't always one activated (a tab closed, moved away, restored).
+				if (this.retained)
+					$effect(() => {
+						for (const p of this.panes?.panes ?? []) void [p.active, p.shown];
+						void [this.items, this.activeId, this.shown];
+						for (const t of this.items) this.retained!.drawn(t.id);
+						untrack(() => this.#settle());
+					});
 				// The window closing or the app quitting: a save still waiting goes out now.
 				const flush = () => {
 					clearTimeout(timer);
@@ -1238,9 +1325,10 @@ export class TabGroup<T extends TabLike = TabLike> {
 		// Route tabs follow navigation: the active tab is wherever the page went.
 		cleanups.push(
 			watchUrl(() => {
+				if (this.retained?.ready) return; // its routers say where they went
 				const tab = this.active;
 				const to = here();
-					if (this.panes) {
+					if (this.#viewPanes) {
 						// The address it was given itself isn't a navigation. Back or goto() is, also to
 						// the path it's at, when it's on its way elsewhere (the latest one wins) or when
 						// the entry's state is another one.
@@ -1330,7 +1418,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 		});
 		type Globals = { __desktopAddressFollows?: unknown; __desktopOnPopstate?: () => boolean };
 		// Taking back a move takes the desktop plugin: it has the first word on a traversal.
-		if ((globalThis as Globals).__desktopAddressFollows) {
+		if (!this.retains && (globalThis as Globals).__desktopAddressFollows) {
 			tracking = true;
 			const at = indexOfEntry();
 			if (Number.isNaN(at)) History.prototype.replaceState.call(history, written(history.state), '');
@@ -1377,7 +1465,9 @@ export class TabGroup<T extends TabLike = TabLike> {
 					if (entry) this.#entries.set(tab.id, entry);
 					// While the window waits for it: for when it has its answer.
 					if (entry && this.#going.has(tab.id)) this.#reported.set(tab.id, { path: to, entry, replace: !!m.data.replace });
-					if (tab.id === this.activeId && !this.#going.has(tab.id) && (to !== here() || (entry && !m.data.first && entryKey(entry) !== this.#entry))) showAddress(to, !!m.data.replace, entry);
+					// With `retain`, its address comes with it (reveal): until then a page of the window's is still there.
+					if (this.retained && this.shown !== tab.id) return;
+					if (tab.id === this.activeId && !this.#going.has(tab.id) && (to !== here() || (entry && !m.data.first && entryKey(entry) !== this.#entry))) this.#address(tab, to, !!m.data.replace, entry);
 					// There, or gone elsewhere (a redirect, its own link): the state waiting for it is settled.
 					const state = this.#states.get(tab.id);
 					if (state && this.#samePath(to, state.path)) this.#giveState(tab.id);
@@ -1396,6 +1486,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 
 	/** The active route tab takes the page's <title>. */
 	#syncTitle(): void {
+		if (this.retained) return; // each page says its own
 		const tab = this.active;
 		const title = document.title.trim();
 		if (tab && !this.isIsolated(tab) && tab.path === here() && title && tab.title !== title) this.update(tab.id, { title } as Partial<Omit<T, 'id'>>);
@@ -1405,12 +1496,21 @@ export class TabGroup<T extends TabLike = TabLike> {
 		const text = await readAppFile('userData', `tabs-${this.id}.json`);
 		const saved = text ? (JSON.parse(text) as { items: T[]; activeId: string | null; panes?: unknown }) : null;
 		if (!saved?.items?.length) return;
+		const opened = this.active;
 		this.items = saved.items;
 		this.activeId = saved.activeId && this.get(saved.activeId) ? saved.activeId : saved.items[0]!.id;
 		if (this.panes) {
 			const ids = this.items.map((t) => t.id);
 			if (!this.panes.restore(saved.panes, ids)) this.panes.reconcile(ids);
 			this.panes.activate(this.activeId!);
+		}
+		// The page here is the active tab's, if it's at its address, or the one it was opened on.
+		if (this.retained && opened) {
+			const here_ = this.active?.path === here() ? this.active : this.items.find((t) => t.path === here());
+			if (here_ && !this.isIsolated(here_)) {
+				this.retained.rename(opened.id, here_.id);
+				if (this.shown === opened.id) this.shown = here_.id;
+			}
 		}
 		// Tabs in their own view, the active one most recent: within `maxViews` from the start.
 		const own = this.items.filter((t) => this.isIsolated(t)).map((t) => t.id);
@@ -1431,6 +1531,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 		if (!text) return;
 		localStorage.removeItem(key);
 		const tab = JSON.parse(text) as T;
+		if (this.activeId) this.retained?.rename(this.activeId, tab.id);
 		this.items = [{ ...tab, path: here() }];
 		this.activeId = tab.id;
 		this.#show(this.get(tab.id)!);
@@ -1536,12 +1637,12 @@ export class TabGroup<T extends TabLike = TabLike> {
 			const blank = a.target === '_blank';
 			// The page SvelteKit has, the window at a kept-alive tab's address: the address alone
 			// (SvelteKit would see no change).
-			if (!this.panes && !background && !blank && !a.target && path !== here() && path === (globalThis as { __desktopPageUrl?: () => string }).__desktopPageUrl?.()) {
+			if (!this.panes && !this.retains && !background && !blank && !a.target && path !== here() && path === (globalThis as { __desktopPageUrl?: () => string }).__desktopPageUrl?.()) {
 				e.preventDefault();
 				return showAddress(path);
 			}
 			// In panes the window's page shows no route: a link moves the active tab's view.
-			if (this.panes && !background && !blank && (!a.target || a.target === '_self' || a.target === '_top' || a.target === '_parent')) {
+			if (this.#viewPanes && !background && !blank && (!a.target || a.target === '_self' || a.target === '_top' || a.target === '_parent')) {
 				e.preventDefault();
 				// target="_self" is SvelteKit's way to ask for a load too. In the window's page it'd be all the panes'.
 				// As SvelteKit reads them: not said, on, or off (which counts too).
@@ -1570,7 +1671,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 			this.open(path, { background, reuse: !background && !blank });
 		};
 		type Globals = { __desktopAddressFollows?: unknown; __desktopOnLink?: (e: MouseEvent) => void };
-		if (this.panes && (globalThis as Globals).__desktopAddressFollows) {
+		if (this.#viewPanes && (globalThis as Globals).__desktopAddressFollows) {
 			// Once the page's handlers had their say (they can cancel it), before SvelteKit has the click.
 			const stopped = (e: MouseEvent) => whenStopped(e, () => links(e));
 			(globalThis as Globals).__desktopOnLink = links;

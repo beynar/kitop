@@ -56,7 +56,7 @@ What has no keyboard way:
 - **Colors and contrast.** kitop's styles only lay out: tabs, the × and the + inherit your text color on your background, so their contrast is yours. What kitop paints by default: the line where a dragged tab lands and the line between panes, in the system's `Highlight` (`color-mix` of it on hover). Override them with [`--sd-tab-drop-color` and `--sd-pane-splitter*`](/ui/tabs#styling). Check them against your theme.
 - **A focus ring that survives your CSS.** Without your styles, a tab shows the system's ring. Setting `outline` on `[role=tab]` replaces it.
 - **Your `tab`, `start` and `end` snippets.** A focusable control inside a `tab` snippet is a nested interactive control that a screen reader can't reliably reach: mark it `data-sd-tab-close` and `aria-hidden="true"`, on an element that isn't a button, as the default content does. Delete still closes the tab.
-- **Your layout's landmarks.** `<WindowTabs>` doesn't add a `<main>`. Without panes, put one in your layout or in your pages, not both: they'd nest. In panes, each page is its own document and needs its own.
+- **Your layout's landmarks.** `<WindowTabs>` doesn't add a `<main>`. Without panes, put one in your layout or in your pages, not both: they'd nest. In panes, each page is its own document and needs its own. With [`retain`](/ui/tabs#keep-the-pages), the panes' pages are all in the window's document: put one `<main>` in your layout, around `content`.
 - **Motion in your pages.** `prefers-reduced-motion` works as in a browser. kitop stops a popover's animation and the window of a tab dragged out. `host.window.create({ animate })` and `popover.create({ animate: true })` do what you ask, whatever the system's setting. A macOS sheet's own fade and slide don't follow the setting yet.
 - **Labels.** `label`, `newTabLabel` and `resizeLabel` default to English. Translate them. Native menu items of the **Tab** menu are in English too.
 - **`<StatusItem>` needs a `tooltip`.** An icon alone may be read by its symbol's name.
@@ -95,7 +95,7 @@ No element in your `<body>`, and no role, label or `tabindex` on yours. Added to
 - **Drag regions** are a mouse listener on `[data-desktop-drag]` and `--app-region: drag`. They have no role and no keyboard way: use the OS's way of moving a window (Alt+Space on Windows, the **Window** menu on macOS).
 - A press on `button`, `a`, form fields, `[role=button]`, `[role=tab]` and `[data-desktop-no-drag]` doesn't drag the window. Other roles do (`role=checkbox`, `role=menuitem`…): mark them `--app-region: no-drag`.
 
-In panes, kitop sets the window page's `document.title` to the active tab's: no route gives it one there.
+In panes, kitop sets the window page's `document.title` to the active tab's: no route gives it one there. With `retain`, the pages give it theirs, and it follows the tab in focus.
 
 `<WindowTabs>` renders no bar and no panel in a popover or a kept-alive view: the page alone. `<MenuBar>` and `<Popover>` render nothing in your page, and `<PopoverContent>` a plain `<div>`: native menus are the system's.
 

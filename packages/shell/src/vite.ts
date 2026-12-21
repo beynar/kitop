@@ -39,6 +39,7 @@ import type { SkeletonOptions } from "./navigation.ts";
 import desktopAdapter from "./adapter.js";
 import { writeHostTypes } from "./host/types-file.js";
 import { shippedModules } from "./build/notices.ts";
+import { FILES, mainRouter, retainedTabs } from "./tabs/retained/kit.ts";
 
 export type { DesktopConfig } from "./config.ts";
 export { defineConfig } from "./config.ts";
@@ -96,7 +97,8 @@ export async function desktop(options: DesktopPluginOptions = {}): Promise<Plugi
   // In dev, the app's server runs in this process: the system's certificates and proxy for it too.
   if (process.env.NODE_ENV !== "production") (await import("./system-network.ts")).applySystemNetwork(config.network);
   writeHostTypes(config.root);
-  return [routesOverlay("desktop", options.routes, options.skeletons), shellAdapter(config), notices(), hydrationMarker(config.osPermissions, { foreground: config.notifications?.foreground ?? true }, { server: config.push?.server ?? null }), pushServiceWorker(), oauthDev(config.appName), websocketDev(config), serverEntry(config, "websocket"), serverEntry(config, "mcp"), mcpDev(config), devPlugin(config, options)];
+  const retained = retainedTabs(config.root);
+  return [routesOverlay("desktop", options.routes, options.skeletons), retained.plugin, shellAdapter(config), notices(), hydrationMarker(config.osPermissions, { foreground: config.notifications?.foreground ?? true }, { server: config.push?.server ?? null }, !retained.problem), pushServiceWorker(), oauthDev(config.appName), websocketDev(config), serverEntry(config, "websocket"), serverEntry(config, "mcp"), mcpDev(config), devPlugin(config, options)];
 }
 
 // What of node_modules the pages and the server bundle, for the app's THIRD_PARTY_NOTICES.txt.
@@ -117,7 +119,7 @@ function mappedRuntime(source: MagicString, id: string) {
 // SvelteKit has no public "hydrated" signal; tests (and apps) need one. Wrap the
 // client runtime's start(): once it resolves, <html data-desktop-hydrated> is set
 // and a `desktop:hydrated` event fires. No-op if Kit's code changes shape.
-function hydrationMarker(permissionsConfig: Record<string, string>, notificationsConfig: { foreground: boolean }, pushConfig: { server: string | null }): Plugin {
+function hydrationMarker(permissionsConfig: Record<string, string>, notificationsConfig: { foreground: boolean }, pushConfig: { server: string | null }, retain: boolean): Plugin {
   const hostClient = JSON.stringify(join(shellRoot, "src", "host", "client.ts"));
   const hostServer = JSON.stringify(join(shellRoot, "src", "host", "server.ts"));
   return {
@@ -149,7 +151,7 @@ function hydrationMarker(permissionsConfig: Record<string, string>, notification
         }
         return mappedRuntime(source, id);
       }
-      if (!/@sveltejs[\\/]kit[\\/]src[\\/]runtime[\\/]client[\\/]client\.js/.test(id)) return;
+      if (!/@sveltejs[\\/]kit[\\/]src[\\/]runtime[\\/]client[\\/]client\.js/.test(id) || FILES.router.test(id)) return;
       // Kit 3: start() → async _start() (hydration + first navigation).
       if (!code.includes("async function _start(")) return;
       const source = new MagicString(code)
@@ -168,6 +170,7 @@ function hydrationMarker(permissionsConfig: Record<string, string>, notification
           "if (navigation_result.props.page.url.pathname !== url.pathname) {",
           "if (url.href === current.url?.href) navigation_result.props.page.url = new URL(url);\n\tif (navigation_result.props.page.url.pathname !== url.pathname) {",
         );
+      if (retain) mainRouter(source, code);
       source.append(
         // Before SvelteKit's own, in the order they're registered: its router starts later. A traversal for
         // nobody to see (\`split\`), and a link's click once the page had its say, before SvelteKit has it.

@@ -42,6 +42,7 @@ jobs:
         working-directory: packages/shell
         run: |
           bun add -d "@sveltejs/kit@$(bun -p "require('./package.json').peerDependencies['@sveltejs/kit']")"
+          bun update @sveltejs/kit # add keeps the locked one while it's in the range
           bun -p "'SvelteKit ' + require('@sveltejs/kit/package.json').version"
           bun test src/kit-contract.test.ts
 

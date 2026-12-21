@@ -1,45 +1,58 @@
 <script lang="ts">
 	import '../app.css';
-	import { invalidateAll } from '$app/navigation';
+	import { onMount, setContext } from 'svelte';
+	import { invalidate, invalidateAll, refreshAll } from '$app/navigation';
 	import { page as current } from '$app/state';
+	import * as inModule from '#lib/kept.svelte';
 	import { WindowTabs, type TabGroup, type TabLike } from 'kitop/tabs';
 
-	let { children } = $props();
+	let { children, data } = $props();
+	setContext('greeting', () => `Hello from the layout, load ${data.layoutLoads}`);
 	let tabs = $state<TabGroup<TabLike>>();
 	let active = $state<string>();
 	// For the tests: the tabs, and the active one set from outside.
 	$effect(() => {
-		Object.assign(globalThis, { __tabs: tabs, __setValue: (id: string) => (active = id), __invalidateAll: invalidateAll, __pageUrl: () => current.url.pathname, __pageState: () => current.state });
+		Object.assign(globalThis, { __tabs: tabs, __setValue: (id: string) => (active = id), __invalidateAll: invalidateAll, __invalidate: invalidate, __refreshAll: refreshAll, __module: inModule, __pageUrl: () => current.url.pathname, __pageState: () => current.state });
 	});
+
+	// VITE_PANES_RETAIN=1: the panes show the pages of this window, kept (tests/retain.test.ts). `account`: everything
+	// under the {#key} is made again for another one.
+	const retain = import.meta.env.VITE_PANES_RETAIN === '1' && { max: Number(import.meta.env.VITE_PANES_MAX) || undefined };
+	let account = $state('ann');
+	$effect(() => void Object.assign(globalThis, { __setAccount: (name: string) => (account = name) }));
+	onMount(() => void ((globalThis as any).__layouts = ((globalThis as any).__layouts ?? 0) + 1));
 
 	const threads = ['Voice models', 'Usage limits', 'Release notes', 'Native menus'];
 	const pathOf = (i: number) => `/threads/${i + 1}`;
 </script>
 
 <!-- Every tab in its own web view. Drag one to a side of a pane to split it, or use ⌘\ and ⇧⌘\. -->
-<WindowTabs page={children} newTab="/" split keepAlive={['/live', '/live/[id]', '/numbers/[n=int]']} prewarm={import.meta.env.VITE_PANES_PREWARM === '1'} bind:api={tabs} bind:value={active}>
-	{#snippet layout({ content, api })}
-		<div class="shell">
-			<nav class="sidebar">
-				<a href="/" aria-current={current.url.pathname === '/' ? 'page' : undefined}>Overview</a>
-				<h2>Threads</h2>
-				{#each threads as title, i}
-					<!-- A link moves the active tab of the pane in focus; ⌘-click opens a tab. -->
-					<a href={pathOf(i)} aria-current={current.url.pathname === pathOf(i) ? 'page' : undefined}>{title}</a>
-				{/each}
-				<!-- keepAlive: its one tab, wherever it is. -->
-				<a href="/live" aria-current={current.url.pathname === '/live' ? 'page' : undefined}>Live</a>
-				<h2>Panes</h2>
-				<button onclick={() => api.split('right')}>Split right</button>
-				<button onclick={() => api.split('bottom')}>Split down</button>
-				<button onclick={() => api.open('https://svelte.dev/docs/svelte/overview', { split: 'right', reuse: false })}>Svelte docs, beside</button>
-			</nav>
-			{@render content({ class: 'panes', bar: { class: 'pane-bar', label: 'Open pages' } })}
-		</div>
-	{/snippet}
+{#key account}
+	<WindowTabs page={children} newTab="/" split {retain} keepAlive={['/live', '/live/[id]', '/numbers/[n=int]']} prewarm={import.meta.env.VITE_PANES_PREWARM === '1'} bind:api={tabs} bind:value={active}>
+		{#snippet layout({ content, api })}
+			<div class="shell">
+				<nav class="sidebar">
+					<a href="/" aria-current={current.url.pathname === '/' ? 'page' : undefined}>Overview</a>
+					<h2>Threads</h2>
+					{#each threads as title, i}
+						<!-- A link moves the active tab of the pane in focus; ⌘-click opens a tab. -->
+						<a href={pathOf(i)} aria-current={current.url.pathname === pathOf(i) ? 'page' : undefined}>{title}</a>
+					{/each}
+					<!-- keepAlive: its one tab, wherever it is. -->
+					<a href="/live" aria-current={current.url.pathname === '/live' ? 'page' : undefined}>Live</a>
+					<details class="menu"><summary>Menu</summary><p>Over the panes, with <code>retain</code></p></details>
+					<h2>Panes</h2>
+					<button onclick={() => api.split('right')}>Split right</button>
+					<button onclick={() => api.split('bottom')}>Split down</button>
+					<button onclick={() => api.open('https://svelte.dev/docs/svelte/overview', { split: 'right', reuse: false })}>Svelte docs, beside</button>
+				</nav>
+				{@render content({ class: 'panes', bar: { class: 'pane-bar', label: 'Open pages' } })}
+			</div>
+		{/snippet}
 
-	<!-- A tab's own web view runs the app again: there it's the page alone. -->
-	{#snippet embedded({ page })}
-		<main class="page">{@render page()}</main>
-	{/snippet}
-</WindowTabs>
+		<!-- A tab's own web view runs the app again: there it's the page alone. -->
+		{#snippet embedded({ page })}
+			<main class="page">{@render page()}</main>
+		{/snippet}
+	</WindowTabs>
+{/key}

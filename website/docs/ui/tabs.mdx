@@ -7,7 +7,7 @@ description: The window's tabs (SvelteKit routes in the title bar, kept alive, d
 API reference: [`host.view`](/host/windows/view), [`host.windows`](/host/windows/windows), [`host.menu`](/host/input/menu).
 :::
 
-`<WindowTabs>` is the window's tabs, in the title bar, configured by its props and drawn with snippets. Its tabs are your SvelteKit routes: you write links as usual, and the tabs follow. With [`split`](#split-panes), the window divides into panes the user arranges by dragging.
+`<WindowTabs>` is the window's tabs, in the title bar, configured by its props and drawn with snippets. Its tabs are your SvelteKit routes: you write links as usual, and the tabs follow. With [`retain`](#keep-the-pages), each tab keeps its page, ready to show again. With [`split`](#split-panes), the window divides into panes the user arranges by dragging.
 
 Tabs inside a page need no component: they are plain Svelte, and [`host.store`](/host/data/store) can save them for the next launch.
 
@@ -57,7 +57,7 @@ From there, it's links:
 
 | You | The tabs |
 | --- | --- |
-| A link, `goto()`, the sidebar | The active tab goes there — the page you leave is unmounted, as on any SvelteKit navigation |
+| A link, `goto()`, the sidebar | The active tab goes there — the page you leave is unmounted, as on any SvelteKit navigation. Going to another tab is one too, unless it [keeps its page](#keep-the-pages) |
 | `target="_blank"` / ⌘-click, middle click | A new tab on it, in front / in the background — on a `keepAlive` route too: another one, with its own view, running from the start (in the background too) |
 | A link or `goto()` to a `keepAlive` route | Its tab if it's open, else a new one. The view keeps running while you're elsewhere. The previous page or the [route skeleton](/ui/skeletons) stays visible until the view is drawn. The window's address and `page.url` then follow the tab. |
 | ⌘T / the + button | A new tab on `newTab` |
@@ -121,6 +121,7 @@ A view is drawn over the page: your page's popovers and dialogs can't cover a ke
     page: { type: "Snippet", description: "The page: your layout's children.", required: true },
     newTab: { type: "string", description: "The page ⌘T and + open. Without it, no new tab." },
     keepAlive: { type: "string[]", description: "Routes that keep running when their tab isn't shown, as SvelteKit route ids." },
+    retain: { type: "boolean | { max?: number }", default: "false", description: "Keep each tab's page in the window while another is shown: see [Keep the pages](#keep-the-pages). Beyond `max` pages, the least recently shown one is let go. Set once, at start." },
     split: { type: "boolean", default: "false", description: "Divide the window into panes the user arranges by dragging, every tab in its own web view: see [Split panes](#split-panes). Set once, at start." },
     minPaneSize: { type: "number", default: "180", description: "The smallest a pane gets when resized or when the window gets smaller, while there's room (px)." },
     resizeLabel: { type: "string", default: "'Resize panes'", description: "Accessible name of the line between two panes." },
@@ -139,9 +140,143 @@ A view is drawn over the page: your page's popovers and dialogs can't cover a ke
   }}
 />
 
+## Keep the pages
+
+By default, going to another tab is a SvelteKit navigation: the page you leave is unmounted, and its `load` runs again when you come back. With `retain`, every tab of your app keeps its page, in the window's own web view:
+
+```svelte src/routes/+layout.svelte
+<WindowTabs page={children} newTab="/" retain={{ max: 10 }}>
+	{#snippet layout({ bar, content })}
+		<header class="titlebar">{@render bar()}</header>
+		<Sidebar />
+		<main>{@render content()}</main>
+	{/snippet}
+</WindowTabs>
+```
+
+Back on a tab, no `load` runs and nothing is mounted again. Its elements are the same ones, with their `$state`, what was typed and selected, and where the page and its containers were scrolled. The address, `page`, the window's title and the history follow the tab.
+
+What's kept is the tab, not the route: two tabs at one address are two pages. A link followed in a tab replaces that tab's page, as usual. Your layout is mounted once, and every page reads the contexts it provides.
+
+| | Default | `retain` | `keepAlive` |
+| --- | --- | --- | --- |
+| For | Every tab | Every tab | The routes you list |
+| Back on the tab | Loads and mounts again | The page as it was | The page as it was |
+| Runs in | The window's web view | The window's web view | A web view of its own, about 40 MB and your app again |
+| While hidden | Unmounted | Its effects are paused, its timers run | Keeps running |
+| Your layout's contexts, dialogs over it | Yes | Yes | No |
+
+The three work together: a `keepAlive` route and another site keep a web view of their own beside retained tabs.
+
+- **Memory.** Without `max`, every page stays until its tab closes. Beyond `max`, the least recently shown page is destroyed, never one on screen. Its tab stays, and loads again when shown, scrolled where it was.
+- **Closing a tab** destroys its page: `onDestroy` and the effects' cleanups run. So does unmounting `<WindowTabs>`, for all of them. If your app has accounts, wrap it in `{#key account.id}`: nothing goes from one to the other.
+- **`invalidate`, `invalidateAll`, `refreshAll`** run for every page on screen, and mark the hidden ones. One of those shows at once as it was when you come back, then refreshes in place.
+- **At the next launch**, and in a window a tab is moved to, a page loads when its tab is first shown.
+
+### In a page: its own tab
+
+Several pages are in the window at once, so `page` can't be the window's for all of them. In a `.svelte` file, `page` and `navigating` from `$app/state` are those of the tab the component is in, whatever the import is called, and also in a component from `node_modules`. In your layout, they are those of the tab in focus. You have nothing to change.
+
+`goto()`, `pushState()`, `replaceState()` and `applyAction()` imported in a `.svelte` file act on that component's tab, also after an `await` and whichever tab is in front by then. Once the tab is closed, they do nothing. `beforeNavigate`, `onNavigate` and `afterNavigate` hear their own tab only. In the layout, they hear the tab in focus, and `afterNavigate` runs when another tab comes in front.
+
+In a `.ts` or `.svelte.ts` module, nothing says which component is asking after an `await` or in a timer. There, the tab is the one of the component being set up or updated, or of the event being handled, else the tab in focus. To be sure, ask first and keep the answer:
+
+```ts src/lib/save.ts
+import { currentTab } from 'kitop/tabs';
+
+export async function save(invoice: Invoice) {
+	const tab = currentTab(); // before the first await
+	const { id } = await send(invoice);
+	await tab.goto(`/invoices/${id}`); // that tab, wherever the focus is now
+}
+```
+
+`useTab()` gives the same thing in a component's setup:
+
+| | |
+| --- | --- |
+| `tab.shown` | On screen. Reactive |
+| `tab.focused` | On screen and in the pane in focus. Reactive |
+| `tab.page`, `tab.navigating` | `$app/state`'s, of this tab |
+| `tab.goto()` | SvelteKit's, for this tab |
+| `tab.id` | Its id in `api.items` |
+
+Without `retain`, and in your layout, `useTab()` is the window's page: `shown` and `focused` are `true`.
+
+### A hidden page
+
+Svelte pauses the effects of a hidden page, and what changes meanwhile is drawn when it comes back. kitop also takes out of the way what a page has outside of its own elements: its title, its styles in `<head>`, what it moved to `<body>` (a popover, a toast), its modal dialogs, its `id`s. They come back with it. A `keydown`, `copy` or `paste` listener a page puts on `window` or `document` only hears the tab in focus, so a shortcut acts in one page.
+
+The rest is yours, since it runs outside of Svelte:
+
+- **Timers, sockets, observers, other `<svelte:window>` listeners** go on. Tie them to `shown`:
+
+  ```svelte
+  <script lang="ts">
+  	import { useTab } from 'kitop/tabs';
+
+  	const tab = useTab();
+  	$effect(() => {
+  		if (!tab.shown) return;
+  		const timer = setInterval(refresh, 5000);
+  		return () => clearInterval(timer);
+  	});
+  </script>
+  ```
+
+- **What a page gives your layout** (a header, actions, through a context) stays there when another tab is in front. Give it while `tab.focused`, and take it back in the effect's cleanup. This also avoids your layout reading a `$derived` of a hidden page: Svelte doesn't compute it then, and it can stay out of date after the page is back.
+- **Media** keeps playing. Pause it when `shown` turns false, if that's what your app wants.
+- **What a library changes on `<html>` or `<body>`** (a scroll lock) isn't undone when the tab changes.
+
+### With `split`
+
+With both, the panes show these pages, in the `content` of your one layout: the sidebar isn't drawn again, and it keeps the window's full height.
+
+```svelte src/routes/+layout.svelte
+<WindowTabs page={children} newTab="/" split retain>
+	{#snippet layout({ content })}
+		<div class="shell">
+			<Sidebar />
+			{@render content({ class: 'panes', bar: { class: 'pane-bar', label: 'Open pages' } })}
+		</div>
+	{/snippet}
+</WindowTabs>
+```
+
+The user splits, drags and resizes as [below](#split-panes), with the same `api.panes`, attributes and variables. What differs from a web view per tab:
+
+- Your layout is mounted once. Its menus and dialogs go over every pane, and every page reads its contexts.
+- A tab moved to another pane keeps its elements: nothing is mounted again.
+- The window follows the pane in focus: its address, title and history are those of its active tab. A press or the keyboard's focus in a pane puts it in focus before its link goes anywhere. Changing panes loads nothing.
+- Your app's modules are shared by all the pages, where each web view has its own.
+- `embedded` is only for `keepAlive` tabs and popovers. The pages are in your layout.
+
+Each pane is a size container named `kitop-pane`. In a page, `position: fixed` and `z-index` stay inside its pane. What a page moves to `<body>`, and a modal `<dialog>`, cover the window.
+
+Media queries, `100vh`, `innerWidth` and `matchMedia` are about the window, not the pane. In a page that can be in a pane:
+
+| Instead of | Write |
+| --- | --- |
+| `@media (max-width: 600px)` | `@container kitop-pane (max-width: 600px)` |
+| `md:flex` (Tailwind) | `@3xl:flex`, also 48rem |
+| `100vw`, `100vh` | `100cqw`, and `height: 100%` on the page's root |
+| `matchMedia`, `innerWidth` | A `ResizeObserver`, or `bind:clientWidth` |
+
+### Limits of `retain`
+
+- Two pages on screen can have the same `id`, when both panes show one route. Labels and `#fragment` links find the one in their own page. For what you look up yourself, use `$props.id()`, and give radio groups outside of a `<form>` distinct names.
+- All the pages share the window's process: a page that blocks its thread blocks them all. Give a heavy one a `keepAlive` view.
+- An error in a page shows its nearest `+error.svelte` in its own tab. Above the layout that has `<WindowTabs>`, it takes the whole window.
+- A `<form method="POST">` without `use:enhance` loads the whole window again, as does `location.reload()`. The other tabs then load when shown. What `snapshot()` saved doesn't survive that.
+- One remote `form()` used in two tabs is one form. Use `form.for(id)` to tell them apart.
+- In dev, editing the layout that has `<WindowTabs>` mounts it again: only the page in front is kept.
+- `retain` gives each tab a SvelteKit router of its own, made from SvelteKit's client when your app builds. If a new SvelteKit changes the parts it relies on, the build says that `retain` is off and tabs load their page again, in one bar if you asked for `split`. Tested from `vite dev` and built, with SvelteKit 3.1.0, 3.1.1 and 3.5.3, and Svelte 5.57.2, 5.57.3 and 5.63.0.
+
 ## Split panes
 
-`split` turns the window's tabs into panes, each with its own bar. The user drags a tab to a side of a pane to split it, and the window shows several pages side by side. Every tab runs in its own web view, in its own process on macOS and Linux. On Windows they share one WebView2 environment, which may run several of them in one renderer process, so a page that hangs can take others along:
+`split` turns the window's tabs into panes, each with its own bar. The user drags a tab to a side of a pane to split it, and the window shows several pages side by side. This section is about `split` alone. [With `retain`](#with-split), the panes show the pages of the window instead, under one layout.
+
+Every tab runs in its own web view, in its own process on macOS and Linux. On Windows they share one WebView2 environment, which may run several of them in one renderer process, so a page that hangs can take others along:
 
 ```svelte src/routes/+layout.svelte
 <script lang="ts">

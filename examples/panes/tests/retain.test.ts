@@ -1,0 +1,479 @@
+// <WindowTabs retain split>: the tabs' pages kept in the window, in one web view, under one layout. The app
+// built with VITE_PANES_RETAIN=1, or under `vite dev` with RETAIN_DEV=1.
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { launch, type AppHandle } from 'kitop/test';
+
+let app: AppHandle;
+const dev = process.env.RETAIN_DEV === '1';
+const start = async () => {
+	app = await launch({ ...(dev && { dev: true }), env: { VITE_PANES_RETAIN: '1' } });
+	await app.waitFor(() => !!(globalThis as any).__tabs?.retained?.ready && !!(globalThis as any).__tabs?.window, { timeout: 60_000 });
+};
+const until = async (check: () => Promise<boolean>, what: string, ms = 8000) => {
+	const end = Date.now() + ms;
+	while (Date.now() < end) {
+		if (await check().catch(() => false)) return;
+		await Bun.sleep(20);
+	}
+	throw new Error(`timed out: ${what}`);
+};
+/** In a tab's page: `el` is its panel. */
+const inTab = <T>(id: string, code: string) => app.eval<T>(`((el) => ${code})(document.getElementById('app-panel-${id}'))`);
+const text = (id: string, selector: string) => inTab<string | null>(id, `el?.querySelector('${selector}')?.textContent ?? null`);
+const click = (id: string, selector: string) => inTab(id, `(el.querySelector('${selector}').click(), true)`);
+const open = async (path: string, opts: Record<string, unknown> = {}) => {
+	const id = await app.eval<string>(`window.__tabs.open(${JSON.stringify(path)}, ${JSON.stringify({ reuse: false, ...opts })}).id`);
+	if (opts.background) return id;
+	await until(async () => (await text(id, 'h1')) !== null && (await shown()).includes(id), `${path} shown`);
+	return id;
+};
+const activate = async (id: string) => {
+	await app.eval(`(window.__tabs.activate('${id}'), true)`);
+	await until(async () => (await shown()).includes(id), 'shown');
+};
+const shown = () => app.eval<string[]>(`[...document.querySelectorAll('[data-sd-retained]:not([hidden])')].map((e) => e.id.replace('app-panel-', ''))`);
+const panes = () => app.eval<{ id: string; tabs: string[]; active: string; focused: boolean }[]>(`window.__tabs.panes.panes.map((p) => ({ id: p.id, tabs: [...p.tabs], active: p.active, focused: p.id === window.__tabs.panes.focusedId }))`);
+const at = () => app.eval<string>('location.pathname + location.search');
+const state = (id: string) => text(id, '.state').then((s) => s?.split(' '));
+const kept = <T>(key: string) => app.eval<T>(`window.__kept.${key}`);
+const requests = () => app.eval<number>(`performance.getEntriesByType('resource').filter((e) => e.name.includes('__data.json')).length`);
+const reset = async () => {
+	await app.eval(`(performance.setResourceTimingBufferSize(100000), window.__tabs.open('/', { reuse: false }), window.__tabs.closeOthers(window.__tabs.activeId), true)`);
+	await until(async () => (await panes()).length === 1 && (await shown()).length === 1 && (await at()) === '/', 'one tab');
+	await app.eval(`(window.__kept = Object.assign(window.__kept ?? {}, { mounted: [], destroyed: [], beats: [], shown: [], navigations: [], cancel: '' }), true)`);
+};
+
+beforeAll(start, 90_000);
+afterAll(() => app?.close(), 20_000);
+// WebKit refuses a page's 101st history call in 10 seconds: each test starts with room for its own.
+beforeEach(async () => {
+	await until(
+		() =>
+			app.eval<boolean>(`(() => {
+				const g = globalThis;
+				if (!g.__historyCalls) {
+					g.__historyCalls = [];
+					for (const m of ['pushState', 'replaceState']) {
+						const call = History.prototype[m];
+						History.prototype[m] = function (...args) { g.__historyCalls.push(Date.now()); return call.apply(this, args); };
+					}
+				}
+				g.__historyCalls = g.__historyCalls.filter((t) => Date.now() - t < 10000);
+				return g.__historyCalls.length <= 60;
+			})()`),
+		'room in the history limit',
+		11_000,
+	);
+	await reset();
+}, 30_000);
+
+describe('a tab and back', () => {
+	test('nothing loads, nothing is mounted again: the same elements, what was typed, counted and scrolled', async () => {
+		const layouts = await app.eval<number>('window.__layouts');
+		const a = await open('/kept/a?q=1');
+		await inTab(a, `(window.__a = el.querySelector('.text'), window.__a.value = 'typed', el.querySelector('.count').click(), el.querySelector('.count').click(), el.querySelector('.box').scrollTop = 321, el.scrollTop = 200, true)`);
+		await Bun.sleep(100);
+		await inTab(a, `(window.__a.focus({ preventScroll: true }), window.__a.setSelectionRange(1, 3), true)`);
+		const b = await open('/kept/b');
+		expect(await at()).toBe('/kept/b');
+		const before = await requests();
+		await activate(a);
+		await Bun.sleep(100);
+		expect(await inTab(a, `({ same: el.querySelector('.text') === window.__a, typed: window.__a.value, selection: [window.__a.selectionStart, window.__a.selectionEnd], focused: document.activeElement === window.__a, count: el.querySelector('.count').textContent, box: el.querySelector('.box').scrollTop, page: el.scrollTop, loads: el.querySelector('.loads').textContent })`)).toMatchObject({ same: true, typed: 'typed', selection: [1, 3], focused: true, count: '2', box: 321, page: 200 });
+		expect(await requests()).toBe(before);
+		expect(await kept('mounted')).toEqual(['a', 'b']);
+		expect(await app.eval('window.__layouts')).toBe(layouts);
+		// The window's address, `page`, title and sidebar are its.
+		expect([await at(), await app.eval('window.__pageUrl()'), await app.eval('document.title')]).toEqual(['/kept/a?q=1', '/kept/a', 'Kept a']);
+		expect(await text(b, '.state')).toStartWith('/kept/b b b b');
+	});
+
+	test('two tabs at one address are two pages; one navigates, the other stays', async () => {
+		const a = await open('/kept/same');
+		await click(a, '.count');
+		const b = await open('/kept/same');
+		expect([await text(a, '.count'), await text(b, '.count')]).toEqual(['1', '0']);
+		await click(b, '.next');
+		await until(async () => (await text(b, 'h1')) === 'same-next', 'the link');
+		expect([(await state(a))![0], (await state(b))![0], await at()]).toEqual(['/kept/same', '/kept/same-next', '/kept/same-next']);
+		expect(await text(a, '.navigations')).toBe('1');
+	});
+
+	test("hidden: the page doesn't see the address of the tab on screen, its effects wait, its keys and its styles are off", async () => {
+		const a = await open('/kept/a');
+		const b = await open('/kept/b');
+		expect(await inTab(a, `[el.hidden, el.querySelector('.state').textContent.split(' ')[0], el.querySelector('.address').textContent, el.querySelector('.module').textContent]`)).toEqual([true, '/kept/a', '/kept/a', '/kept/a']);
+		await app.eval(`(window.__kept.beats = [], window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k' })), window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k' })), true)`);
+		await until(async () => (await text(b, '.keys')) === '2', 'its keys');
+		expect(await inTab(a, `el.querySelector('.keys').textContent`)).toBe('0');
+		expect(await kept('shown')).toContain('a false false');
+		expect(await app.eval(`[...document.querySelectorAll('style[data-kept]')].map((s) => s.dataset.kept + ' ' + s.media)`)).toEqual(['a not all', 'b ']);
+		// What it moved to <body> is out of the way, and its ids don't answer for the page on screen.
+		expect(await app.eval(`[getComputedStyle(document.querySelector('.moved-a')).display, getComputedStyle(document.querySelector('.moved-b')).display !== 'none', document.querySelectorAll('#field').length]`)).toEqual(['none', true, 1]);
+		await activate(a);
+		await Bun.sleep(50);
+		expect(await app.eval(`[getComputedStyle(document.querySelector('.moved-a')).display !== 'none', document.querySelector('style[data-kept=a]').hasAttribute('media'), document.querySelectorAll('#field').length]`)).toEqual([true, false, 1]);
+		expect(await inTab(a, `el.querySelector('#field') === el.querySelector('.text')`)).toBe(true);
+	});
+
+	test("a modal dialog goes and comes back with its tab, and its page hears nothing of it", async () => {
+		const a = await open('/kept/a');
+		await click(a, '.open');
+		const b = await open('/kept/b');
+		// Not inert: the dialog no longer holds the window.
+		expect(await app.eval(`document.querySelectorAll(':modal').length`)).toBe(0);
+		await inTab(b, `(el.querySelector('.text').focus(), true)`);
+		expect(await inTab(b, `document.activeElement === el.querySelector('.text')`)).toBe(true);
+		await activate(a);
+		await Bun.sleep(150);
+		expect(await inTab(a, `[el.querySelector('dialog').matches(':modal'), el.querySelector('.closed').textContent]`)).toEqual([true, '0']);
+		await inTab(a, `(el.querySelector('dialog').close(), true)`);
+		await until(async () => (await text(a, '.closed')) === '1', 'its own close');
+	});
+
+	test('a link in what a page moved to <body> moves its tab', async () => {
+		const a = await open('/kept/a');
+		await app.eval(`(document.querySelector('.moved-a a').click(), true)`);
+		await until(async () => (await text(a, 'h1')) === 'a-moved', 'the link');
+	});
+
+	test('the context the layout gives is read by every page, with its latest data', async () => {
+		const a = await open('/kept/a');
+		const b = await open('/kept/b');
+		const load = Number((await text(b, '.greeting'))!.split(' ').at(-1));
+		await app.eval(`window.__invalidateAll().then(() => true)`);
+		await until(async () => (await text(b, '.greeting')) === `Hello from the layout, load ${load + 1}`, 'the layout loaded once');
+		await activate(a);
+		await Bun.sleep(300);
+		expect(await text(a, '.greeting')).toBe(`Hello from the layout, load ${load + 1}`);
+	});
+
+	test('invalidated while hidden: back at once as it was, then its data is new, without being mounted again', async () => {
+		const a = await open('/kept/a');
+		const first = Number(await text(a, '.loads'));
+		await inTab(a, `(el.querySelector('.text').value = 'mine', true)`);
+		const b = await open('/kept/b');
+		const other = Number(await text(b, '.loads'));
+		await app.eval(`window.__invalidate('kept:data').then(() => true)`);
+		expect([Number(await text(a, '.loads')), Number(await text(b, '.loads'))]).toEqual([first, other + 1]);
+		await activate(a);
+		await until(async () => Number(await text(a, '.loads')) === first + 1, 'its data');
+		expect(await inTab(a, `el.querySelector('.text').value`)).toBe('mine');
+		expect(await kept('mounted')).toEqual(['a', 'b']);
+		expect(await text(b, '.loads')).toBe(String(other + 1));
+	});
+
+	test('closed, a page is gone for good', async () => {
+		const a = await open('/kept/a');
+		const b = await open('/kept/b');
+		await app.eval(`(window.__tabs.close('${a}'), true)`);
+		await until(async () => (await kept<string[]>('destroyed')).includes('a'), 'destroyed');
+		expect(await app.eval(`[!!document.getElementById('app-panel-${a}'), !!document.querySelector('.moved-a'), !!document.querySelector('style[data-kept=a]')]`)).toEqual([false, false, false]);
+		await app.eval(`(window.__tabs.close('${b}'), true)`);
+		await until(async () => (await kept<string[]>('destroyed')).includes('b'), 'destroyed too');
+		// ⇧⌘T: the tab, its page loaded again.
+		const back = await app.eval<string>(`window.__tabs.reopen().id`);
+		await until(async () => (await text(back, 'h1')) === 'b', 'reopened');
+	});
+
+	test('another account: every page kept for the one before is destroyed', async () => {
+		await open('/kept/a');
+		await open('/kept/b');
+		await app.eval(`(window.__old = window.__tabs, window.__setAccount('bob' + Date.now()), true)`);
+		await until(async () => (await kept<string[]>('destroyed')).sort().join() === 'a,b', 'both destroyed');
+		await app.waitFor(() => (globalThis as any).__tabs !== (globalThis as any).__old && !!(globalThis as any).__tabs?.retained?.ready);
+		expect(await app.eval(`document.querySelectorAll('[data-sd-retained]').length`)).toBe(1);
+		const c = await open('/kept/c');
+		expect((await state(c))![0]).toBe('/kept/c');
+	});
+});
+
+describe('the history', () => {
+	test('Back and Forward: in a tab, and from a tab to another', async () => {
+		const a = await open('/kept/a');
+		await click(a, '.next');
+		await until(async () => (await text(a, 'h1')) === 'a-next', 'the link');
+		const b = await open('/kept/b');
+		await click(b, '.count');
+		const before = await requests();
+		await app.eval('(history.back(), true)');
+		await until(async () => (await at()) === '/kept/a-next' && (await shown())[0] === a, 'Back to the other tab');
+		expect(await requests()).toBe(before);
+		await app.eval('(history.back(), true)');
+		await until(async () => (await text(a, 'h1')) === 'a' && (await at()) === '/kept/a', 'Back in it');
+		await app.eval('(history.go(2), true)');
+		await until(async () => (await at()) === '/kept/b' && (await shown())[0] === b, 'Forward, two at once');
+		expect(await text(b, '.count')).toBe('1');
+	});
+
+	test("goto()'s options: a state, shallow; a redirect; an error", async () => {
+		const a = await open('/kept/a');
+		await click(a, '.count');
+		await click(a, '.note');
+		await until(async () => (await state(a))!.at(-1) === 'noted', 'the state');
+		const b = await open('/kept/moved');
+		expect([await text(b, 'h1'), await at()]).toEqual(['arrived', '/kept/arrived']);
+		await app.eval('(history.back(), true)');
+		await until(async () => (await shown())[0] === a, 'back');
+		expect([(await state(a))!.at(-1), await text(a, '.count')]).toEqual(['noted', '1']);
+		await app.eval('(history.back(), true)');
+		await until(async () => (await state(a))!.at(-1) === '-', 'its state gone');
+		expect(await text(a, '.count')).toBe('1');
+		// The error is in its tab; the others are as they were.
+		const c = await open('/kept/broken');
+		expect(await text(c, 'h1')).toBe('500');
+		expect(await app.eval(`document.querySelectorAll('nav.sidebar').length`)).toBe(1);
+		await activate(a);
+		expect(await text(a, '.count')).toBe('1');
+	});
+
+	test('tabs clicked one after the other while they load: the last one wins, the others are ready behind', async () => {
+		const ids = await app.eval<string[]>(`['x', 'y', 'z'].map((n, i) => window.__tabs.open('/kept/' + n + '?wait=' + (400 - i * 100), { reuse: false }).id)`);
+		await until(async () => (await shown())[0] === ids[2] && (await text(ids[2]!, 'h1')) === 'z', 'the last one');
+		await Bun.sleep(500);
+		expect([await shown(), await at()]).toEqual([[ids[2]!], '/kept/z?wait=200']);
+		expect([await text(ids[0]!, 'h1'), await text(ids[1]!, 'h1')]).toEqual(['x', 'y']);
+		// A tab left in the middle of a navigation: it goes on, and the window doesn't move.
+		await app.eval(`(document.getElementById('app-panel-${ids[2]}').querySelector('.next').click(), true)`);
+		await activate(ids[0]!);
+		await until(() => app.eval(`window.__tabs.get('${ids[2]}').path === '/kept/z-next'`), 'it arrived');
+		expect([await shown(), (await at()).split('?')[0]]).toEqual([[ids[0]!], '/kept/x']);
+		await activate(ids[2]!);
+		expect([await text(ids[2]!, 'h1'), await at()]).toEqual(['z-next', '/kept/z-next']);
+	});
+});
+
+test('beforeNavigate, onNavigate, afterNavigate: the page of the tab that navigates, no other; all of them before the window goes', async () => {
+	const a = await open('/kept/a');
+	const b = await open('/kept/b');
+	await activate(a);
+	await activate(b);
+	await app.eval(`(window.__kept.navigations = [], true)`);
+	await click(b, '.next');
+	await until(async () => (await text(b, 'h1')) === 'b-next', 'the link');
+	expect(await kept('navigations')).toEqual(['b before link', 'b on link', 'b-next after link']);
+	// The page says no: the tab stays, and its address.
+	await app.eval(`(window.__kept.cancel = 'b-next', true)`);
+	await click(b, '.next');
+	await Bun.sleep(200);
+	expect([await text(b, 'h1'), await at()]).toEqual(['b-next', '/kept/b-next']);
+	// A hidden page can hold the window too, as a browser's background tab does.
+	await app.eval(`(window.__kept.cancel = 'a', window.__kept.navigations = [], true)`);
+	expect(await app.eval(`window.dispatchEvent(new Event('beforeunload', { cancelable: true }))`)).toBe(false);
+	expect((await kept<string[]>('navigations')).sort()).toEqual(['a before leave', 'b-next before leave']);
+});
+
+describe('panes', () => {
+	const two = async () => {
+		const a = await open('/kept/a');
+		const b = await open('/kept/b', { split: 'right' });
+		await until(async () => (await shown()).length === 2, 'both');
+		return [a, b] as const;
+	};
+	const box = (id: string) => inTab<{ x: number; y: number; width: number; height: number }>(id, `(({ x, y, width, height }) => ({ x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }))(el.getBoundingClientRect())`);
+	/** A tab dragged with the pointer, from its bar to a point of the window. */
+	const drag = (tab: string, x: number, y: number) =>
+		app.eval(`(() => {
+			const el = document.getElementById('app-tab-${tab}');
+			const r = el.getBoundingClientRect();
+			const at = (type, x, y, buttons = 1) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 9, button: 0, buttons, clientX: x, clientY: y, screenX: x, screenY: y }));
+			at('pointerdown', r.left + 10, r.top + 10);
+			at('pointermove', r.left + 30, r.top + 30);
+			at('pointermove', ${x}, ${y});
+			window.__drop = JSON.stringify(window.__tabs.panes.drop);
+			at('pointerup', ${x}, ${y}, 0);
+			return true;
+		})()`);
+
+	test('split, resized, the focus changed, closed: the layout and the pages are never made again, nothing loads', async () => {
+		const a = await open('/kept/a');
+		const b = await open('/kept/b');
+		await inTab(a, `(window.__a = el.querySelector('.text'), window.__a.value = 'typed', true)`);
+		await inTab(b, `(window.__b = el.querySelector('.text'), window.__b.value = 'too', el.querySelector('.box').scrollTop = 222, true)`);
+		await Bun.sleep(50);
+		const [layouts, before] = [await app.eval('window.__layouts'), await requests()];
+		const first = await box(b);
+		await drag(b, first.x + first.width - 40, first.y + first.height / 2);
+		await until(async () => (await panes()).length === 2 && (await shown()).length === 2, 'two panes');
+		await until(async () => (await box(a)).x + (await box(a)).width < (await box(b)).x, 'side by side');
+		const wide = (await box(a)).width;
+		await app.eval(`(() => { const p = window.__tabs.panes; p.resizeTo(p.root.id, 0, 0.3); return true; })()`);
+		await until(async () => (await box(a)).width < wide - 50, 'resized');
+		// @container: the page answers to its pane.
+		expect(await inTab(a, `getComputedStyle(el.querySelector('h1')).fontSize`)).toBe('11px');
+		await app.eval(`(window.__tabs.focusPane(1), window.__tabs.focusPane(1), true)`);
+		// B's tab to the other pane's bar.
+		const bar = await app.eval<{ x: number; y: number }>(`(() => { const r = document.getElementById('app-tab-${a}').getBoundingClientRect(); return { x: r.right + 5, y: r.top + 5 }; })()`);
+		await drag(b, bar.x, bar.y);
+		await until(async () => (await panes()).length === 1 && (await shown()).join() === b, 'one pane');
+		expect(await app.eval(`[window.__a.isConnected, window.__a.value, window.__b.isConnected, window.__b.value, document.getElementById('app-panel-${b}').querySelector('.box').scrollTop]`)).toEqual([true, 'typed', true, 'too', 222]);
+		expect([await app.eval('window.__layouts'), await requests()]).toEqual([layouts, before]);
+		expect(await kept('mounted')).toEqual(['a', 'b']);
+		expect(await kept('destroyed')).toEqual([]);
+	});
+
+	test('one route in two panes: each its url, params, data and form, also once one has navigated', async () => {
+		const [a, b] = await two();
+		expect([await state(a), await state(b)]).toEqual([
+			['/kept/a', 'a', 'a', 'a', '/kept/[id]', '-', '-', '-'],
+			['/kept/b', 'b', 'b', 'b', '/kept/[id]', '-', '-', '-'],
+		]);
+		await click(a, '.send');
+		await until(async () => (await state(a))![5] === 'a', 'its form');
+		expect((await text(a, '.state'))!.split(' ').slice(5).join(' ')).toBe('a from a -');
+		expect((await state(b))![5]).toBe('-');
+		// The same ids twice in the window: a label is for the field of its own page.
+		for (const id of [b, a, b]) {
+			await click(id, 'label');
+			expect(await inTab(id, `document.activeElement === el.querySelector('.text')`)).toBe(true);
+		}
+		await click(b, '.next');
+		await until(async () => (await text(b, 'h1')) === 'b-next', 'the link');
+		expect([(await state(a))![0], (await state(b))![0], (await state(a))![5]]).toEqual(['/kept/a', '/kept/b-next', 'a']);
+	});
+
+	test('a link, goto() and Back move the pane they are for', async () => {
+		const [a, b] = await two();
+		// Pressed in the pane without the focus: it has it before its link goes.
+		await inTab(a, `(el.querySelector('.next').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), true)`);
+		expect((await panes()).find((p) => p.focused)!.active).toBe(a);
+		expect(await at()).toBe('/kept/a');
+		await click(a, '.next');
+		await until(async () => (await text(a, 'h1')) === 'a-next', 'the link');
+		expect([(await state(b))![0], await at()]).toEqual(['/kept/b', '/kept/a-next']);
+		await app.eval('(history.back(), true)');
+		await until(async () => (await text(a, 'h1')) === 'a', 'Back');
+		expect((await state(b))![0]).toBe('/kept/b');
+		// Asked in A, the focus in B by the time it goes.
+		await click(a, '.late');
+		await app.eval(`(window.__tabs.focus('${(await panes()).find((p) => p.active === b)!.id}'), true)`);
+		await until(async () => (await text(a, 'h1')) === 'a-late', 'the late goto()');
+		expect([(await state(b))![0], await at()]).toEqual(['/kept/b', '/kept/b']);
+		// The sidebar's link: the pane in focus.
+		await app.eval(`(document.querySelector('nav.sidebar a[href="/threads/2"]').click(), true)`);
+		await until(async () => (await at()) === '/threads/2', 'the sidebar');
+		expect((await state(a))![0]).toBe('/kept/a-late');
+		expect(await app.eval(`window.__tabs.get('${b}').path`)).toBe('/threads/2');
+	});
+
+	test('the focus from a pane to another: no load, and its keys', async () => {
+		const [a, b] = await two();
+		const before = await requests();
+		await inTab(a, `(el.querySelector('.text').focus(), true)`);
+		await until(async () => (await at()) === '/kept/a', 'the address follows');
+		await app.eval(`(document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true })), true)`);
+		await until(async () => (await text(a, '.keys')) === '1', 'its keys');
+		expect(await text(b, '.keys')).toBe('0');
+		expect([await text(a, '.tab'), await text(b, '.tab')]).toEqual(['true true', 'true false']);
+		expect([await requests(), await app.eval('document.title')]).toEqual([before, 'Kept a']);
+		// Two fields with one id: a label is for its own.
+		await inTab(b, `(el.querySelector('label').click(), true)`);
+		expect(await inTab(b, `document.activeElement === el.querySelector('.text')`)).toBe(true);
+	});
+
+	test('refreshAll(): every page on screen too, `page.state` kept', async () => {
+		const a = await open('/kept/a');
+		const b = await open('/kept/b', { split: 'right' });
+		await click(b, '.note');
+		await until(async () => (await state(b))?.[7] === 'noted', 'its state');
+		const loads = async () => [Number(await text(a, '.loads')), Number(await text(b, '.loads'))];
+		const [one, two] = await loads();
+		await app.eval(`window.__refreshAll()`);
+		await until(async () => (await loads()).join() === [one! + 1, two! + 1].join(), 'both again');
+		expect((await state(b))?.[7]).toBe('noted');
+	});
+
+	test('invalidateAll(): every page on screen, the layout once', async () => {
+		const [a, b] = await two();
+		const [la, lb] = [Number(await text(a, '.loads')), Number(await text(b, '.loads'))];
+		const layout = Number((await text(b, '.greeting'))!.split(' ').at(-1));
+		await app.eval(`window.__invalidateAll().then(() => true)`);
+		expect([Number(await text(a, '.loads')), Number(await text(b, '.loads'))]).toEqual([la + 1, lb + 1]);
+		expect([await text(a, '.greeting'), await text(b, '.greeting')]).toEqual(Array(2).fill(`Hello from the layout, load ${layout + 1}`));
+	});
+
+	test("the layout's menu is over the panes; a page's fixed and z-index stay in its pane; a modal dialog is over them all", async () => {
+		const [a, b] = await two();
+		const over = await app.eval(`(() => {
+			const menu = document.querySelector('.menu');
+			menu.open = true;
+			const r = menu.querySelector('p').getBoundingClientRect();
+			const panel = document.getElementById('app-panel-${a}').getBoundingClientRect();
+			const x = Math.max(r.left, panel.left) + 5;
+			const top = document.elementFromPoint(x, r.top + r.height / 2);
+			const result = [x < r.right && x > panel.left, menu.contains(top)];
+			menu.open = false;
+			return result;
+		})()`);
+		expect(over).toEqual([true, true]);
+		const [fixed, pane] = [await inTab<number>(a, `el.querySelector('.fixed').getBoundingClientRect().right`), await box(a)];
+		expect(Math.abs(fixed - (pane.x + pane.width))).toBeLessThan(20);
+		await click(b, '.open');
+		expect(await app.eval(`(() => { const r = document.getElementById('app-panel-${a}').getBoundingClientRect(); return document.elementFromPoint(r.x + 20, r.y + 20)?.tagName; })()`)).toBe('DIALOG');
+		await inTab(b, `(el.querySelector('dialog').close(), true)`);
+	});
+
+	test('in a module: the tab in focus, or the one asked before a wait', async () => {
+		const [a, b] = await two();
+		expect(await app.eval('window.__module.pathInModule()')).toBe('/kept/b');
+		await inTab(a, `(el.querySelector('.text').focus(), void window.__module.laterInModule('/kept/later'), true)`);
+		await inTab(b, `(el.querySelector('.text').focus(), true)`);
+		await until(async () => (await text(a, 'h1')) === 'later', 'the tab it was asked in');
+		expect([(await state(b))![0], await at()]).toEqual(['/kept/b', '/kept/b']);
+	});
+
+	test('a keepAlive route has its own web view beside them, and they keep their pages', async () => {
+		const [a] = await two();
+		await click(a, '.count');
+		const live = await app.eval<string>(`window.__tabs.open('/live').id`);
+		await until(async () => (await at()) === '/live' && (await shown()).length === 1, 'its view', 15_000);
+		expect(await app.platform<boolean>('view', 'isVisible', { id: `app-${live}` }).catch(() => true)).toBe(true);
+		await activate(a);
+		expect([await text(a, '.count'), await at()]).toEqual(['1', '/kept/a']);
+		await app.eval(`(window.__tabs.close('${live}'), true)`);
+	}, 30_000);
+
+	test("the last tab of a pane closed: the other has the room, its page as it was", async () => {
+		const [a, b] = await two();
+		await inTab(a, `(el.querySelector('.text').value = 'typed', true)`);
+		await app.eval(`(window.__tabs.close('${b}'), true)`);
+		await until(async () => (await panes()).length === 1 && (await shown()).join() === a, 'one pane');
+		expect([await inTab(a, `el.querySelector('.text').value`), await at()]).toEqual(['typed', '/kept/a']);
+	});
+});
+
+test('the window reloaded: its tabs, the one in front loaded; Back goes on through them', async () => {
+	const a = await open('/kept/a');
+	const b = await open('/kept/b');
+	await click(b, '.next');
+	await until(async () => (await text(b, 'h1')) === 'b-next', 'the link');
+	await Bun.sleep(700); // saved
+	await app.eval(`(window.__before = true, setTimeout(() => location.reload(), 10), true)`);
+	await until(() => app.eval<boolean>(`!window.__before && !!window.__tabs?.retained?.ready && !!window.__tabs.window`), 'loaded again', 20_000);
+	await until(async () => (await shown()).join() === b && (await text(b, 'h1')) === 'b-next', 'its tab');
+	expect((await panes())[0]!.tabs).toContain(a);
+	expect(await app.eval(`document.getElementById('app-panel-${a}') === null`)).toBe(true);
+	await app.eval(`(history.back(), true)`);
+	await until(async () => (await at()) === '/kept/b' && (await text(b, 'h1')) === 'b', 'Back in the tab');
+	await app.eval(`(history.back(), true)`);
+	await until(async () => (await at()) === '/kept/a' && (await shown()).join() === a && (await text(a, 'h1')) === 'a', 'Back to the tab before');
+	await app.eval(`(history.go(2), true)`);
+	await until(async () => (await at()) === '/kept/b-next' && (await text(b, 'h1')) === 'b-next', 'and forward');
+}, 60_000);
+
+test('at the next launch: the panes and their tabs, the pages on screen loaded, the others when shown', async () => {
+	const a = await open('/kept/a');
+	const hidden = await open('/kept/hidden');
+	await activate(a);
+	const b = await open('/kept/b', { split: 'right' });
+	await until(async () => (await shown()).length === 2, 'both');
+	await Bun.sleep(700); // saved
+	await app.close();
+	await start();
+	await until(async () => (await shown()).length === 2 && (await text(a, 'h1')) === 'a' && (await text(b, 'h1')) === 'b', 'both back', 20_000);
+	expect((await panes()).map((p) => p.tabs)).toEqual([[a, hidden], [b]].map((ids) => expect.arrayContaining(ids)) as never);
+	expect(await app.eval(`!!document.getElementById('app-panel-${hidden}')`)).toBe(false);
+	expect(await at()).toBe('/kept/b');
+	await activate(hidden);
+	expect(await text(hidden, 'h1')).toBe('hidden');
+}, 120_000);

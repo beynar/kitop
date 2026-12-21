@@ -81,6 +81,8 @@ Use `desktop({ skeletons: false })` to turn off discovery, for example if your p
 
 [WindowTabs](/ui/tabs) uses the same convention. In an existing web view, the page's router handles the navigation. When a new view opens, the window draws the skeleton in that tab's panel while its first page loads. Other panes stay visible and background tabs don't take over the panel.
 
+With [`retain`](/ui/tabs#keep-the-pages), a tab's skeleton is drawn in its own place in the window's page, the first time it loads and on slow navigations inside it. Coming back to a kept page never shows one.
+
 If your `embedded` snippet supplies a header or padding, it also surrounds the new view's skeleton. During that preview, use the optional `target` for the destination instead of reading the window's current address.
 
 If a new tab is still loading after three seconds, kitop uses `view.getInfo` to decide whether to keep its skeleton visible. With a restricted bridge, allow that operation to cover longer loads. Without it, the tab falls back to its normal three-second timeout.

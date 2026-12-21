@@ -11,6 +11,8 @@
 	import { isolatedView } from './isolated.ts';
 	import Skeleton from '../navigation/Skeleton.svelte';
 	import { viewSkeletons, type Embedded } from '../navigation/pending.svelte.ts';
+	import RetainedPage from './retained/RetainedPage.svelte';
+	import { SERVER_TAB } from './retained/group.svelte.ts';
 
 	interface Props {
 		class?: string;
@@ -29,21 +31,28 @@
 	const labelled = $derived(tabs.shown ?? tabs.activeId);
 </script>
 
-<!-- The page, unless a view is on screen; not rendered at a kept-alive route (its view runs it). -->
-<div
-	id={`${tabs.id}-panel`}
-	role="tabpanel"
-	aria-labelledby={labelled ? `${tabs.id}-tab-${labelled}` : undefined}
-	data-sd-tabcontent
-	class={className}
-	hidden={!returning && (!tabs.pageShown || !!loading?.visible)}
->
-	{#if tabs.pageRendered}
-		{@render children()}
-	{:else if returning}
-		<Skeleton pending={skeletons?.page} />
-	{/if}
-</div>
+{#if tabs.retains}
+	<!-- Each tab's own page, one of them on screen. -->
+	{#each tabs.retained?.pages ?? (tabs.pageRendered ? [SERVER_TAB] : []) as tab (tab)}
+		<RetainedPage {tab} id={`${tabs.id}-panel-${tab.id}`} aria-labelledby={`${tabs.id}-tab-${tab.id}`} class={className}>{@render children()}</RetainedPage>
+	{/each}
+{:else}
+	<!-- The page, unless a view is on screen; not rendered at a kept-alive route (its view runs it). -->
+	<div
+		id={`${tabs.id}-panel`}
+		role="tabpanel"
+		aria-labelledby={labelled ? `${tabs.id}-tab-${labelled}` : undefined}
+		data-sd-tabcontent
+		class={className}
+		hidden={!returning && (!tabs.pageShown || !!loading?.visible)}
+	>
+		{#if tabs.pageRendered}
+			{@render children()}
+		{:else if returning}
+			<Skeleton pending={skeletons?.page} />
+		{/if}
+	</div>
+{/if}
 {#each isolated as t (t.id)}
 	{@const shown = t.id === tabs.shown && !loading?.visible && !returning}
 	{@const placeholder = t.id === tabs.activeId && loading?.visible}

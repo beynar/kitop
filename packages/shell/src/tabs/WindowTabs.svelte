@@ -14,7 +14,7 @@
 	In a kept-alive tab's own web view (the app again), it renders `page` alone.
 -->
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { onDestroy, type Snippet } from 'svelte';
 	import type { Embedded } from '../navigation/pending.svelte.ts';
 	import type { WindowAnimation } from '../platform/index';
 	import { TabGroup, forView, setTabs, type TabLike, type TabRender } from './tabs.svelte.ts';
@@ -22,6 +22,7 @@
 	import TabContent from './TabContent.svelte';
 	import Panes from './Panes.svelte';
 	import { connectPaneView } from './panes-drag.ts';
+	import { canRetain } from './retained/group.svelte.ts';
 
 	type Tab = TabLike;
 	type BarProps = { class?: string; label?: string; newTabLabel?: string; start?: Snippet; end?: Snippet };
@@ -37,6 +38,11 @@
 		 *  its own bar, every tab in its own web view (its own process). `content` draws the panes,
 		 *  bars included. Set once, at start. Default false. */
 		split?: boolean;
+		/** Keep each tab's page in the window, hidden while another is shown: back to it, nothing loads,
+		 *  nothing is made again, and what was typed, scrolled or opened is as it was. With `split`, the
+		 *  panes show these pages, under your one layout. `max`: how many are kept; beyond, the least
+		 *  recently shown is let go and loads again. Set once, at start. Default false. */
+		retain?: boolean | { max?: number };
 		/** The smallest a pane gets when resized (px). Default 180. */
 		minPaneSize?: number;
 		/** Accessible name of the line between two panes. Default 'Resize panes'. */
@@ -75,6 +81,7 @@
 		newTab,
 		keepAlive,
 		split = false,
+		retain = false,
 		minPaneSize = 180,
 		resizeLabel,
 		restore = true,
@@ -95,6 +102,7 @@
 	const group: TabGroup<Tab> = new TabGroup<Tab>(
 		() => ({
 			split,
+			retain,
 			restore,
 			keepAlive,
 			detachable,
@@ -125,18 +133,23 @@
 	// What `layout` gets: the bar and the content, to put where they go.
 	const parts = () => ({ bar, content, api: group }) as unknown as Parameters<NonNullable<typeof layout>>[0];
 	setTabs(group);
+	// One bar when the panes can't be drawn as asked (`retain`, with a SvelteKit it doesn't know).
+	const paned = !!group.panes;
+	// svelte-ignore state_referenced_locally
+	const inPane = split && !(retain && !canRetain());
+	onDestroy(() => group.retained?.dispose());
 	// In the browser only: a bound prop written while the server renders makes Svelte render the
 	// whole page again — and the discarded pass never runs its onDestroy (what components
 	// registered there stays, request after request).
 	if (typeof window !== 'undefined') api = group;
 	$effect(() => group.connect());
 	// A pane's page: its window hears where its router goes and which tabs it asks for.
-	$effect(() => (inView && split ? connectPaneView(keepAlive) : undefined));
+	$effect(() => (inView && inPane ? connectPaneView(keepAlive) : undefined));
 	// On a split launch the server renders the window chrome first. Only the first
 	// visible pane has a frame for the native launch layer to uncover.
 	let firstPane = $state(false);
 	$effect(() => {
-		if (!inView && !firstPane && group.panes?.focused.shown) {
+		if (!inView && !firstPane && !group.retains && group.panes?.focused.shown) {
 			firstPane = true;
 			window.dispatchEvent(new Event('desktop:pane-shown'));
 		}
@@ -146,16 +159,16 @@
 <svelte:head>
 	<!-- Server-rendered as a view: it can be shown before hydration (see host/client.ts). -->
 	{#if inView}<meta name="desktop-view" content="" />{/if}
-	{#if split && !inView && !firstPane}<meta name="desktop-panes" content="pending" />{/if}
+	{#if paned && !group.retains && !inView && !firstPane}<meta name="desktop-panes" content="pending" />{/if}
 </svelte:head>
 
 {#snippet bar(props: BarProps = {})}
-	{#if !split}<TabBar {...props} {tab} />{/if}
+	{#if !paned}<TabBar {...props} {tab} />{/if}
 {/snippet}
 
 {#snippet content(props: { class?: string; bar?: BarProps } = {})}
-	{#if split}
-		<Panes class={props.class} bar={props.bar} {tab} {minPaneSize} {resizeLabel} embedded={embeddedSnippet} />
+	{#if paned}
+		<Panes class={props.class} bar={props.bar} {tab} {minPaneSize} {resizeLabel} embedded={embeddedSnippet} {page} />
 	{:else}
 		<TabContent class={props.class} embedded={embeddedSnippet}>{@render page()}</TabContent>
 	{/if}

@@ -37,6 +37,13 @@ prepare panes
 bunx --bun vite build 2>&1 | grep -E " error|✓ /" | tail -1
 bun test --timeout 60000 tests/panes.test.ts
 A11Y_APP=panes bun test --timeout 60000 /work/packages/shell/test/docker/a11y.test.ts
+# The tabs' pages kept in the window's own web view: built, then under vite dev.
+export VITE_PANES_RETAIN=1
+bunx --bun vite build 2>&1 | grep -E " error|✓ /" | tail -1
+XDG_DATA_HOME="$(mktemp -d)" bun test --timeout 60000 tests/retain.test.ts
+A11Y_APP=panes A11Y_RETAIN=1 bun test --timeout 60000 /work/packages/shell/test/docker/a11y.test.ts
+XDG_DATA_HOME="$(mktemp -d)" RETAIN_DEV=1 bun test --timeout 60000 tests/retain.test.ts
+unset VITE_PANES_RETAIN
 
 # Under vite dev, with only what's known to pass: `tests/tabs.test.ts` has two failures of its own.
 prepare dashboard
@@ -45,6 +52,10 @@ XDG_DATA_HOME="$(mktemp -d)" bun test --timeout 60000 tests/tabs.test.ts -t 'pop
 XDG_DATA_HOME="$(mktemp -d)" bun test --timeout 60000 tests/skeletons.test.ts
 A11Y_APP=dashboard A11Y_SPLIT=0 bun test --timeout 60000 /work/packages/shell/test/docker/a11y.test.ts
 A11Y_APP=dashboard A11Y_SPLIT=1 bun test --timeout 60000 /work/packages/shell/test/docker/a11y.test.ts
+A11Y_APP=dashboard A11Y_SPLIT=0 A11Y_RETAIN=1 bun test --timeout 60000 /work/packages/shell/test/docker/a11y.test.ts
+XDG_DATA_HOME="$(mktemp -d)" RETAIN_DEV=1 bun test --timeout 60000 tests/retain.test.ts
+VITE_TABS_SPLIT=0 VITE_TABS_RETAIN=1 VITE_TABS_MAX=3 bunx --bun vite build 2>&1 | grep -E " error|✓ /" | tail -1
+XDG_DATA_HOME="$(mktemp -d)" bun test --timeout 60000 tests/retain.test.ts
 
 # A closed bridge list, then the build to distribute: --release, no list.
 prepare kit-conformance

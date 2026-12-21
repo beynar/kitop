@@ -58,7 +58,7 @@
 	});
 	const elementId = (t: T) => `${tabs.id}-tab-${t.id}`;
 	// What a tab shows: its pane's body, its own view's place, or the page's panel (shared by route tabs).
-	const panelOf = (t: T) => (pane ? `${tabs.id}-pane-body-${pane.id}` : tabs.isIsolated(t) ? `${tabs.id}-panel-${t.id}` : `${tabs.id}-panel`);
+	const panelOf = (t: T) => (pane && !(tabs.retains && !tabs.isIsolated(t)) ? `${tabs.id}-pane-body-${pane.id}` : tabs.retains || tabs.isIsolated(t) ? `${tabs.id}-panel-${t.id}` : `${tabs.id}-panel`);
 	const SIDES: Record<string, PaneZone> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'top', ArrowDown: 'bottom' };
 
 	// A full bar in a pane: the tab it shows stays in sight, whichever way it got there.

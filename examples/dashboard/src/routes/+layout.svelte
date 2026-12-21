@@ -25,6 +25,7 @@
 
 	let { children } = $props();
 	const split = import.meta.env.VITE_TABS_SPLIT !== '0';
+	const retain = import.meta.env.VITE_TABS_RETAIN === '1' && { max: Number(import.meta.env.VITE_TABS_MAX) || undefined };
 
 	const pages = {
 		'/': { title: 'Overview', subtitle: 'What needs your attention today' },
@@ -106,11 +107,13 @@
 	     pane in focus, ⌘-click opens one in the background, ⌘T a new one; /activity is one tab, wherever it
 	     is; restored at the next launch; a tab dragged out opens in its own window, which rises into place.
 	     `prewarm` and `maxViews` stay off here (tests/tabs-views.test.ts turns them on).
-	     VITE_TABS_SPLIT=0: the tabs in the title bar instead, one page at a time (`bun run build:test`). -->
+	     VITE_TABS_SPLIT=0: the tabs in the title bar instead, one page at a time (`bun run build:test`).
+	     VITE_TABS_RETAIN=1: the tabs' pages stay in the window's own web view (tests/retain.test.ts). -->
 	<WindowTabs
 		page={children}
 		newTab="/"
 		{split}
+		{retain}
 		keepAlive={['/activity']}
 		windowAnimation={{ duration: 220, easing: [0.2, 0.9, 0.1, 1], offset: { y: 16 }, scale: 0.97 }}
 		prewarm={import.meta.env.VITE_TABS_PREWARM === '1'}

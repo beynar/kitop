@@ -2,6 +2,13 @@
 
 Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.dev/reference/versioning) says what each kind of release may change.
 
+## 0.1.3
+
+- `<WindowTabs retain>` keeps each tab's page in the window's own web view. Back on a tab, no `load` runs and nothing is mounted again: same elements, `$state`, typed text and scroll. `retain={{ max: 10 }}` limits how many pages are kept. Without it, tabs, `keepAlive` and `split` work as before. See [Keep the pages](https://kitop.beynar.workers.dev/ui/tabs#keep-the-pages).
+- With `split` too, the panes show these pages in the `content` of one layout, mounted once: the sidebar keeps the window's full height, its menus and dialogs go over every pane, and pages read its contexts. A tab moved to another pane keeps its elements. Each pane is a size container named `kitop-pane`.
+- With `retain`, `page`, `navigating` and `goto()` in a `.svelte` file are those of the tab the component is in, with no change to your code. New in `kitop/tabs`: `useTab()` says whether a page is `shown` and `focused`, and `currentTab()` gives your modules the tab to navigate after an `await`.
+- `retain` is made from SvelteKit's client when your app builds. With a SvelteKit it doesn't recognize, the build says so and tabs load their page again. Tested with SvelteKit 3.1.0, 3.1.1 and 3.5.3, and Svelte 5.57.2, 5.57.3 and 5.63.0.
+
 ## 0.1.2
 
 - Windows: `view.getInfo` and `webview.getInfo` now track real WebView2 document navigations through setup, redirects, replacement, cancellation and failure instead of reporting controller readiness or `false`. Slow tab loads in `<WindowTabs>` keep their skeleton visible past the three-second fallback.

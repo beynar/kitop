@@ -37,4 +37,5 @@ packages/shell/test/run-platform.sh                # macOS native suites: real w
 
 - Bun everywhere, except where the point is Node: a website built with `kitop/vite` must also build on Node, so `src/plugin.js`, `src/routes-overlay.js` and `src/host/website.js` are plain JavaScript that loads there.
 - kitop reads SvelteKit's options on its setup plugin (`api.options`), which isn't public: `kitOptions()` in `src/routes-overlay.js` is the one place that does, and `src/kit-contract.test.ts` checks it.
+- `<WindowTabs retain>` gives each tab a router made from SvelteKit's own client source. Every edit to that source is in `src/tabs/retained/kit.ts`, checked by the same test. An edit that no longer fits turns `retain` off for the build, never half on.
 - A change to what the package does updates `website/docs/**` and the first section of `packages/shell/CHANGELOG.md` in the same commit.

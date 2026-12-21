@@ -17,6 +17,9 @@
 	import { callPlatform } from '../platform/bus';
 	import { webview as webviewStore } from '../platform/stores.svelte';
 	import TabBar from './TabBar.svelte';
+	import RetainedPage from './retained/RetainedPage.svelte';
+	import { SERVER_TAB, type ServerTab } from './retained/group.svelte.ts';
+	import type { RetainedTab } from './retained/tab.svelte.ts';
 
 	type BarProps = { class?: string; label?: string; newTabLabel?: string; start?: Snippet; end?: Snippet };
 
@@ -25,15 +28,21 @@
 		bar?: BarProps;
 		tab?: Snippet<[TabRender]>;
 		embedded?: Embedded;
+		/** The page, with `retain`: rendered once per tab. */
+		page?: Snippet;
 		minPaneSize?: number;
 		/** Accessible name of the line between two panes. */
 		resizeLabel?: string;
 	}
 
-	let { class: className = '', bar, tab, embedded, minPaneSize = 180, resizeLabel = 'Resize panes' }: Props = $props();
+	let { class: className = '', bar, tab, embedded, page, minPaneSize = 180, resizeLabel = 'Resize panes' }: Props = $props();
 	const tabs = useTabs();
 	const skeletons = viewSkeletons();
-	const loading = (pane: PaneLeaf) => pane.active && pane.active !== pane.shown ? skeletons?.get(`${tabs.id}-${pane.active}`) : undefined;
+	const isolated = (id: string) => {
+		const t = tabs.get(id);
+		return !!t && tabs.isIsolated(t);
+	};
+	const loading = (pane: PaneLeaf) => pane.active && isolated(pane.active) && pane.active !== pane.shown ? skeletons?.get(`${tabs.id}-${pane.active}`) : undefined;
 	const panes = tabs.panes!;
 	const edges = $derived(panes.edges());
 	/** How far past the gap the line between two panes can be grabbed, each side (px). */
@@ -203,6 +212,40 @@
 		untrack(fit);
 	});
 
+	// `retain`: the pages are laid over their panes' bodies, from one flat list as the views are: a tab
+	// moved to another pane keeps its elements, and only its box changes.
+	type Placed = { left: number; top: number; width: number; height: number };
+	let boxes = $state.raw<Record<string, Placed>>({});
+	const measure = () => {
+		const root = rootNode?.getBoundingClientRect();
+		if (!root || !tabs.retains) return;
+		const next: Record<string, Placed> = {};
+		for (const body of rootNode!.querySelectorAll('[data-sd-pane-body]')) {
+			const r = body.getBoundingClientRect();
+			// Against its padding box, where it's positioned.
+			next[body.parentElement!.getAttribute('data-sd-pane')!] = { left: r.left - root.left - rootNode!.clientLeft, top: r.top - root.top - rootNode!.clientTop, width: r.width, height: r.height };
+		}
+		if (JSON.stringify(next) !== JSON.stringify(boxes)) boxes = next;
+	};
+	$effect(() => {
+		void [panes.revision, panes.panes.length, JSON.stringify(panes.toJSON())];
+		untrack(measure);
+	});
+	const paneShowing = (id: string) => panes.panes.find((p) => p.shown === id);
+	/** Where it is, or was: a page out of sight keeps its size, and so its scroll. */
+	const last = new Map<string, Placed>();
+	function styleOf(t: RetainedTab | ServerTab): string {
+		const pane = paneShowing(t.id);
+		const box = (pane && boxes[pane.id]) ?? last.get(t.id);
+		if (box) last.set(t.id, box);
+		return box ? `left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px` : '';
+	}
+	/** Something of a pane's page pressed or reached with the keyboard: it's the pane in focus, before the page hears of it. */
+	const entered = (id: string) => {
+		const pane = paneShowing(id);
+		if (pane && pane.id !== panes.focusedId) tabs.focus(pane.id, { keyboard: false });
+	};
+
 	/** The boundary being dragged. */
 	let resizing = $state<string | null>(null);
 	const boundary = (split: PaneSplit, index: number) => `${split.id}:${index}`;
@@ -361,12 +404,21 @@
 	{/if}
 {/snippet}
 
-<div data-sd-panes={tabs.id} class={className} use:observe>
+<div data-sd-panes={tabs.id} data-retain={tabs.retains || undefined} data-server={(tabs.retains && !tabs.retained) || undefined} class={className} use:observe>
 	{@render node(panes.root)}
 	{#if rootZone}<div data-sd-pane-drop={rootZone} data-sd-pane-drop-root aria-hidden="true"></div>{/if}
+	{#if tabs.retains && page}
+		{#each tabs.retained?.pages ?? [SERVER_TAB] as t (t)}
+			<!-- What a page positions (fixed, z-index) stays in its pane; what it queries (@container) is its pane. -->
+			<!-- svelte-ignore a11y_no_static_element_interactions -->
+			<div data-sd-pane-layer style={styleOf(t)} hidden={!t.shown} onpointerdowncapture={() => entered(t.id)} onfocusincapture={() => entered(t.id)}>
+				<RetainedPage tab={t} id={`${tabs.id}-panel-${t.id}`} aria-labelledby={`${tabs.id}-tab-${t.id}`} data-sd-pane-page>{@render page()}</RetainedPage>
+			</div>
+		{/each}
+	{/if}
 	{#each tabs.items as t (t.id)}
 		{@const pane = panes.paneOf(t.id)}
-		{#if pane}
+		{#if pane && tabs.isIsolated(t)}
 			<div
 				hidden
 				data-sd-tabview
@@ -435,6 +487,47 @@
 		position: relative;
 		flex: 1 1 0;
 		min-height: 0;
+	}
+	/* `retain`: nothing of a page's z-index goes over the layout's popovers. */
+	:where([data-sd-panes][data-retain]) {
+		isolation: isolate;
+	}
+	:where([data-sd-pane-layer]) {
+		position: absolute;
+		inset: 0;
+		z-index: 1;
+		container: kitop-pane / inline-size;
+		contain: layout paint;
+		isolation: isolate;
+	}
+	:where([data-sd-pane-layer][style*='left']) {
+		inset: auto;
+	}
+	/* As the server draws it, nothing measured: one pane, its page under its bar. */
+	:where([data-sd-panes][data-server]) {
+		flex-direction: column;
+	}
+	:where([data-sd-panes][data-server] > [data-sd-pane]) {
+		flex: none;
+	}
+	:where([data-sd-panes][data-server]) > [data-sd-pane-layer] {
+		position: relative;
+		flex: 1 1 0;
+		min-height: 0;
+	}
+	[data-sd-pane-layer][hidden] {
+		display: none;
+	}
+	:global(:where([data-sd-pane-page])) {
+		height: 100%;
+		overflow: auto;
+	}
+	/* A frame in a page would keep the pointer of a drag. */
+	:global(:is([data-sd-pane-dragging], [data-sd-pane-resizing])) [data-sd-pane-layer] {
+		pointer-events: none;
+	}
+	:where([data-retain]) :where([data-sd-pane-drop], [data-sd-splitter]) {
+		z-index: 2;
 	}
 	:where([data-sd-pane-loading]) {
 		position: absolute;

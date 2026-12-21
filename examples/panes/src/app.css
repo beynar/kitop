@@ -109,3 +109,17 @@ body {
 	margin: 0 0 8px;
 	font-size: 16px;
 }
+.sidebar .menu {
+	position: relative;
+	padding: 4px 8px;
+}
+.sidebar .menu p {
+	position: absolute;
+	z-index: 1;
+	width: 300px;
+	margin: 4px 0;
+	padding: 12px;
+	background: var(--surface);
+	border-radius: 8px;
+	box-shadow: 0 0 0 1px var(--line), 0 8px 24px #0003;
+}
