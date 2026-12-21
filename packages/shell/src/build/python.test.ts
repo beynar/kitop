@@ -97,12 +97,24 @@ test.skipIf(!hasUv)("run: replies, errors, events on the protocol; print() never
     { id: 9, service: "geo", op: "norm", args: { p: { z: 1 }, extra: [] } },
   ];
   const proc = Bun.spawn([python, "-B", "-m", "kitop", "run", app], { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: { ...process.env, PYTHONPATH: SDK } });
+  const stderr = new Response(proc.stderr).text();
   proc.stdin.write(calls.map((c) => JSON.stringify(c)).join("\n") + "\n");
   await proc.stdin.flush();
-  await Bun.sleep(400);
-  proc.stdin.end();
-  const out = (await new Response(proc.stdout).text()).trim().split("\n");
-  const err = await new Response(proc.stderr).text();
+  // The SDK exits immediately on EOF, even with commands still running. Wait for
+  // the replies before closing its input, including on a slow Python startup.
+  const timeout = setTimeout(() => proc.kill(), 15_000);
+  const decoder = new TextDecoder();
+  let output = "";
+  try {
+    for await (const chunk of proc.stdout) {
+      output += decoder.decode(chunk, { stream: true });
+      if (output.match(/^[RE] \d+ .*\n/gm)?.length === calls.length) proc.stdin.end();
+    }
+  } finally {
+    clearTimeout(timeout);
+  }
+  const out = (output + decoder.decode()).trim().split("\n");
+  const err = await stderr;
   expect(out[0]).toBe("READY");
   const by = (id: number) => out.find((l) => l.split(" ")[1] === String(id));
   expect(by(1)).toBe('R 1 {"words":3,"top":[]}');
