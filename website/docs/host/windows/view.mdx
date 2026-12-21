@@ -126,7 +126,7 @@ Listen with `host.view.onLoaded(fn)` or `host.on('viewLoaded', fn)`. Every helpe
 | `executeJavaScript`, `list`, `destroy` | ✓ | ✓ | ✓ |
 | `onLoaded`, `onNavigated`, `onFailed`, `onTitle`, `onFocused`, `onUrl` | ✓ | ✓ | ✓ |
 
-On macOS, an app page loaded in a view comes with an `X-Desktop-View: <id>` request header. External content in a view can't call native APIs: the bridge only answers the app origin.
+On macOS and Windows, an app page loaded in a view comes with an `X-Desktop-View: <id>` request header, limited to top-level documents of the app origin. External content in a view can't call native APIs: the bridge only answers the app origin.
 
 Partial: Linux and Windows ignore `recovery`, `backgroundThrottling`, and `seeThrough`. On macOS, the transparent under-page background refinement requires macOS 12+, and inspection uses `inspectable` on macOS 13.3+.
 

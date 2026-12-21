@@ -36,6 +36,7 @@
 
 #include "../portable/core.hpp"
 #include "../portable/reload_budget.hpp"
+#include "navigation.hpp"
 
 namespace sd::win {
 
@@ -143,11 +144,14 @@ struct View {
   bool askingToReload = false;         // the "not responding" question is on screen
   bool failed = false;                 // controller creation failed for good
   bool ready = false;                  // controller set up and bridge script registered
-  EventRegistrationToken tokens[13]{}; // [7]: DocumentTitleChanged (view.* only), [8]: FrameNavigationStarting, [9]: DownloadStarting, [10]: ScreenCaptureStarting, [11]: WebResourceRequested (navigation policy), [12]: WebResourceRequested (schemes and content rules)
+  DocumentLoad load;                   // top-level document, independent of controller setup
+  EventRegistrationToken tokens[16]{}; // [7]: DocumentTitleChanged (view.* / sheet), [8]: FrameNavigationStarting, [9]: DownloadStarting, [10]: ScreenCaptureStarting, [11]: WebResourceRequested (navigation policy), [12]: WebResourceRequested (schemes and content rules), [13]: SourceChanged, [14]: ContentLoading, [15]: WebResourceRequested (X-Desktop-View)
   bool holdsRequests = false;          // navigation policy: see web_policy_attach
+  bool tagsViewHeader = false;         // tokens[15] is registered
   bool pageHidden = false;             // its window or view is hidden or minimized
   bool throttling = true;              // setBackgroundThrottling: false keeps it visible to the page regardless
   std::string browserView;             // view.* id: any origin may load ("" = app page)
+  std::string sheetView;               // a route dialog also renders its page alone
   std::string session;                 // named session ("" = the default one), for good once created
   bool watchesRequests = false;        // tokens[12] is registered
   bool ruleFilter = false;             // the every-resource filter is on (content rules in use)
@@ -435,8 +439,8 @@ void session_open(const SessionPtr &s, std::function<void(const std::string &err
 bool session_option(const json &options, std::string &session);
 /// Runs `fn` when the session can take a controller: a null `options` means the default one's.
 void session_controller_options(const std::string &session, std::function<void(ICoreWebView2Environment *, ICoreWebView2ControllerOptions *, const std::string &error)> fn);
-/// Runs `load` once the app's own cookie is in the view's session, or says the load failed.
-void session_before_load(View *v, const std::string &url, std::function<void()> load);
+/// Reports an empty error once the app's own cookie is in the view's session.
+void session_before_load(View *v, const std::string &url, std::function<void(const std::string &error)> done);
 /// The environment a session's views are in: "" for the app's, shared by the other sessions.
 std::string session_environment_key(const std::string &session);
 /// That environment's browser process is gone: forget what was in it.

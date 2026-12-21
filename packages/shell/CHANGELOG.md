@@ -2,6 +2,11 @@
 
 Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.dev/reference/versioning) says what each kind of release may change.
 
+## 0.1.2
+
+- Windows: `view.getInfo` and `webview.getInfo` now track real WebView2 document navigations through setup, redirects, replacement, cancellation and failure instead of reporting controller readiness or `false`. Slow tab loads in `<WindowTabs>` keep their skeleton visible past the three-second fallback.
+- Windows: embedded views (`host.view`, `<WindowTabs>`) and route dialogs (`host.dialog.sheet`) now send `X-Desktop-View` on top-level app-origin document requests via `WebResourceRequested` and strip it on subframes or redirects to other origins, so embedded panes render as views before hydration without leaking the header off-origin.
+
 ## 0.1.1
 
 - Set `splash: true` in `desktop.config.ts` to show the app icon in the main window during a slow launch on macOS, Linux and Windows. The native layer adds no web view. Configure an image, width, light and dark backgrounds, delay and fade duration with `splash: { … }`.

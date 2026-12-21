@@ -323,6 +323,7 @@ void register_webview() {
     c->ok();
   });
   vreg("stop", [](CallPtr c, View *v) {
+    v->load.cancel();
     v->webview->Stop();
     c->ok();
   });
@@ -351,7 +352,7 @@ void register_webview() {
     }
     json d = {{"url", src ? json(utf8(src)) : json(nullptr)},
               {"title", utf8(title)},
-              {"loading", false},
+              {"loading", v->load.loading()},
               {"canGoBack", back != FALSE},
               {"canGoForward", fwd != FALSE},
               {"zoom", view_zoom(v)},

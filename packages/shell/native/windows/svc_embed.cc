@@ -240,17 +240,6 @@ static void register_view_ops() {
           });
       e->view.webview->add_DocumentTitleChanged(onTitle, &e->view.tokens[7]);
       onTitle->Release();
-      // The URL also moves within a document (a site's own router), which nothing else tells.
-      auto *onSource = new Cb<ICoreWebView2SourceChangedEventHandler, ICoreWebView2 *, ICoreWebView2SourceChangedEventArgs *>(
-          IID_ICoreWebView2SourceChangedEventHandler, [ident = e->ident](ICoreWebView2 *sender, ICoreWebView2SourceChangedEventArgs *) -> HRESULT {
-            LPWSTR source = nullptr;
-            sender->get_Source(&source);
-            emit("viewUrl", json{{"id", ident}, {"url", take_string(source)}});
-            return S_OK;
-          });
-      EventRegistrationToken sourceToken{};
-      e->view.webview->add_SourceChanged(onSource, &sourceToken);
-      onSource->Release();
       // Its page has the keyboard: it has the user's attention (panes follow it).
       auto *onFocus = new Cb<ICoreWebView2FocusChangedEventHandler, ICoreWebView2Controller *, IUnknown *>(
           IID_ICoreWebView2FocusChangedEventHandler, [ident = e->ident, window = e->window](ICoreWebView2Controller *, IUnknown *) -> HRESULT {
@@ -323,7 +312,7 @@ static void register_view_ops() {
       if (!u.empty()) url = u;
       title = take_string(t);
     }
-    c->ok(json{{"id", e->ident}, {"url", url}, {"title", title}, {"loading", !e->view.ready}, {"hidden", !IsWindowVisible(e->child)}});
+    c->ok(json{{"id", e->ident}, {"url", url}, {"title", title}, {"loading", e->view.load.loading()}, {"hidden", !IsWindowVisible(e->child)}});
   });
   op("executeJavaScript", [](CallPtr c, Embedded *e) {
     if (!c->has("code")) return c->fail("invalid_args", "view.executeJavaScript: `code` is required");

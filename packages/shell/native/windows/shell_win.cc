@@ -701,6 +701,10 @@ static std::string take_string(LPWSTR s) {
   return out;
 }
 
+static const std::string &view_header_id(const View *v) {
+  return !v->browserView.empty() ? v->browserView : v->sheetView;
+}
+
 static void flush_pending(View *v) {
   v->ready = true;
   auto pending = std::move(v->pending);
@@ -726,6 +730,8 @@ static void setup_controller(View *v, ICoreWebView2Controller *ctl) {
   ctl->get_CoreWebView2(&v->webview);
   if (!v->webview) {
     v->failed = true;
+    v->load.cancel();
+    v->pending.clear();
     return;
   }
   int id = v->id;
@@ -781,24 +787,57 @@ static void setup_controller(View *v, ICoreWebView2Controller *ctl) {
         LPWSTR uri = nullptr;
         args->get_Uri(&uri);
         std::string url = take_string(uri);
+        UINT64 navId = 0;
+        BOOL redirected = FALSE;
+        args->get_NavigationId(&navId);
+        args->get_IsRedirected(&redirected);
         sessions_page_unloaded(id);
         web_control_navigating(id);
         web_site_seen(url);
-        if (View *nv = find_view(id)) web_sessions_navigating(nv, url);
+        if (View *nv = find_view(id)) {
+          nv->load.start(navId, redirected != FALSE);
+          web_sessions_navigating(nv, url);
+        }
+        auto finish_if_canceled = [&]() {
+          BOOL canceled = FALSE;
+          args->get_Cancel(&canceled);
+          if (canceled)
+            if (View *nv = find_view(id)) nv->load.finish(navId);
+        };
         if (View *bv = find_view(id); bv && !bv->browserView.empty()) {
           // view.*: a browser view — web URLs load, anything else is refused; then the app's veto.
           std::string sc = url_scheme(url);
           if (!(sc == "http" || sc == "https" || sc == "about" || sc == "data" || sc == "blob" || protocol_scheme(sc))) args->put_Cancel(TRUE);
           else web_navigation_policy(bv, url, true, args);
+          finish_if_canceled();
           return S_OK;
         }
         if (is_internal_url(url)) return S_OK;
         args->put_Cancel(TRUE);
+        finish_if_canceled();
         open_external(id, url);
         return S_OK;
       });
   v->webview->add_NavigationStarting(onNav, &v->tokens[1]);
   onNav->Release();
+
+  // Same-document URL changes (fragments, history router): end a pending host load and report viewUrl.
+  auto *onSource = new Cb<ICoreWebView2SourceChangedEventHandler, ICoreWebView2 *, ICoreWebView2SourceChangedEventArgs *>(
+      IID_ICoreWebView2SourceChangedEventHandler, [id](ICoreWebView2 *sender, ICoreWebView2SourceChangedEventArgs *args) -> HRESULT {
+        View *sv = find_view(id);
+        if (!sv) return S_OK;
+        BOOL isNew = TRUE;
+        args->get_IsNewDocument(&isNew);
+        if (!isNew) sv->load.sameDocument();
+        if (!sv->browserView.empty()) {
+          LPWSTR source = nullptr;
+          sender->get_Source(&source);
+          emit("viewUrl", json{{"id", sv->browserView}, {"url", take_string(source)}});
+        }
+        return S_OK;
+      });
+  v->webview->add_SourceChanged(onSource, &v->tokens[13]);
+  onSource->Release();
 
   auto *onFrameNav = new Cb<ICoreWebView2NavigationStartingEventHandler, ICoreWebView2 *, ICoreWebView2NavigationStartingEventArgs *>(
       IID_ICoreWebView2NavigationStartingEventHandler, [id](ICoreWebView2 *, ICoreWebView2NavigationStartingEventArgs *args) -> HRESULT {
@@ -816,18 +855,22 @@ static void setup_controller(View *v, ICoreWebView2Controller *ctl) {
 
   // view.*: once it's there. A response that turns out to be a download leaves the page where it is.
   auto *onContent = new Cb<ICoreWebView2ContentLoadingEventHandler, ICoreWebView2 *, ICoreWebView2ContentLoadingEventArgs *>(
-      IID_ICoreWebView2ContentLoadingEventHandler, [id](ICoreWebView2 *wv, ICoreWebView2ContentLoadingEventArgs *) -> HRESULT {
+      IID_ICoreWebView2ContentLoadingEventHandler, [id](ICoreWebView2 *wv, ICoreWebView2ContentLoadingEventArgs *args) -> HRESULT {
         quit_page_unloaded(id); // its document is gone, and with it the guards it set
         View *bv = find_view(id);
-        if (bv) web_sessions_content_loading(bv);
+        if (bv) {
+          UINT64 navId = 0;
+          args->get_NavigationId(&navId);
+          bv->load.commit(navId);
+          web_sessions_content_loading(bv);
+        }
         if (!bv || bv->browserView.empty()) return S_OK;
         LPWSTR source = nullptr;
         wv->get_Source(&source);
         emit("viewNavigated", json{{"id", bv->browserView}, {"url", take_string(source)}});
         return S_OK;
       });
-  EventRegistrationToken contentToken{};
-  v->webview->add_ContentLoading(onContent, &contentToken);
+  v->webview->add_ContentLoading(onContent, &v->tokens[14]);
   onContent->Release();
 
   auto *onNewWindow = new Cb<ICoreWebView2NewWindowRequestedEventHandler, ICoreWebView2 *, ICoreWebView2NewWindowRequestedEventArgs *>(
@@ -846,7 +889,10 @@ static void setup_controller(View *v, ICoreWebView2Controller *ctl) {
         LPWSTR src = nullptr;
         sender->get_Source(&src);
         std::string url = take_string(src);
+        UINT64 navId = 0;
+        done->get_NavigationId(&navId);
         View *v = find_view(id);
+        if (v) v->load.finish(navId);
         if (v && url_scheme(url) != "about") v->lastUrl = url;
         if (v && !v->browserView.empty()) {
           BOOL success = TRUE;
@@ -864,6 +910,40 @@ static void setup_controller(View *v, ICoreWebView2Controller *ctl) {
       });
   v->webview->add_NavigationCompleted(onDone, &v->tokens[3]);
   onDone->Release();
+
+  // Top-level app-origin documents in embedded views and route dialogs carry X-Desktop-View so
+  // the server renders the page alone. Strip it on any redirect off the app origin or in subframes.
+  if (!view_header_id(v).empty()) {
+    auto *onViewRequest = new Cb<ICoreWebView2WebResourceRequestedEventHandler, ICoreWebView2 *, ICoreWebView2WebResourceRequestedEventArgs *>(
+        IID_ICoreWebView2WebResourceRequestedEventHandler, [id](ICoreWebView2 *, ICoreWebView2WebResourceRequestedEventArgs *args) -> HRESULT {
+          View *rv = find_view(id);
+          if (!rv) return S_OK;
+          const std::string &ident = view_header_id(rv);
+          if (ident.empty()) return S_OK;
+          COREWEBVIEW2_WEB_RESOURCE_CONTEXT context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER;
+          args->get_ResourceContext(&context);
+          if (context != COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT) return S_OK;
+          ICoreWebView2WebResourceRequest *request = nullptr;
+          if (FAILED(args->get_Request(&request)) || !request) return S_OK;
+          LPWSTR uri = nullptr;
+          request->get_Uri(&uri);
+          std::string url = take_string(uri);
+          ICoreWebView2HttpRequestHeaders *headers = nullptr;
+          if (SUCCEEDED(request->get_Headers(&headers)) && headers) {
+            std::string origin = app_origin();
+            bool appDoc = !origin.empty() && url_origin(url) == origin && rv->load.awaitingDocument();
+            if (appDoc) headers->SetHeader(L"X-Desktop-View", wide(ident).c_str());
+            else headers->RemoveHeader(L"X-Desktop-View");
+            headers->Release();
+          }
+          request->Release();
+          return S_OK;
+        });
+    v->webview->add_WebResourceRequested(onViewRequest, &v->tokens[15]);
+    onViewRequest->Release();
+    v->webview->AddWebResourceRequestedFilter(L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT);
+    v->tagsViewHeader = true;
+  }
 
   auto *onFail = new Cb<ICoreWebView2ProcessFailedEventHandler, ICoreWebView2 *, ICoreWebView2ProcessFailedEventArgs *>(
       IID_ICoreWebView2ProcessFailedEventHandler, [id](ICoreWebView2 *sender, ICoreWebView2ProcessFailedEventArgs *args) -> HRESULT {
@@ -964,6 +1044,8 @@ void view_create(View *v) {
     if (!v || !v->host || v->controller) return;
     if (!error.empty()) {
       v->failed = true;
+      v->load.cancel();
+      v->pending.clear();
       fprintf(stderr, "[shell] WebView2 session failed for view %d: %s\n", id, error.c_str());
       return;
     }
@@ -976,6 +1058,8 @@ void view_create(View *v) {
           }
           if (FAILED(hr) || !ctl) {
             v->failed = true;
+            v->load.cancel();
+            v->pending.clear();
             fprintf(stderr, "[shell] WebView2 controller failed for view %d: %s\n", id, hresult_message(hr).c_str());
             return S_OK;
           }
@@ -991,6 +1075,8 @@ void view_create(View *v) {
     handler->Release();
     if (FAILED(hr)) {
       v->failed = true;
+      v->load.cancel();
+      v->pending.clear();
       fprintf(stderr, "[shell] CreateCoreWebView2Controller: %s\n", hresult_message(hr).c_str());
     }
   });
@@ -1004,18 +1090,39 @@ void view_when_ready(View *v, std::function<void()> fn) {
 void view_navigate(View *v, const std::string &url) {
   v->lastUrl = url;
   int id = v->id;
-  view_when_ready(v, [id, url] {
+  std::uint64_t ticket = v->load.queue();
+  view_when_ready(v, [id, ticket, url] {
     View *v = find_view(id);
-    if (!v) return;
-    session_before_load(v, url, [id, url] {
+    if (!v || !v->load.queued(ticket)) return;
+    session_before_load(v, url, [id, ticket, url](const std::string &error) {
       View *v = find_view(id);
-      if (v && v->webview) v->webview->Navigate(wide(url).c_str());
+      if (!v || !v->load.queued(ticket)) return;
+      if (!error.empty()) {
+        v->load.cancel();
+        json d = view_source(v);
+        d.update(json{{"type", "failed"}, {"navigationId", nullptr}, {"url", url}, {"domain", "KitopSessionErrorDomain"}, {"code", 1}, {"message", error}, {"provisional", true}});
+        emit("webviewLifecycle", d);
+        return;
+      }
+      if (!v->webview || !v->load.dispatch(ticket)) return;
+      LPWSTR current = nullptr;
+      v->webview->get_Source(&current);
+      std::string at = take_string(current);
+      bool sameFragment = !at.empty() && at == url && url.find('#') != std::string::npos;
+      if (FAILED(v->webview->Navigate(wide(url).c_str()))) v->load.cancel();
+      else if (sameFragment) v->load.sameDocument();
     });
   });
 }
 
 void view_set_html(View *v, const std::string &html) {
-  view_when_ready(v, [v, html] { v->webview->NavigateToString(wide(html).c_str()); });
+  int id = v->id;
+  std::uint64_t ticket = v->load.queue();
+  view_when_ready(v, [id, ticket, html] {
+    View *v = find_view(id);
+    if (!v || !v->webview || !v->load.dispatch(ticket)) return;
+    if (FAILED(v->webview->NavigateToString(wide(html).c_str()))) v->load.cancel();
+  });
 }
 
 void view_eval(View *v, const std::string &js) {
@@ -1041,6 +1148,7 @@ void view_destroy(View *v) {
   g_views.erase(v->id);
   v->pending.clear();
   v->ready = false;
+  v->load.cancel();
   if (v->webview) {
     v->webview->remove_WebMessageReceived(v->tokens[0]);
     v->webview->remove_NavigationStarting(v->tokens[1]);
@@ -1049,13 +1157,17 @@ void view_destroy(View *v) {
     v->webview->remove_ProcessFailed(v->tokens[4]);
     v->webview->remove_PermissionRequested(v->tokens[5]);
     v->webview->remove_FrameNavigationStarting(v->tokens[8]);
+    v->webview->remove_SourceChanged(v->tokens[13]);
+    v->webview->remove_ContentLoading(v->tokens[14]);
     if (v->holdsRequests) v->webview->remove_WebResourceRequested(v->tokens[11]);
+    if (v->tagsViewHeader) v->webview->remove_WebResourceRequested(v->tokens[15]);
     if (auto *wv27 = query<ICoreWebView2_27>(v->webview, IID_ICoreWebView2_27)) {
       wv27->remove_ScreenCaptureStarting(v->tokens[10]);
       wv27->Release();
     }
     downloads_detach(v);
   }
+  v->holdsRequests = v->watchesRequests = v->ruleFilter = v->tagsViewHeader = false;
   if (v->controller) {
     v->controller->remove_AcceleratorKeyPressed(v->tokens[6]);
     v->controller->Close();
@@ -1128,6 +1240,7 @@ static void after_delay(int ms, std::function<void()> fn) {
 static void on_render_process_exit(int id) {
   View *v = find_view(id);
   if (!v) return;
+  v->load.cancel();
   web_control_navigating(id); // the page its dialog belongs to is gone
   std::string recovery = web_control_recovery(id);
   bool manual = recovery == "manual";
@@ -1198,7 +1311,8 @@ static void recover_after_browser_exit(const std::string &key) {
     release(v->controller);
     v->pending.clear();
     v->ready = false;
-    v->watchesRequests = v->ruleFilter = false;
+    v->load.cancel();
+    v->holdsRequests = v->watchesRequests = v->ruleFilter = v->tagsViewHeader = false;
     view_create(v);
     if (!url.empty()) view_navigate(v, url);
   }

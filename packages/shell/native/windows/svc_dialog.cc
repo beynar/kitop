@@ -331,6 +331,7 @@ static LRESULT CALLBACK sheet_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         EnableWindow(parent->hwnd, TRUE); // before this one goes, or Windows activates another app
         if (GetForegroundWindow() == hwnd) SetForegroundWindow(parent->hwnd);
       }
+      if (s->view.webview) s->view.webview->remove_DocumentTitleChanged(s->view.tokens[7]);
       view_destroy(&s->view);
       delete s;
       return 0;
@@ -406,13 +407,13 @@ static void open_sheet(CallPtr c) {
   if (parent) s->view.session = parent->view.session;
   // The page alone, as in a kept-alive tab's view.
   s->view.extraScript = "if(window.top===window){window.__desktopView=" + json(ident).dump() + ";}";
+  s->view.sheetView = ident;
   g_sheets[id] = s;
   views()[id] = &s->view;
   set_dark_title_bar(hwnd, app_dark());
   view_create(&s->view);
   std::string url = origin + (route[0] == '/' ? route : "/" + route);
-  s->view.lastUrl = url;
-  view_when_ready(&s->view, [id, url, ident] {
+  view_when_ready(&s->view, [id] {
     Sheet *s = sheet_of(id);
     if (!s || !s->view.webview) return;
     auto *onTitle = new Cb<ICoreWebView2DocumentTitleChangedEventHandler, ICoreWebView2 *, IUnknown *>(
@@ -426,24 +427,8 @@ static void open_sheet(CallPtr c) {
         });
     s->view.webview->add_DocumentTitleChanged(onTitle, &s->view.tokens[7]);
     onTitle->Release();
-    session_before_load(&s->view, url, [id, url, ident] {
-      Sheet *s = sheet_of(id);
-      if (!s || !s->view.webview) return;
-      auto *wv2 = query<ICoreWebView2_2>(s->view.webview, IID_ICoreWebView2_2);
-      ICoreWebView2Environment *env = nullptr;
-      ICoreWebView2Environment2 *env2 = nullptr;
-      ICoreWebView2WebResourceRequest *request = nullptr;
-      // X-Desktop-View: the server renders the route as a view.
-      if (wv2 && SUCCEEDED(wv2->get_Environment(&env)) && env && (env2 = query<ICoreWebView2Environment2>(env, IID_ICoreWebView2Environment2)) &&
-          SUCCEEDED(env2->CreateWebResourceRequest(wide(url).c_str(), L"GET", nullptr, wide("X-Desktop-View: " + ident).c_str(), &request)) && request)
-        wv2->NavigateWithWebResourceRequest(request);
-      else s->view.webview->Navigate(wide(url).c_str());
-      if (request) request->Release();
-      if (env2) env2->Release();
-      if (env) env->Release();
-      if (wv2) wv2->Release();
-    });
   });
+  view_navigate(&s->view, url);
   // However long it takes, or if it never loads: it's the only way out for the user.
   run_after(1500, [id] {
     if (Sheet *s = sheet_of(id)) present_sheet(s);

@@ -185,4 +185,149 @@ describe.if(process.platform === "win32" && !!process.env.CI)("on a Windows host
     expect(plain.out).toContain("exit 0");
     expect(plain.out).not.toContain("Developer Mode");
   }, 300_000);
+
+  test.if(!!dll)("split tabs: the native request gets the page alone and a blocked page keeps its skeleton", async () => {
+    edit("desktop.config.ts", (s) => s.replace("['theme.*', 'hello.*']",
+      "['view.create', 'view.destroy', 'view.getInfo', 'view.show', 'view.hide', 'view.setBounds', 'view.focus', 'events.emit']"));
+    // Capture the document in the parser, before hydration can replace the window's markup.
+    edit("src/app.html", (s) => s.replace("</body>", `<script>
+      window.initial = {
+        view: !!document.querySelector('meta[name="desktop-view"]'),
+        pending: !!document.querySelector('meta[name="desktop-panes"][content="pending"]'),
+        bar: !!document.querySelector('[data-sd-tabbar]'),
+        page: document.querySelector('h1')?.textContent ?? null
+      };
+    </script></body>`));
+    write("src/routes/+layout.svelte", `<script>
+      import { WindowTabs } from 'kitop/tabs';
+      let { children } = $props();
+      let tabs = $state();
+      $effect(() => { window.tabs = tabs; });
+    </script>
+    <WindowTabs page={children} split newTab="/" restore={false} bind:api={tabs} />
+    <style>
+      :global(html, body) { height: 100%; margin: 0; }
+    </style>`);
+    write("src/routes/+page.svelte", "<h1>Home</h1>");
+    write("src/routes/skeleton.svelte", '<p role="status" data-waiting>Loading</p>');
+    write("src/routes/slow/+page.server.ts", `export async function load({ url }) {
+      const tag = url.searchParams.get('tag') ?? 'first';
+      await fetch(process.env.TABS_GATE! + '?tag=' + encodeURIComponent(tag));
+      return { tag };
+    }`);
+    write("src/routes/slow/+page.svelte", "<script>let { data } = $props();</script><h1>Report {data.tag}</h1>");
+    write("src/routes/bounce-local/+server.ts", "export const GET = () => new Response(null, { status: 302, headers: { location: '/landed' } });");
+    write("src/routes/bounce-ext/+server.ts", "export const GET = () => new Response(null, { status: 302, headers: { location: process.env.TABS_EXT! } });");
+    write("src/routes/iframe-header/+server.ts", "export const GET = ({ request }) => new Response(request.headers.get('x-desktop-view') ?? 'none', { headers: { 'content-type': 'text/html' } });");
+    write("src/routes/landed/+page.svelte", '<h1>Landed</h1><iframe id="sub" src="/iframe-header"></iframe>');
+    expect(run(["bunx", "kitop", "build", "--windows"], { env: { KITOP_SHELL_DLL: dll! } }).code).toBe(0);
+
+    const gates = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>();
+    const hits = new Set<string>();
+    const gateOf = (tag: string) => {
+      let g = gates.get(tag);
+      if (!g) gates.set(tag, (g = Promise.withResolvers<void>()));
+      return g;
+    };
+    const server = Bun.serve({
+      hostname: "127.0.0.1", port: 0, idleTimeout: 60,
+      async fetch(req) {
+        const tag = new URL(req.url).searchParams.get("tag") ?? "first";
+        hits.add(tag);
+        await gateOf(tag).promise;
+        return new Response("ok");
+      },
+    });
+    let extSeen = false;
+    let extHeader: string | null = "unset";
+    const ext = Bun.serve({
+      hostname: "127.0.0.1", port: 0,
+      fetch(req) {
+        extSeen = true;
+        extHeader = req.headers.get("x-desktop-view");
+        return new Response("<!doctype html><h1>External</h1>", { headers: { "content-type": "text/html" } });
+      },
+    });
+    let app: AppHandle | undefined;
+    try {
+      app = await launch({
+        app: join(project, ".desktop/dist/Hello-windows-x64"),
+        env: { TABS_GATE: server.url.href, TABS_EXT: ext.url.href },
+        timeout: 60_000,
+      });
+      await app.waitFor(() => !!(window as any).tabs?.panes?.focused?.shown, { timeout: 30_000 });
+      const home = await app.eval<string>("window.tabs.panes.focused.shown");
+      const tab = await app.eval<string>("window.tabs.open('/slow?tag=first', { reuse: false }).id");
+      const id = "app-" + tab;
+      const info = () => app!.platform<{ loading: boolean }>("view", "getInfo", { id });
+      const wvInfo = () => app!.platform<{ loading: boolean }>("webview", "getInfo", { viewId: id });
+      await app.waitFor("[data-sd-pane-loading] [data-waiting]");
+      // Start the clock only when both the controller and the actual server request exist.
+      const waitHit = async (tag: string) => {
+        const end = Date.now() + 30_000;
+        while (!hits.has(tag) && Date.now() < end) await Bun.sleep(20);
+        expect(hits.has(tag)).toBe(true);
+      };
+      await waitHit("first");
+      await Bun.sleep(3250);
+      const during = await info();
+      const duringWebview = await wvInfo();
+      const count = await app.eval("document.querySelectorAll('[data-sd-pane-loading] [data-waiting]').length");
+      const loaded = app.nextEvent<{ id: string; url: string }>("viewLoaded", (e) => e.id === id && e.url.includes("tag=first"), 30_000);
+      gateOf("first").resolve();
+      await loaded;
+      await app.waitFor(() => !document.querySelector("[data-sd-pane-loading]") && (window as any).tabs.panes.focused.shown === (window as any).tabs.activeId);
+      const initial = (t: string) => app!.platform("view", "executeJavaScript", { id: "app-" + t, code: "window.initial" });
+      expect({
+        count, loading: during.loading, webviewLoading: duringWebview.loading,
+        window: await app.eval("window.initial"),
+        home: await initial(home), report: await initial(tab),
+      }).toEqual({
+        count: 1, loading: true, webviewLoading: true,
+        window: { view: false, pending: true, bar: true, page: null },
+        home: { view: true, pending: false, bar: false, page: "Home" },
+        report: { view: true, pending: false, bar: false, page: "Report first" },
+      });
+      expect(await app.eval("window.tabs.panes.focused.shown")).toBe(tab);
+      expect((await info()).loading).toBe(false);
+      expect((await wvInfo()).loading).toBe(false);
+
+      // Replacing an in-flight navigation keeps loading true until the replacement finishes.
+      await app.platform("view", "navigate", { id, route: "/slow?tag=old" });
+      await waitHit("old");
+      await app.platform("view", "navigate", { id, route: "/slow?tag=new" });
+      await waitHit("new");
+      await Bun.sleep(300);
+      expect((await info()).loading).toBe(true);
+      const replacedLoaded = app.nextEvent<{ id: string; url: string }>("viewLoaded", (e) => e.id === id && e.url.includes("tag=new"), 30_000);
+      gateOf("new").resolve();
+      await replacedLoaded;
+      gateOf("old").resolve();
+      expect((await info()).loading).toBe(false);
+      expect(await initial(tab)).toEqual({ view: true, pending: false, bar: false, page: "Report new" });
+
+      // Same-origin redirect keeps X-Desktop-View on the top document, not on a same-origin iframe.
+      const landed = app.nextEvent<{ id: string; url: string }>("viewLoaded", (e) => e.id === id && e.url.endsWith("/landed"), 30_000);
+      await app.platform("view", "navigate", { id, route: "/bounce-local" });
+      await landed;
+      expect(await initial(tab)).toEqual({ view: true, pending: false, bar: false, page: "Landed" });
+      const iframeHeader = await app.platform<string>("view", "executeJavaScript", {
+        id, code: "document.getElementById('sub')?.contentDocument?.body?.textContent ?? ''",
+      });
+      expect(iframeHeader).toBe("none");
+
+      // Redirecting from the app to another local port must strip X-Desktop-View.
+      const externalLoaded = app.nextEvent<{ id: string; url: string }>("viewLoaded", (e) => e.id === id && e.url.startsWith(ext.url.origin), 30_000);
+      await app.platform("view", "navigate", { id, route: "/bounce-ext" });
+      await externalLoaded;
+      expect(extSeen).toBe(true);
+      expect(extHeader).toBeNull();
+      expect((await info()).loading).toBe(false);
+    } finally {
+      for (const g of gates.values()) g.resolve();
+      server.stop(true);
+      ext.stop(true);
+      await app?.close();
+    }
+  }, 300_000);
 });

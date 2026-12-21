@@ -142,7 +142,7 @@ Same ops, result shapes and events as macOS, so `src/platform` doesn't know the 
   no parent folder, a drop target received nothing. The page's process has the keyboard, so `QueryContinueDrag` asks for Escape itself.
 - `svc_clipboard.cc`, `read`, `write`: as on macOS, with `CF_UNICODETEXT` and `CF_HTML` turned to and from plain bytes.
 - `svc_dialog.cc`, `dialog.sheet`: a window owned by its parent, which is disabled meanwhile, with a web view of its own. `X-Desktop-View`
-  goes on its first request through `NavigateWithWebResourceRequest`.
+  goes on top-level app-origin document requests of views and route dialogs through `WebResourceRequested`, and is stripped on redirects off the app origin.
 - `svc_menu.cc`, `menu.setDockMenu`: the jump list's tasks, which start the executable with `--kitop-jump-task=<base64>`. The second
   instance forwards it like any other. The list was seen on the real taskbar, and a real click on a task reached the app.
 - `svc_winrt.cc`, `shell.share`, Hello: a WinRT operation is looked at from the UI thread until it ends. The share sheet does open; on the

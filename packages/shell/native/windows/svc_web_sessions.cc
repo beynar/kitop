@@ -350,30 +350,21 @@ static void provision(const SessionPtr &s, std::function<void(const std::string 
   if (!started) done("App authentication is not ready");
 }
 
-void session_before_load(View *v, const std::string &url, std::function<void()> load) {
+void session_before_load(View *v, const std::string &url, std::function<void(const std::string &error)> done) {
   std::string origin = app_origin();
   bool app = !origin.empty() && url.rfind(origin + "/", 0) == 0 && url.rfind(origin + "/__desktop/auth", 0) != 0;
   auto it = v->session.empty() || !app ? sessions().end() : sessions().find(v->session);
-  if (it == sessions().end()) return load();
+  if (it == sessions().end()) return done("");
   SessionPtr s = it->second;
-  int id = v->id;
   s->pending++;
-  auto failed = [id, url](const std::string &error) {
-    View *v = find_view(id);
-    if (!v) return;
-    json d = view_source(v);
-    d.update(json{{"type", "failed"}, {"navigationId", nullptr}, {"url", url}, {"domain", "KitopSessionErrorDomain"}, {"code", 1}, {"message", error}, {"provisional", true}});
-    emit("webviewLifecycle", d);
-  };
-  session_open(s, [s, load, failed](const std::string &error) {
+  session_open(s, [s, done](const std::string &error) {
     if (!error.empty()) {
       s->pending--;
-      return failed(error);
+      return done(error);
     }
-    provision(s, [s, load, failed](const std::string &error) {
+    provision(s, [s, done](const std::string &error) {
       s->pending--;
-      if (error.empty()) load();
-      else failed(error);
+      done(error);
     });
   });
 }
