@@ -1,6 +1,6 @@
 {
 	"name": "kitop",
-	"version": "0.1.1-next.0",
+	"version": "0.1.1",
 	"license": "MIT",
 	"type": "module",
 	"description": "Desktop apps from an unmodified SvelteKit app: one Vite plugin, one config file, a signed single-binary .app.",
@@ -55,6 +55,10 @@
 		"./client": {
 			"types": "./src/client.ts",
 			"default": "./src/client.ts"
+		},
+		"./navigation": {
+			"types": "./src/navigation.ts",
+			"default": "./src/navigation.ts"
 		},
 		"./worker": {
 			"types": "./src/worker.ts",

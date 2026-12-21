@@ -12,6 +12,7 @@
 // - Navigation policy: NavigationStarting / NewWindowRequested keep the app
 //   origin in the window and hand everything else to ShellExecute.
 #include "win.hpp"
+#include "../portable/launch.h"
 
 #include <dwmapi.h>
 #include <shellapi.h>
@@ -185,6 +186,7 @@ static std::vector<MsgHook> g_hidden_hooks;
 static std::vector<std::function<void()>> g_quit_hooks;
 static const UINT WM_SD_RUN = WM_APP + 1;
 static const UINT_PTR kRevealTimer = 1;
+static const UINT_PTR kSplashTimer = 2, kFadeTimer = 3;
 
 static void drain_queue() {
   std::deque<std::function<void()>> batch;
@@ -671,6 +673,8 @@ View *find_view(int id) {
 }
 
 static Window *find_window_unchecked(int id);
+static void finish_startup(Window *w);
+static void size_splash(Window *w);
 static void recover_after_browser_exit(const std::string &key);
 static void on_render_process_exit(int id);
 static void on_browser_process_exit(int id);
@@ -707,6 +711,7 @@ static void flush_pending(View *v) {
 static void setup_controller(View *v, ICoreWebView2Controller *ctl) {
   ctl->AddRef();
   v->controller = ctl;
+  if (Window *w = find_window_hwnd(v->host)) size_splash(w);
   // A window's own page has the keyboard: no view of it does any more.
   if (find_window(v->id)) {
     auto *onFocus = new Cb<ICoreWebView2FocusChangedEventHandler, ICoreWebView2Controller *, IUnknown *>(
@@ -854,7 +859,7 @@ static void setup_controller(View *v, ICoreWebView2Controller *ctl) {
         }
         // Fallback for hidden-until-ready when the bridge's DOMContentLoaded didn't arrive.
         if (Window *w = find_window_unchecked(id))
-          if (!w->shown && url_scheme(url) != "about" && !url.empty()) reveal_window(w);
+          if ((!w->shown || w->splash) && !page_loaded(id) && url_scheme(url) != "about" && !url.empty()) finish_startup(w);
         return S_OK;
       });
   v->webview->add_NavigationCompleted(onDone, &v->tokens[3]);
@@ -1235,11 +1240,91 @@ int resolve_window(const Call &c) {
 void reveal_window(Window *w) {
   if (w->shown) return;
   w->shown = true;
-  KillTimer(w->hwnd, kRevealTimer);
+  if (!w->splash) KillTimer(w->hwnd, kRevealTimer);
   bool focusable = !(GetWindowLongPtrW(w->hwnd, GWL_EXSTYLE) & WS_EX_NOACTIVATE);
   ShowWindow(w->hwnd, w->startMaximized ? SW_SHOWMAXIMIZED : focusable ? SW_SHOWNORMAL : SW_SHOWNOACTIVATE);
   w->startMaximized = false;
   if (focusable) SetForegroundWindow(w->hwnd);
+}
+
+// A child control over WebView2, never a second controller or top-level window.
+static const wchar_t *kSplashClass = L"KitopLaunchSplash";
+struct SplashImage {
+  UINT width = 0, height = 0;
+  HICON icon = nullptr;
+  ~SplashImage() { if (icon) DestroyIcon(icon); }
+};
+
+static LRESULT CALLBACK splash_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  auto *image = reinterpret_cast<SplashImage *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  if (msg == WM_CREATE) {
+    image = new SplashImage;
+    std::string path = jstr(g_main_opts["splash"], "image");
+    if (!path.empty()) image->icon = image_from_file(path, image->width, image->height);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(image));
+    return 0;
+  }
+  if (msg == WM_NCDESTROY) delete image;
+  if (msg == WM_PAINT && image) {
+    PAINTSTRUCT ps;
+    HDC dc = BeginPaint(hwnd, &ps);
+    RECT rect;
+    GetClientRect(hwnd, &rect);
+    const json &options = g_main_opts["splash"];
+    int rgb = (int)jnum(options, app_dark() ? "dark" : "light", 0);
+    int r = rgb >> 16, g = (rgb >> 8) & 255, b = rgb & 255;
+    HBRUSH bg = CreateSolidBrush(RGB(r, g, b));
+    FillRect(dc, &rect, bg);
+    DeleteObject(bg);
+    if (image->icon && image->width && image->height) {
+      double scale = std::min({jnum(options, "width", 96) * hwnd_scale(hwnd) / image->width,
+                               (double)rect.right / image->width, (double)rect.bottom / image->height});
+      int width = (int)std::round(scale * image->width), height = (int)std::round(scale * image->height);
+      DrawIconEx(dc, (rect.right - width) / 2, (rect.bottom - height) / 2, image->icon, width, height, 0, nullptr, DI_NORMAL);
+    } else {
+      SetBkMode(dc, TRANSPARENT);
+      SetTextColor(dc, r * 299 + g * 587 + b * 114 > 128000 ? RGB(0, 0, 0) : RGB(255, 255, 255));
+      HFONT font = CreateFontW(-(int)(24 * hwnd_scale(hwnd)), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                               DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+      HGDIOBJ old = SelectObject(dc, font);
+      DrawTextW(dc, wide(app_name()).c_str(), -1, &rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+      SelectObject(dc, old);
+      DeleteObject(font);
+    }
+    EndPaint(hwnd, &ps);
+    return 0;
+  }
+  return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static void size_splash(Window *w) {
+  if (!w->splash) return;
+  RECT rect;
+  GetClientRect(w->hwnd, &rect);
+  SetWindowPos(w->splash, HWND_TOP, 0, 0, rect.right, rect.bottom, SWP_NOACTIVATE);
+}
+
+static void remove_splash(Window *w) {
+  KillTimer(w->hwnd, kFadeTimer);
+  HWND layer = w->splash;
+  w->splash = nullptr;
+  if (layer) DestroyWindow(layer);
+}
+
+static void finish_startup(Window *w) {
+  w->launching = false;
+  KillTimer(w->hwnd, kSplashTimer);
+  KillTimer(w->hwnd, kRevealTimer);
+  reveal_window(w);
+  if (!w->splash || w->splashFade) return;
+  BOOL animate = TRUE;
+  SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0);
+  if (animate && jnum(g_main_opts["splash"], "fadeDuration", 150) > 0) {
+    SetWindowLongPtrW(w->splash, GWL_EXSTYLE, WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT);
+    w->splashFade = GetTickCount64();
+    if (SetLayeredWindowAttributes(w->splash, 0, 255, LWA_ALPHA) && SetTimer(w->hwnd, kFadeTimer, 16, nullptr)) return;
+  }
+  remove_splash(w);
 }
 
 static std::wstring autosave_key(const std::string &name) {
@@ -1363,6 +1448,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (!w->vibrancy.empty()) paint_under_view(w);
       view_resize(&w->view);
       embedded_views_resized(w);
+      size_splash(w);
       if (wp != SIZE_MINIMIZED) emit_bounds(w);
       // A hidden window sized before it first shows is still loading for that first show.
       if (wp == SIZE_MINIMIZED || IsWindowVisible(hwnd)) {
@@ -1437,9 +1523,25 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (HIWORD(wp) == 0 && lp == 0 && handle_menu_command(LOWORD(wp), w->id)) return 0;
       break;
     case WM_TIMER:
+      if (wp == kSplashTimer) {
+        KillTimer(hwnd, kSplashTimer);
+        if (!w->shown) {
+          w->splash = CreateWindowExW(WS_EX_NOACTIVATE, kSplashClass, nullptr, WS_CHILD | WS_VISIBLE,
+                                      0, 0, 0, 0, hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+          if (w->splash) {
+            size_splash(w);
+            reveal_window(w);
+          }
+        }
+        return 0;
+      }
+      if (wp == kFadeTimer && w->splash) {
+        double progress = (GetTickCount64() - w->splashFade) / jnum(g_main_opts["splash"], "fadeDuration", 150);
+        if (progress >= 1 || !SetLayeredWindowAttributes(w->splash, 0, (BYTE)(255 * (1 - progress)), LWA_ALPHA)) remove_splash(w);
+        return 0;
+      }
       if (wp == kRevealTimer) {
-        KillTimer(hwnd, kRevealTimer);
-        reveal_window(w);
+        finish_startup(w);
         return 0;
       }
       break;
@@ -1469,6 +1571,8 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_DESTROY:
       KillTimer(hwnd, kRevealTimer);
+      KillTimer(hwnd, kSplashTimer);
+      KillTimer(hwnd, kFadeTimer);
       SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
       destroy_window_state(w);
       return 0;
@@ -1514,6 +1618,9 @@ static void register_classes() {
   wc.hIcon = app_icon(false);
   wc.hIconSm = app_icon(true);
   wc.lpszClassName = kWindowClass;
+  RegisterClassExW(&wc);
+  wc.lpszClassName = kSplashClass;
+  wc.lpfnWndProc = splash_proc;
   RegisterClassExW(&wc);
 
   WNDCLASSEXW mc{sizeof mc};
@@ -1637,7 +1744,17 @@ static int create_window(const json &o) {
   bool visible = jbool(o, "visible", jbool(o, "show", true));
   if (!visible) w->shown = true; // never auto-reveal; window.show() does
   else if (!hidden) reveal_window(w);
-  else SetTimer(hwnd, kRevealTimer, (UINT)jnum(o, "readyTimeoutMs", 3000), nullptr);
+  else {
+    UINT timeout = (UINT)jnum(o, "readyTimeoutMs", 3000);
+    SetTimer(hwnd, kRevealTimer, timeout, nullptr);
+    if (w->id == 1 && jhas(o, "splash") && o["splash"].is_object()) {
+      UINT delay = (UINT)jnum(o["splash"], "delay", 100);
+      if (delay < timeout) {
+        w->launching = true;
+        SetTimer(hwnd, kSplashTimer, delay, nullptr);
+      }
+    }
+  }
 
   if (jhas(o, "url")) view_navigate(&w->view, jstr(o, "url"));
   else if (jhas(o, "html")) view_set_html(&w->view, jstr(o, "html"));
@@ -1686,7 +1803,8 @@ int create_app_window(const json &opts) {
 // Called by the bridge's DOMContentLoaded.
 static void page_ready(int id) {
   if (Window *w = find_window(id)) {
-    reveal_window(w);
+    if (w->launching) backend_eval_in_page(id, SD_REQUEST_FRAME);
+    else reveal_window(w);
     emit_raw(json{{"type", "ready"}, {"window", id}});
   } else if (!sheet_page_ready(id)) {
     popover_page_ready(id);
@@ -1775,6 +1893,9 @@ std::vector<int> backend_page_ids() {
 }
 
 void backend_page_ready(int nativeId) { page_ready(nativeId); }
+void backend_page_painted(int nativeId) {
+  if (Window *w = find_window(nativeId); w && w->launching) finish_startup(w);
+}
 
 int backend_public_window_id(int nativeId) { return (!g_order.empty() && g_order.front() == nativeId) ? 0 : nativeId; }
 int backend_native_window_id(int publicId) { return publicId == 0 ? primary_window() : publicId; }

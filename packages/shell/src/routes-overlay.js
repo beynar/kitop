@@ -6,6 +6,8 @@
 // reload don't notice. A project using none of this keeps its own folder, untouched.
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { dirname, join, posix, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import MagicString from "magic-string";
 
 const VARIANT = /^(\+.+)\.desktop(\.[^.]+)$/;
 const IGNORED_BY_KIT = /\.(test|spec|stories)\./;
@@ -36,13 +38,18 @@ function matcher(patterns) {
  * The route files one side sees: where they appear under the routes folder, and the real file.
  * Null when that's what the folder has already, which leaves SvelteKit on the real one.
  */
-export function planRoutes(routes, side, exclude = []) {
+export function planRoutes(routes, side, exclude = [], skeletons) {
   const excluded = matcher(side === "desktop" ? exclude : []);
   const files = new Map();
   let differs = false;
-  const walk = (dir, id) => {
+  const walk = (dir, id, inherited) => {
     const entries = readdirSync(dir, { withFileTypes: true });
     const isDir = (e) => (e.isSymbolicLink() ? statSync(join(dir, e.name)).isDirectory() : e.isDirectory());
+    // Collect only the skeletons used by a page on this side. A folder may supply one to
+    // descendants even if it has no page of its own (a route group, an excluded leaf).
+    const skeleton = skeletons && entries.some((e) => e.name === "skeleton.svelte" && !isDir(e))
+      ? join(dir, "skeleton.svelte")
+      : inherited;
     const names = entries.filter((e) => !isDir(e) && e.name.startsWith("+") && !IGNORED_BY_KIT.test(e.name)).map((e) => e.name);
     const variants = names.filter((n) => VARIANT.test(n)).map((n) => n.replace(VARIANT, "$1$2"));
     if (variants.length) differs = true;
@@ -57,12 +64,13 @@ export function planRoutes(routes, side, exclude = []) {
         continue;
       }
       place(name, as);
+      if (skeleton && /^\+page\b/.test(as)) skeletons.set(id || "/", skeleton);
     }
     for (const entry of entries) {
       if (!isDir(entry)) continue;
       const child = `${id}/${entry.name}`;
       if (excluded.subtree(child)) differs = true;
-      else walk(join(dir, entry.name), child);
+      else walk(join(dir, entry.name), child, skeleton);
     }
   };
   if (excluded.subtree("/")) throw new Error("kitop: routes.exclude leaves the app without routes");
@@ -155,11 +163,42 @@ function desktopHooks(kit, root) {
   }
 }
 
+// Kit 3 renders layouts recursively in root.svelte. Only its last branch renders the page.
+// Leave the component, its props, snapshot binding and error boundary in Kit's hands. This
+// source contract is exercised against both the pinned and latest Kit in kit-contract.test.ts.
+function withSkeletons(code, id, skeletons, timing) {
+  const script = code.indexOf("</script>");
+  const leaf = /\{:else\}([\s\S]*?<Component\s[^>]*\{error\}\s*\/>)/.exec(code);
+  if (script < 0 || !leaf) throw new Error("kitop: unrecognized SvelteKit root.svelte. Set skeletons: false to disable route skeletons.");
+  const path = (file) => JSON.stringify(file.replaceAll("\\", "/"));
+  const runtime = (name) => path(fileURLToPath(new URL(`./navigation/${name}`, import.meta.url)));
+  const imports = new Map();
+  for (const [route, file] of skeletons) {
+    if (!imports.has(file)) imports.set(file, []);
+    imports.get(file).push(route);
+  }
+  const registry = [...imports].map(([file, ids]) => `[${JSON.stringify(ids)}, () => import(${path(file)})]`).join(",\n");
+  const source = new MagicString(code);
+  source.appendLeft(script, `
+    import KitopSkeleton from ${runtime("Skeleton.svelte")};
+    import { installSkeletons } from ${runtime("install.svelte.ts")};
+    const kitopPage = import.meta.env.SSR ? undefined : installSkeletons(${JSON.stringify(timing)}, [${registry}]);
+  `);
+  source.appendLeft(leaf.index + "{:else}".length, "\n\t\t\t<KitopSkeleton pending={kitopPage}>");
+  source.appendLeft(leaf.index + leaf[0].length, "\n\t\t\t</KitopSkeleton>");
+  return { code: source.toString(), map: source.generateMap({ source: id, includeContent: true, hires: true }) };
+}
+
 /** Also what tells code which side it's built for, so that a side's imports can leave the other's bundle. */
-export function routesOverlay(side, options = {}) {
+export function routesOverlay(side, options = {}, skeletonOptions = {}) {
   let routes;
   let out;
   let active = false;
+  const skeletons = skeletonOptions === false ? undefined : new Map();
+  const timing = { delay: skeletonOptions?.delay ?? 100, minDuration: skeletonOptions?.minDuration ?? 0 };
+  for (const [option, value] of Object.entries(timing)) {
+    if (!Number.isFinite(value) || value < 0 || value > 2147483647) throw new Error(`kitop: skeletons.${option} must be a non-negative number of milliseconds up to 2147483647`);
+  }
   return {
     name: "kitop:routes",
     enforce: "pre",
@@ -175,9 +214,17 @@ export function routesOverlay(side, options = {}) {
         // Its nested builds come through here again, with what was set the first time.
         if (given !== out) routes = given;
         if (side === "desktop") desktopHooks(kit, root);
-        const files = existsSync(routes) ? planRoutes(routes, side, options.exclude) : null;
+        skeletons?.clear();
+        const files = existsSync(routes) ? planRoutes(routes, side, options.exclude, skeletons) : null;
         active = !!files;
-        if (!files || given === out) return { define };
+        // Kit scans +files. Include these components too, or the first navigation can make
+        // Vite discover a new dependency and reload the page mid-navigation.
+        const config = { define };
+        if (skeletons?.size) {
+          const entries = [...new Set(skeletons.values())].map((file) => file.replaceAll("\\", "/").replace(/[()[\]{}*?!]/g, "\\$&"));
+          config.optimizeDeps = { entries };
+        }
+        if (!files || given === out) return config;
         writeRoutes(out, files);
         kit.files.routes = out;
         // So that `./$types` next to the real files finds what SvelteKit generates for the links.
@@ -192,15 +239,26 @@ export function routesOverlay(side, options = {}) {
             return result;
           },
         };
-        return { define };
+        return config;
+      },
+    },
+    transform: {
+      order: "pre",
+      // Vite adds a dependency version in dev. The component's CSS requests stay untouched.
+      filter: { id: /@sveltejs[\\/]kit[\\/]src[\\/]runtime[\\/]components[\\/]root\.svelte(?:\?v=[^&]+)?$/ },
+      handler(code, id) {
+        if (skeletons?.size) return withSkeletons(code, id, skeletons, timing);
       },
     },
     configureServer(server) {
       if (!routes) return;
       server.watcher.add(routes);
       const changed = (file) => {
-        if (!file.startsWith(routes) || !/[\\/]\+[^\\/]*$/.test(file)) return;
-        const files = planRoutes(routes, side, options.exclude);
+        if (!file.startsWith(routes) || !/[\\/]\+[^\\/]*$/.test(file) && !(skeletons && /[\\/]skeleton\.svelte$/.test(file))) return;
+        const next = skeletons && new Map();
+        const files = planRoutes(routes, side, options.exclude, next);
+        // A new or removed page can also change the registry. Ordinary edits use Svelte HMR.
+        if (next && (next.size !== skeletons.size || [...next].some(([id, path]) => skeletons.get(id) !== path))) return void server.restart();
         // Starting or ending with variants moves SvelteKit from one folder to the other.
         if (!!files !== active) return void server.restart();
         if (files) writeRoutes(out, files);

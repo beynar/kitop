@@ -23,8 +23,8 @@
 
 <svelte:head><title>Overview</title></svelte:head>
 
-<div class="flex flex-col gap-6 p-6">
-	<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+<div class="@container flex flex-col gap-6 p-6">
+	<div class="grid gap-4 @min-[36rem]:grid-cols-2 @min-[74rem]:grid-cols-4">
 		{#each stats as s (s.label)}
 			<section class="border-neutral-muted bg-surface-raised rounded-lg border p-4">
 				<p class="text-neutral-readable text-sm">{s.label}</p>

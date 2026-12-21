@@ -113,7 +113,9 @@ cat > src/lib/side-const.ts <<'PAGE'
 export const constant = () => 'SIDE_CONSTANT_DEP';
 PAGE
 echo '<p>SIDE_WEB_ONLY</p>' > src/routes/web-only/+page.svelte
+echo '<p>SIDE_WEB_ONLY_SKELETON</p>' > src/routes/web-only/skeleton.svelte
 echo '<p>SIDE_ONLY_DESKTOP</p>' > src/routes/only-desktop/+page.desktop.svelte
+echo '<p>SIDE_ONLY_DESKTOP_SKELETON</p>' > src/routes/only-desktop/skeleton.svelte
 cat > src/hooks.server.ts <<'PAGE'
 export const handle = async ({ event, resolve }) => {
   const response = await resolve(event);
@@ -137,6 +139,7 @@ for marker in SIDE_DESKTOP_PAGE SIDE_DESKTOP_DEP SIDE_DESKTOP_HOOK SIDE_ONLY_DES
   if grep -rq "$marker" site; then echo "$marker is in the website's build"; exit 1; fi
 done
 grep -rq SIDE_WEB_ONLY site || { echo "the website lost a route only the app excludes"; exit 1; }
+grep -rq SIDE_WEB_ONLY_SKELETON site/client || { echo "the website lost a route skeleton"; exit 1; }
 bunx kitop dev --port 4188 --strictPort >dev.log 2>&1 &
 dev=$!
 for i in $(seq 1 40); do curl -sf http://localhost:4188/where -o where.html && break; sleep 1; done
@@ -150,6 +153,8 @@ grep -q "a website" where.html 2>/dev/null || { echo "the website's page didn't 
 if bunx kitop dev --mac 2>/dev/null; then echo "kitop dev --mac ran on Linux"; exit 1; fi
 quiet bunx kitop build --linux
 ls .desktop/dist/*.tar.gz >/dev/null
+grep -rq SIDE_ONLY_DESKTOP_SKELETON .svelte-kit/output/client || { echo "the desktop app lost a route skeleton"; exit 1; }
+if grep -rq SIDE_WEB_ONLY_SKELETON .svelte-kit/output/client; then echo "the app includes an excluded skeleton"; exit 1; fi
 # With its own files, on the desktop: the real app, asked for real.
 cat > tests/sides.test.ts <<'TEST'
 import { afterAll, beforeAll, expect, test } from 'bun:test';

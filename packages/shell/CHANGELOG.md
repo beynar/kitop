@@ -2,6 +2,12 @@
 
 Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.dev/reference/versioning) says what each kind of release may change.
 
+## 0.1.1
+
+- Set `splash: true` in `desktop.config.ts` to show the app icon in the main window during a slow launch on macOS, Linux and Windows. The native layer adds no web view. Configure an image, width, light and dark backgrounds, delay and fade duration with `splash: { … }`.
+- Add `src/routes/skeleton.svelte` once for all slow navigations on the web and desktop. The closest `skeleton.svelte` in the destination folder or its parents wins. `WindowTabs` also shows it while a new tab's web view loads, including in split panes. The Vite plugin accepts `skeletons: { delay, minDuration }` or `skeletons: false`. Import the destination type `SkeletonProps` from `kitop/navigation`.
+- Includes the fixes for SvelteKit source maps and the starter from `0.1.1-next.0`.
+
 ## 0.1.1-next.0
 
 - `kitop create` now reads the counter with `$derived(await getClicks())`. New projects build without Svelte's `const_tag_deprecated` warning.

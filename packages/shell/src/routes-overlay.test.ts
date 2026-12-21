@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { planRoutes, writeRoutes } from "./routes-overlay.js";
+import { planRoutes, routesOverlay, writeRoutes } from "./routes-overlay.js";
 
 const root = mkdtempSync(join(tmpdir(), "routes-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -19,11 +19,66 @@ function project(files: string[]) {
 const seen = (plan: Map<string, string> | null, dir: string) => (plan ? Object.fromEntries([...plan].map(([as, file]) => [as.replaceAll("\\", "/"), file.slice(dir.length + 1).replaceAll("\\", "/")])) : null);
 
 describe("planRoutes", () => {
+  test("one root skeleton covers the app, and removing a section override restores the next parent", () => {
+    const section = "(app)/inbox/";
+    const dir = project(["skeleton.svelte", "+page.svelte", "settings/+page.svelte", section + "[thread]/attachments/+page.svelte"]);
+    for (const side of ["desktop", "web"] as const) {
+      const collect = () => {
+        const skeletons = new Map<string, string>();
+        planRoutes(dir, side, [], skeletons);
+        return seen(skeletons, dir);
+      };
+      const route = "/(app)/inbox/[thread]/attachments";
+      const defaults = { "/": "skeleton.svelte", "/settings": "skeleton.svelte", [route]: "skeleton.svelte" };
+      expect(collect()).toEqual(defaults);
+      const parent = join(dir, section, "skeleton.svelte");
+      writeFileSync(parent, "");
+      expect(collect()).toEqual({ ...defaults, [route]: section + "skeleton.svelte" });
+      rmSync(parent);
+      expect(collect()).toEqual(defaults);
+    }
+  });
+
   test("a project using none of it keeps its own folder", () => {
     const dir = project(["+page.svelte", "a/+page.ts", "a/helper.ts"]);
     expect(planRoutes(dir, "web")).toBeNull();
     expect(planRoutes(dir, "desktop")).toBeNull();
     expect(planRoutes(dir, "desktop", ["/nothing-here/**"])).toBeNull();
+  });
+
+  test("the nearest skeleton belongs to the destination's route id, including groups and layout resets", () => {
+    const dir = project([
+      "skeleton.svelte", "+page.svelte", "settings/+page.svelte", "settings/+page.server.ts",
+      "(app)/skeleton.svelte", "(app)/docs/+page.svelte", "(app)/docs/[id]/+page@.svelte",
+      "(app)/docs/[id]/skeleton.svelte", "(app)/docs/[id]/edit/+page.svelte", "api/+server.ts",
+    ]);
+    const skeletons = new Map<string, string>();
+    expect(planRoutes(dir, "web", [], skeletons)).toBeNull(); // no symlinks needed
+    expect(seen(skeletons, dir)).toEqual({
+      "/": "skeleton.svelte", "/settings": "skeleton.svelte", "/(app)/docs": "(app)/skeleton.svelte",
+      "/(app)/docs/[id]": "(app)/docs/[id]/skeleton.svelte", "/(app)/docs/[id]/edit": "(app)/docs/[id]/skeleton.svelte",
+    });
+  });
+
+  test("excluded pages and desktop-only pages never pull their skeletons into the other build", () => {
+    const dir = project([
+      "+page.svelte", "web/+page.svelte", "web/skeleton.svelte", "web/sub/+page.svelte",
+      "native/+page.desktop.svelte", "native/skeleton.svelte", "orphan/skeleton.svelte",
+    ]);
+    const collect = (side: "desktop" | "web", exclude = ["/web/**"]) => {
+      const skeletons = new Map<string, string>();
+      planRoutes(dir, side, exclude, skeletons);
+      return seen(skeletons, dir);
+    };
+    expect(collect("web")).toEqual({ "/web": "web/skeleton.svelte", "/web/sub": "web/skeleton.svelte" });
+    expect(collect("desktop")).toEqual({ "/native": "native/skeleton.svelte" });
+    expect(collect("desktop", ["/web"])).toEqual({ "/web/sub": "web/skeleton.svelte", "/native": "native/skeleton.svelte" });
+  });
+
+  test("invalid skeleton timings are reported at config time", () => {
+    expect(() => routesOverlay("desktop", {}, { delay: -1 })).toThrow("skeletons.delay");
+    expect(() => routesOverlay("web", {}, { minDuration: Infinity })).toThrow("skeletons.minDuration");
+    expect(() => routesOverlay("web", {}, { delay: 0 })).not.toThrow();
   });
 
   test("a variant takes the place of its file on the desktop, and the website doesn't see it", () => {

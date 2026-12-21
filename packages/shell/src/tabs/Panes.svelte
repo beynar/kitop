@@ -11,6 +11,8 @@
 	import { useTabs, type TabLike, type TabRender } from './tabs.svelte.ts';
 	import type { PaneLeaf, PaneNode, PaneSplit, PaneZone } from './panes.svelte.ts';
 	import { isolatedView } from './isolated.ts';
+	import Skeleton from '../navigation/Skeleton.svelte';
+	import { viewSkeletons, type Embedded } from '../navigation/pending.svelte.ts';
 	import { pointerDrag } from './pointer-drag.ts';
 	import { callPlatform } from '../platform/bus';
 	import { webview as webviewStore } from '../platform/stores.svelte';
@@ -22,13 +24,16 @@
 		class?: string;
 		bar?: BarProps;
 		tab?: Snippet<[TabRender]>;
+		embedded?: Embedded;
 		minPaneSize?: number;
 		/** Accessible name of the line between two panes. */
 		resizeLabel?: string;
 	}
 
-	let { class: className = '', bar, tab, minPaneSize = 180, resizeLabel = 'Resize panes' }: Props = $props();
+	let { class: className = '', bar, tab, embedded, minPaneSize = 180, resizeLabel = 'Resize panes' }: Props = $props();
 	const tabs = useTabs();
+	const skeletons = viewSkeletons();
+	const loading = (pane: PaneLeaf) => pane.active && pane.active !== pane.shown ? skeletons?.get(`${tabs.id}-${pane.active}`) : undefined;
 	const panes = tabs.panes!;
 	const edges = $derived(panes.edges());
 	/** How far past the gap the line between two panes can be grabbed, each side (px). */
@@ -316,7 +321,7 @@
 			}}
 		>
 			<TabBar {...bar} pane={n} {tab} />
-			<!-- The tab's page is drawn over this, in a web view of its own: empty here. -->
+			<!-- Until the tab's own view is drawn, the window can render its destination here. -->
 			<div
 				id={`${tabs.id}-pane-body-${n.id}`}
 				role="tabpanel"
@@ -324,6 +329,9 @@
 				data-sd-pane-body
 				use:observeBody
 			>
+				{#if loading(n)?.visible}
+					<div data-sd-pane-loading><Skeleton pending={loading(n)} {embedded} /></div>
+				{/if}
 				{#if zoneIn(n)}<div data-sd-pane-drop={zoneIn(n)} aria-hidden="true"></div>{/if}
 			</div>
 		</div>
@@ -366,7 +374,8 @@
 					tabs,
 					tab: t,
 					active: pane.active === t.id,
-					shown: pane.shown === t.id,
+					shown: pane.shown === t.id && !loading(pane)?.visible,
+					skeletons,
 					suspended: tabs.suspended.has(t.id),
 					box: () => boxOf(pane.id),
 					grab: () => {
@@ -426,6 +435,11 @@
 		position: relative;
 		flex: 1 1 0;
 		min-height: 0;
+	}
+	:where([data-sd-pane-loading]) {
+		position: absolute;
+		inset: 0;
+		overflow: hidden;
 	}
 	/* A boundary. The room to grab it is the gap itself: the panes' views take everything else, and
 	   nothing of the page's can reach over them. A line down its middle shows it. */

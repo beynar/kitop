@@ -140,8 +140,11 @@ bunx kitop init >/dev/null
 mkdir -p src/routes/where
 echo "<p>host is {host.available ? 'the desktop' : 'a website'}</p>" > src/routes/where/+page.svelte
 echo "<p>INIT_DESKTOP_PAGE</p>" > src/routes/where/+page.desktop.svelte
+echo "<p>INIT_ROUTE_SKELETON</p>" > src/routes/where/skeleton.svelte
 quiet node_only npx vite build
 grep -q "host is a website" build/where.html || { echo "the static page didn't render:"; ls build; exit 1; }
+grep -rq INIT_ROUTE_SKELETON build/_app || { echo "the site has no route skeleton"; exit 1; }
+if grep -q INIT_ROUTE_SKELETON build/where.html; then echo "the route skeleton appeared in the initial HTML"; exit 1; fi
 if grep -rq INIT_DESKTOP_PAGE build; then echo "a .desktop file is in the static site"; exit 1; fi
 [ ! -e .desktop/dist ] || { echo "the static site's build packaged a desktop app"; exit 1; }
 echo "static site: $(find build -type f | wc -l) files"

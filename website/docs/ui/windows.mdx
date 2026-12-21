@@ -29,7 +29,7 @@ window: { width: 960, height: 680, minWidth: 520, minHeight: 400, autosaveName: 
     backgroundThrottling: { type: "boolean", default: "true", description: "false disables WebKit background throttling on macOS. See Running out of sight below." },
     displayFrameRate: { type: "boolean", default: "false", description: "macOS: render at the display's refresh rate (120 Hz on ProMotion). See Animation at the display's rate below." },
     visible: { type: "boolean", default: "true", description: "Shown at launch. false creates it hidden (it still loads)." },
-    hiddenUntilReady: { type: "boolean", default: "true", description: "Keep the window invisible until DOMContentLoaded, to avoid a white flash." },
+    hiddenUntilReady: { type: "boolean", default: "true", description: "Wait for the first document before showing the window. An enabled launch splash can cover it earlier." },
     readyTimeoutMs: { type: "number", default: "3000", description: "How long hiddenUntilReady waits for the page before showing the window anyway (8000 in dev)." },
     animate: { type: "boolean | WindowAnimation", description: "Come in animated when it shows (macOS). See Animation below." },
     debug: { type: "boolean", description: "Enable the Web Inspector in the built app (right-click, Inspect Element). On by default in dev." },
@@ -39,6 +39,40 @@ window: { width: 960, height: 680, minWidth: 520, minHeight: 400, autosaveName: 
 `window: false` is the same as `window: { visible: false }` without waiting for the page (`hiddenUntilReady` off): the main window is created hidden, for [menu-bar apps](/ui/menu-bar-and-popovers). It still loads your app and can be shown with `host.window.show()`.
 
 `quitOnLastWindowClosed` is a top-level key of `desktop.config.ts`, not part of `window`. It defaults to `true`. Set it to `false` to hide the last visible window instead of quitting: its page keeps its state, background work and push connections go on, and a Dock click, a notification click or a second launch shows it again.
+
+## Launch splash
+
+Add one setting to `desktop.config.ts` to show the [app icon](/shipping/app-icon) while the first page loads.
+
+```ts desktop.config.ts
+import { defineConfig } from 'kitop/config';
+
+export default defineConfig({
+  appName: 'Notes',
+  identifier: 'com.example.notes',
+  splash: true
+});
+```
+
+On macOS, Windows and Linux, kitop draws the splash in the main window. The same web view loads your normal server-rendered page underneath. This adds no window, web view or intermediate HTML document. If there's no icon, kitop uses the app name.
+
+By default, the splash appears after 100 ms. A fast launch skips it. Once the first frame is ready, the layer fades out over 150 ms. In a split [WindowTabs](/ui/tabs) layout it waits for the focused pane to show its first tab. The window's `readyTimeoutMs` stops the wait even if the page never signals readiness. The splash itself never signals that the app is ready.
+
+To supply a logo or match the app's background, use an object in place of `true`.
+
+```ts
+splash: {
+  image: './assets/logo.png',
+  width: 96,
+  background: { light: '#ffffff', dark: '#18181b' },
+  delay: 100,
+  fadeDuration: 150
+}
+```
+
+All [splash settings](/reference/config#splash) are optional. Set `delay: 0` to show the image immediately or `fadeDuration: 0` to skip the fade. Kitop also skips the fade when the system requests reduced motion.
+
+The splash is off by default. It runs only at launch, with a visible main window and `hiddenUntilReady` enabled. For links, reloads of data and new tabs in an open app, use [route skeletons](/ui/skeletons).
 
 ## At run time
 

@@ -6,7 +6,7 @@ import { $ } from "bun";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { USAGE_KEYS, sidecarEntries, usageDescriptions, type ResolvedConfig } from "../config.ts";
-import { appIcons } from "./icons.ts";
+import { appIcons, writeSplash } from "./icons.ts";
 import { compileStaged, sizeFlags } from "./bun-compile.ts";
 import { keepsTestChannel } from "./test-channel-policy.ts";
 import { buildLanguagePlugins } from "./native-langs.ts";
@@ -402,8 +402,9 @@ async function packageMac(c: ResolvedConfig, stage: string): Promise<PackageResu
   }
 
   let icon: "none" | "icns" | "catalog" = "none";
-  if (c.icon) {
-    const icons = await appIcons(c.root, c.icon);
+  const icons = c.icon ? await appIcons(c.root, c.icon) : null;
+  await writeSplash(c.splash, join(app, "Contents/Resources"), icons?.macosPng);
+  if (icons) {
     copyFileSync(icons.icns, join(app, "Contents/Resources/AppIcon.icns"));
     icon = (await compileIconCatalog(icons.iconComposer, join(app, "Contents/Resources"), work)) ? "catalog" : "icns";
   }

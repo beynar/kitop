@@ -21,6 +21,7 @@ export default defineConfig({ appName: 'Notes', identifier: 'com.example.notes' 
     icon: { type: "string | { source: string; background?: string }", default: "icon.png, icon.svg, then static/icon.png", description: "One square image for every target. See [App icon](/shipping/app-icon)." },
     copyright: { type: "string" },
     window: { type: "WindowOptions | false", default: "{}", description: "The main window; `false` creates a hidden shell window for menu-bar apps. See [Windows](/ui/windows)." },
+    splash: { type: "boolean | SplashConfig", default: "false", description: "Show a native [launch splash](/ui/windows#launch-splash) over the main window while its first page loads." },
     quitOnLastWindowClosed: { type: "boolean", default: "true", description: "Built app: `false` hides the last window and keeps the app running (jobs, push connection, page state). A Dock click, a notification click or a second launch shows it. The dev shell always uses `true`." },
     trayOnly: { type: "boolean", default: "false", description: "macOS `LSUIElement`: no Dock icon, no app menu." },
     singleInstance: { type: "boolean", default: "true (built app)", description: "A second launch hands its documents and links to the running app (`openFiles` / `openUrls`, `secondInstance`). Linux and Windows; macOS does it natively. Not forwarded to the dev shell, which defaults to `false`." },
@@ -74,6 +75,20 @@ The image is a PNG, JPEG or WebP of 1024 px or more; SVG works only when buildin
   }}
 />
 
+## splash
+
+Set `splash: true` to use the defaults, or pass an object. The first page loads behind the native layer. The splash is skipped for hidden main windows, `hiddenUntilReady: false`, and launches that finish before `delay`. The window's `readyTimeoutMs` also bounds the wait.
+
+<TypeTable
+  type={{
+    image: { type: "string", default: "app icon, then app name", description: "Image path relative to the project. PNG, JPEG or WebP. SVG when building on macOS. Packaged as a PNG." },
+    width: { type: "number", default: "96", description: "Positive image width in logical pixels. The image keeps its aspect ratio and fits the window." },
+    background: { type: "string | { light: string; dark: string }", default: "light #ffffff, dark #18181b", description: "Opaque #rgb or #rrggbb. A single colour applies in both modes." },
+    delay: { type: "number", default: "100", description: "Milliseconds after window creation before showing the splash. Set to 0 for immediate display." },
+    fadeDuration: { type: "number", default: "150", description: "Fade-out in milliseconds. Use 0 for an immediate handoff. The system’s reduced motion setting also skips the fade." },
+  }}
+/>
+
 ## window
 
 <TypeTable
@@ -92,7 +107,7 @@ The image is a PNG, JPEG or WebP of 1024 px or more; SVG works only when buildin
     backgroundThrottling: { type: "boolean", default: "true", description: "macOS: `false` keeps the page running at full speed when hidden or covered." },
     displayFrameRate: { type: "boolean", default: "false", description: "macOS: render at the display's refresh rate (120 Hz on ProMotion) instead of near 60 fps. See [Animation at the display's rate](/ui/windows#animation-at-the-displays-rate)." },
     visible: { type: "boolean", default: "true" },
-    hiddenUntilReady: { type: "boolean", default: "true", description: "Invisible until DOMContentLoaded (no white flash)." },
+    hiddenUntilReady: { type: "boolean", default: "true", description: "Wait for the first document before showing the window. An enabled splash can cover it earlier." },
     animate: { type: "boolean | WindowAnimation", default: "false", description: "Come in animated when it shows (macOS). `true` uses the animation defaults below. Elsewhere it shows at once." },
     readyTimeoutMs: { type: "number", default: "3000 (8000 in dev)", description: "Reveal the window after this timeout if the page is not ready." },
     debug: { type: "boolean", default: "false (true in dev)", description: "Enable the Web Inspector." },

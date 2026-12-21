@@ -78,6 +78,7 @@ bool backend_is_main_thread();
 void backend_eval_in_page(int native_id, const std::string &js);
 std::vector<int> backend_page_ids();        // every web view that receives events
 void backend_page_ready(int native_id);     // DOMContentLoaded from the bridge
+void backend_page_painted(int native_id);   // requested by the native launch layer
 int backend_public_window_id(int native_id); // 0 = primary window
 int backend_native_window_id(int public_id);
 void *backend_native_window(int native_id);  // GtkWindow* / HWND

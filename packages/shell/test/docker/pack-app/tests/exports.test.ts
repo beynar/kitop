@@ -8,7 +8,7 @@ const manifest = await Bun.file('node_modules/kitop/package.json').json();
 // In src/routes/exports/+page.svelte.
 const inPage = ['./client', './native', './tabs', './tabs/WindowTabs.svelte', './platform', './stores', './platform/MenuBar.svelte', './platform/StatusItem.svelte', './platform/Popover.svelte', './platform/PopoverContent.svelte', './platform/window-state', './platform/store', './ai', './ai-sdk'];
 const onBun = ['.', './server', './websocket', './worker', './worker-env', './adapter', './updater', './push', './push-server', './push-protocol', './vite', './config', './test', './tailwind', './package.json'];
-const notImported = ['./globals', './push/service-worker.js']; // types only; a service worker's script
+const notImported = ['./globals', './navigation', './push/service-worker.js']; // types only; a service worker's script
 
 let app: AppHandle;
 beforeAll(async () => (app = await launch(process.env.DESKTOP_TEST_DEV ? { dev: true } : {})));

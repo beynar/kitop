@@ -10,6 +10,7 @@
 
 #include <set>
 #include "shell.h"
+#include "portable/launch.h"
 
 // ---------------------------------------------------------------------------
 // PlatformCall
@@ -182,6 +183,7 @@ static NSString *const kBridgeScript =
      "setSink:(fn)=>{sink=fn;for(const [n,d] of q.splice(0))fn(n,d);},"
      "deliver:(n,d)=>{sink?sink(n,d):q.push([n,d]);}});"
      "document.addEventListener('DOMContentLoaded',()=>post({t:'ready'}));"
+     SD_WATCH_FRAME("post")
      // No elastic overscroll (rubber band): zero specificity, so the app's CSS can bring it back.
      // CSS materials (src/host/materials.ts): html[data-desktop-materials] for the page's CSS, and
      // the properties not inherited, so only the element that declares one carries it.
@@ -249,6 +251,10 @@ static BOOL origin_allowed(WKFrameInfo *frame) {
       g_ready_pages.insert(self.windowId);
       shell_on_page_ready(self.windowId);
     }
+    return;
+  }
+  if ([t isEqual:@"painted"]) {
+    if (message.frameInfo.isMainFrame && g_ready_pages.count(self.windowId)) shell_on_page_painted(self.windowId);
     return;
   }
   if ([t isEqual:@"drag"] || [t isEqual:@"dragDouble"]) {

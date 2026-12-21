@@ -35,6 +35,7 @@ import { join, relative, resolve } from "node:path";
 import MagicString, { type SourceMap } from "magic-string";
 import { ICON_CANDIDATES, findIcon, loadConfig, sidecarEntries, usageDescriptions, type DesktopConfig, type ResolvedConfig } from "./config.ts";
 import { kitOptions, routesOverlay, type RoutesOptions } from "./routes-overlay.js";
+import type { SkeletonOptions } from "./navigation.ts";
 import desktopAdapter from "./adapter.js";
 import { writeHostTypes } from "./host/types-file.js";
 import { shippedModules } from "./build/notices.ts";
@@ -64,6 +65,8 @@ export interface DesktopPluginOptions {
   website?: boolean;
   /** Which routes the desktop app has. A `.desktop` file (`+page.desktop.svelte`) takes the place of its route file there. */
   routes?: RoutesOptions;
+  /** A skeleton.svelte next to a page or in a parent folder while the page loads. On by default. */
+  skeletons?: SkeletonOptions | false;
 }
 
 
@@ -93,7 +96,7 @@ export async function desktop(options: DesktopPluginOptions = {}): Promise<Plugi
   // In dev, the app's server runs in this process: the system's certificates and proxy for it too.
   if (process.env.NODE_ENV !== "production") (await import("./system-network.ts")).applySystemNetwork(config.network);
   writeHostTypes(config.root);
-  return [routesOverlay("desktop", options.routes), shellAdapter(config), notices(), hydrationMarker(config.osPermissions, { foreground: config.notifications?.foreground ?? true }, { server: config.push?.server ?? null }), pushServiceWorker(), oauthDev(config.appName), websocketDev(config), serverEntry(config, "websocket"), serverEntry(config, "mcp"), mcpDev(config), devPlugin(config, options)];
+  return [routesOverlay("desktop", options.routes, options.skeletons), shellAdapter(config), notices(), hydrationMarker(config.osPermissions, { foreground: config.notifications?.foreground ?? true }, { server: config.push?.server ?? null }), pushServiceWorker(), oauthDev(config.appName), websocketDev(config), serverEntry(config, "websocket"), serverEntry(config, "mcp"), mcpDev(config), devPlugin(config, options)];
 }
 
 // What of node_modules the pages and the server bundle, for the app's THIRD_PARTY_NOTICES.txt.
@@ -509,6 +512,7 @@ function devPlugin(config: ResolvedConfig, options: DesktopPluginOptions): Plugi
 
     const dev = {
       appIcon,
+      splash: config.splash && await (await import("./build/icons.ts")).writeSplash(config.splash, join(config.root, ".desktop/dev"), appIcon),
       appName: config.appName,
       identifier: config.identifier,
       version: config.version,
@@ -621,12 +625,15 @@ function devPlugin(config: ResolvedConfig, options: DesktopPluginOptions): Plugi
       const natives = prepareServerNatives();
       s.middlewares.use((_req: unknown, _res: unknown, next: () => void) => void natives.then(() => next()));
       if (options.noWindow || process.env.KITOP_NO_WINDOW) return;
-      const watched = [config.configFile, config.native, ...iconFiles].filter(Boolean) as string[];
+      const watched = [config.configFile, config.native, config.splash?.image, ...iconFiles].filter(Boolean) as string[];
       for (const w of watched) s.watcher.add(w);
       s.watcher.on("add", (file) => (isPythonSource(file) ? pythonChanged() : void iconChanged(file)));
       s.watcher.on("unlink", (file) => (isPythonSource(file) ? pythonChanged() : void iconChanged(file)));
       s.watcher.on("change", (file) => {
-        if (iconFiles.includes(file)) void iconChanged(file);
+        if (file === config.splash?.image) {
+          const url = s.resolvedUrls?.local[0];
+          if (url) void restartShell(url);
+        } else if (iconFiles.includes(file)) void iconChanged(file);
         else if (isPythonSource(file)) pythonChanged();
         else if (pythonDir && file.startsWith(pythonDir)) return; // the environment, caches, uv.lock
         // Written by the builds themselves (cargo's lockfile, a target/ from a manual build): not edits.

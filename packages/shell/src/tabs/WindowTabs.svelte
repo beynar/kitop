@@ -15,6 +15,7 @@
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import type { Embedded } from '../navigation/pending.svelte.ts';
 	import type { WindowAnimation } from '../platform/index';
 	import { TabGroup, forView, setTabs, type TabLike, type TabRender } from './tabs.svelte.ts';
 	import TabBar from './TabBar.svelte';
@@ -64,8 +65,9 @@
 		tab?: Snippet<[TabRender]>;
 		/** Where the bar and the content go (default: the bar above the content). */
 		layout?: Snippet<[{ bar: Snippet<[BarProps?]>; content: Snippet<[{ class?: string; bar?: BarProps }?]>; api: TabGroup<Tab> }]>;
-		/** The page alone, in a kept-alive tab's own web view (default: just the page). */
-		embedded?: Snippet<[{ page: Snippet }]>;
+		/** The page in a tab's own web view. While it loads, the window uses this same
+		 *  frame around its skeleton, with the destination in `target`. */
+		embedded?: Embedded;
 	}
 
 	let {
@@ -130,11 +132,21 @@
 	$effect(() => group.connect());
 	// A pane's page: its window hears where its router goes and which tabs it asks for.
 	$effect(() => (inView && split ? connectPaneView(keepAlive) : undefined));
+	// On a split launch the server renders the window chrome first. Only the first
+	// visible pane has a frame for the native launch layer to uncover.
+	let firstPane = $state(false);
+	$effect(() => {
+		if (!inView && !firstPane && group.panes?.focused.shown) {
+			firstPane = true;
+			window.dispatchEvent(new Event('desktop:pane-shown'));
+		}
+	});
 </script>
 
 <svelte:head>
 	<!-- Server-rendered as a view: it can be shown before hydration (see host/client.ts). -->
 	{#if inView}<meta name="desktop-view" content="" />{/if}
+	{#if split && !inView && !firstPane}<meta name="desktop-panes" content="pending" />{/if}
 </svelte:head>
 
 {#snippet bar(props: BarProps = {})}
@@ -143,9 +155,9 @@
 
 {#snippet content(props: { class?: string; bar?: BarProps } = {})}
 	{#if split}
-		<Panes class={props.class} bar={props.bar} {tab} {minPaneSize} {resizeLabel} />
+		<Panes class={props.class} bar={props.bar} {tab} {minPaneSize} {resizeLabel} embedded={embeddedSnippet} />
 	{:else}
-		<TabContent class={props.class}>{@render page()}</TabContent>
+		<TabContent class={props.class} embedded={embeddedSnippet}>{@render page()}</TabContent>
 	{/if}
 {/snippet}
 

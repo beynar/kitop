@@ -141,6 +141,7 @@ NS_ASSUME_NONNULL_BEGIN
 void shell_emit(NSDictionary *event);
 /// Called by the bridge when a page's DOMContentLoaded arrives.
 void shell_on_page_ready(int native_id);
+void shell_on_page_painted(int native_id);
 /// Install the page bridge (WKUserScript + origin-checked message handler).
 void platform_attach_webview(int native_id, WKWebView *webview);
 /// Title bar style (default | hidden | hiddenInset) + the page's chrome CSS variables.

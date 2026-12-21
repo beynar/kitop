@@ -1,0 +1,98 @@
+---
+title: Route skeletons
+description: Show a placeholder in the page while SvelteKit loads the destination, on desktop and the web.
+---
+
+Put a single `skeleton.svelte` in the root of your routes to cover the whole app. Keep your existing `load` functions, including any blocking `await` in `+page.server.ts`. The [Vite plugin](/concepts/configuration#the-vite-plugin) finds the component automatically on both desktop and the web. There's no layout or page wrapper to add.
+
+```svelte src/routes/skeleton.svelte
+<span role="status">Loading page…</span>
+{#each Array(6) as _}
+  <div class="row"></div>
+{/each}
+
+<style>
+  .row {
+    height: 2.5rem;
+    margin-block: 0.5rem;
+    border-radius: 0.375rem;
+    background: color-mix(in srgb, currentColor 10%, transparent);
+  }
+</style>
+```
+
+On a link, `goto()` or history traversal, kitop loads the destination's skeleton alongside its page. If the page is still loading after 100 ms, the skeleton takes its place. The current page stays mounted underneath, so an interrupted navigation can return to it with its state intact. The surrounding layouts stay visible until SvelteKit renders the destination or its error page.
+
+A fast navigation skips the skeleton. Hovering over a link to preload it doesn't show one. If the destination has no skeleton, the previous page stays visible as usual.
+
+## Sharing a skeleton
+
+For each destination, kitop starts in the page's folder and looks up through the parents until it finds a `skeleton.svelte`. A section can override the default for its whole subtree. A single page can override both. Route groups count, even when they have no layout of their own.
+
+```text
+src/routes/
+  skeleton.svelte
+  (app)/
+    skeleton.svelte
+    settings/+page.svelte
+    documents/
+      skeleton.svelte
+      +page.svelte
+      [id]/+page.svelte
+  login/+page.svelte
+```
+
+Both document pages share the documents skeleton. Settings inherits the one in `(app)`. Login uses the root default. Delete the documents skeleton and the documents inherit from `(app)` again. Without a root file, branches with no match keep the current page visible.
+
+If a Vite plugin generates the routes directory, include the skeletons in its output. Run that plugin before `sveltekit()` and `desktop()`, with `enforce: 'pre'` and `config: { order: 'pre', handler: generateRoutes }`. This makes the files available when kitop scans the routes, even on a clean build.
+
+## Destination props
+
+The skeleton receives the destination's SvelteKit route ID, decoded parameters and URL. The current page's data still belongs to the page you're leaving. A skeleton can ignore all three props.
+
+```svelte src/routes/documents/[id]/skeleton.svelte
+<script lang="ts">
+  import type { SkeletonProps } from 'kitop/navigation';
+
+  let { params, url, route }: SkeletonProps = $props();
+</script>
+
+<section data-route={route.id}>
+  <p role="status">Loading document {params.id}…</p>
+  {#if url.searchParams.has('comments')}
+    <aside>Loading comments…</aside>
+  {/if}
+</section>
+```
+
+Keep these components small. Their code loads on demand. Match the page's spacing and row heights to keep content in place when it arrives.
+
+## Timing
+
+Both values are optional and in milliseconds. In your existing Vite plugin options, `delay` defaults to 100 and `minDuration` to 0. The minimum starts when the skeleton appears. A newer navigation cancels it.
+
+```ts vite.config.ts
+desktop({ skeletons: { delay: 100, minDuration: 150 } })
+```
+
+Use `desktop({ skeletons: false })` to turn off discovery, for example if your project already uses this filename for another purpose.
+
+## Tabs and panes
+
+[WindowTabs](/ui/tabs) uses the same convention. In an existing web view, the page's router handles the navigation. When a new view opens, the window draws the skeleton in that tab's panel while its first page loads. Other panes stay visible and background tabs don't take over the panel.
+
+If your `embedded` snippet supplies a header or padding, it also surrounds the new view's skeleton. During that preview, use the optional `target` for the destination instead of reading the window's current address.
+
+If a new tab is still loading after three seconds, kitop uses `view.getInfo` to decide whether to keep its skeleton visible. With a restricted bridge, allow that operation to cover longer loads. Without it, the tab falls back to its normal three-second timeout.
+
+## Try it in the dashboard
+
+In `examples/dashboard`, run `DASHBOARD_SLOW_START=1 bun run dev`. This adds 1.4 seconds to the first Overview request so the [launch splash](/ui/windows#launch-splash) is easy to see. Ordinary launches have no added delay. The example allows up to eight seconds for the first pane, even in a packaged build.
+
+1. Open **Reports**, then **This month**. Both routes inherit `reports/skeleton.svelte` from the parent of `[[period]]`. The report takes 1.4 seconds, and **Last week** responds immediately.
+2. Click **Refresh overview** to see `src/routes/skeleton.svelte`, the app default.
+3. Back in **Reports**, use the button next to **Refresh** to see the same report skeleton in a new tab.
+
+## First load and streaming
+
+A first full document request has no running app to draw a route skeleton. It still returns the page's normal server-rendered HTML. On desktop, `splash: true` can cover this wait in the [main window](/ui/windows#launch-splash). If the page returns a promise to stream part of its data after navigation, use a Svelte `{#await}` block for that part.

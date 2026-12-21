@@ -24,6 +24,7 @@ export default defineConfig({
     config: { type: "Partial<DesktopConfig>", description: "Override desktop.config.ts inline. Top-level keys replace the file's values; nested objects are not deep-merged: `config: { window: { width: 800 } }` drops the file's other `window` keys, such as `autosaveName`." },
     exitOnClose: { type: "boolean", default: "true", description: "Stop vite dev when the app window is closed." },
     website: { type: "boolean", default: "true", description: "`false` for a desktop app only: with no target, Vite builds and runs the app for the host, not a website." },
+    skeletons: { type: "false | { delay?: number; minDuration?: number }", default: "{ delay: 100, minDuration: 0 }", description: "Show the destination’s [route skeleton](/ui/skeletons) during slow navigations. Both times are in milliseconds. Use `false` to disable discovery." },
     noWindow: { type: "boolean", default: "false", description: "Don't open the native window in dev (browser-only dev). Any non-empty `KITOP_NO_WINDOW` also skips the shell, even if this option is `false`." },
   }}
 />
@@ -60,7 +61,7 @@ The plugin loads the first file it finds (`desktop.config.ts`, `.js`, then `.mjs
 | Area | Keys | Page |
 | --- | --- | --- |
 | Identity | `appName`, `identifier`, `version`, `icon`, `copyright` | [App icon](/shipping/app-icon) |
-| Main window | `window`, `quitOnLastWindowClosed`, `trayOnly`, `singleInstance` | [Windows](/ui/windows) |
+| Main window | `window`, `splash`, `quitOnLastWindowClosed`, `trayOnly`, `singleInstance` | [Windows](/ui/windows), [launch splash](/ui/windows#launch-splash) |
 | OS integration | `schemes`, `protocols`, `fileTypes`, `permissions`, `plist` | [Permissions](/features/permissions), [Host API](/host) |
 | Notifications | `notifications`, `push` | [Notifications and push](/features/notifications) |
 | Native code | `native`, `addons`, `sidecars` | [Native code](/native) |

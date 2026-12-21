@@ -1,10 +1,11 @@
 <script lang="ts">
 	import '../app.css';
-	import { page as pageState } from '$app/state';
+	import { navigating, page as pageState } from '$app/state';
 	import { Theme } from 'entasis/theme';
 	import { AppShell, type AppShellSidebarProps } from 'entasis/app-shell';
 	import type { SidebarDisplayState, SidebarGroup } from 'entasis/sidebar';
 	import { squaresFourIcon } from 'entasis/icons/squaresFour';
+	import { chartBarIcon } from 'entasis/icons/chartBar';
 	import { kanbanIcon } from 'entasis/icons/kanban';
 	import { calendarIcon } from 'entasis/icons/calendar';
 	import { sidebarIcon } from 'entasis/icons/sidebar';
@@ -27,6 +28,7 @@
 
 	const pages = {
 		'/': { title: 'Overview', subtitle: 'What needs your attention today' },
+		'/reports': { title: 'Reports', subtitle: 'Delivery across the workspace' },
 		'/board': { title: 'Board', subtitle: 'Drag tasks between columns' },
 		'/calendar': { title: 'Calendar', subtitle: 'Your week at a glance' },
 		'/activity': { title: 'Activity', subtitle: 'Keeps running in its own tab' },
@@ -36,9 +38,10 @@
 		'/native': { title: 'Native', subtitle: 'What Electron and Tauri apps reach for' },
 		'/modules': { title: 'Modules', subtitle: 'Your own Python, Rust and Swift, one API' }
 	} as const;
-	const pageOf = (path: string) => pages[path as keyof typeof pages] ?? pages['/'];
-	const current = $derived(pageOf(pageState.url.pathname));
-	const icons = { '/': squaresFourIcon, '/board': kanbanIcon, '/calendar': calendarIcon, '/activity': clockIcon, '/dialogs': appWindowIcon, '/form': textboxIcon, '/dock': bellRingingIcon, '/native': fingerprintIcon, '/modules': cpuIcon };
+	const section = (path: string) => path.startsWith('/reports/') ? '/reports' : path;
+	const pageOf = (path: string) => pages[section(path) as keyof typeof pages] ?? pages['/'];
+	const current = $derived(pageOf(navigating.to?.url.pathname ?? pageState.url.pathname));
+	const icons = { '/': squaresFourIcon, '/reports': chartBarIcon, '/board': kanbanIcon, '/calendar': calendarIcon, '/activity': clockIcon, '/dialogs': appWindowIcon, '/form': textboxIcon, '/dock': bellRingingIcon, '/native': fingerprintIcon, '/modules': cpuIcon };
 
 	// The window's tabs, for the header (the active tab's title) and the tests (dev).
 	let tabs = $state<TabGroup<TabLike>>();
@@ -75,6 +78,7 @@
 			label: 'Workspace',
 			items: [
 				{ label: 'Overview', href: '/', icon: squaresFourIcon, isActive: pageState.url.pathname === '/' },
+				{ label: 'Reports', href: '/reports', icon: chartBarIcon, isActive: section(pageState.url.pathname) === '/reports' },
 				{ label: 'Board', href: '/board', icon: kanbanIcon, badge: openTasks, isActive: pageState.url.pathname === '/board' },
 				{ label: 'Calendar', href: '/calendar', icon: calendarIcon, badge: upcoming().length, isActive: pageState.url.pathname === '/calendar' },
 				{ label: 'Activity', href: '/activity', icon: clockIcon, isActive: pageState.url.pathname === '/activity' },
@@ -114,7 +118,7 @@
 		bind:api={tabs}
 	>
 		{#snippet tab({ tab, active, close })}
-			{@const icon = tab.url ? globeIcon : (icons[new URL(tab.path ?? '/', 'http://x').pathname as keyof typeof icons] ?? squaresFourIcon)}
+			{@const icon = tab.url ? globeIcon : (icons[section(new URL(tab.path ?? '/', 'http://x').pathname) as keyof typeof icons] ?? squaresFourIcon)}
 			{@render icon({ class: `size-3.5 shrink-0 ${active ? 'text-primary' : 'text-neutral-readable'}` })}
 			<span class="min-w-0 flex-1 truncate">{tab.title || tab.path}</span>
 			<!-- For the pointer: a control inside a tab can't be reached by a screen reader. Delete closes the tab. -->
@@ -186,12 +190,13 @@
 			{/if}
 		{/snippet}
 
-		{#snippet embedded({ page })}
+		{#snippet embedded({ page, target })}
+			{@const heading = target ? pageOf(target.url.pathname) : current}
 			<div class="bg-surface-canvas min-h-dvh p-6">
 				{#if split && !pageState.url.pathname.startsWith('/sheets')}
 					<header class="mb-5">
-						<h1 class="text-neutral text-base font-semibold">{current.title}</h1>
-						<p class="text-neutral-readable text-sm">{current.subtitle}</p>
+						<h1 class="text-neutral text-base leading-6 font-semibold">{heading.title}</h1>
+						<p class="text-neutral-readable text-sm leading-5">{heading.subtitle}</p>
 					</header>
 				{/if}
 				{@render page()}

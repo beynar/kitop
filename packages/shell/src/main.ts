@@ -1,6 +1,7 @@
 // UI-thread half of the shell. Runs on Bun's main thread, which becomes the
 // native UI thread: once shell_run() is entered, this thread's JS event loop is
 // frozen until the run loop stops. Everything the app does happens in the Worker.
+import { dirname, resolve } from "node:path";
 import { openNative, cstr } from "./ffi.ts";
 import { logCrash, logFilePath, redirectConsole, shouldLogToFile } from "./logging.ts";
 import { isCompiledBinary } from "./updater/platform.ts";
@@ -35,10 +36,14 @@ async function run(opts: ShellOptions): Promise<never> {
   }
   // `window: false` (menu-bar apps): the run loop still needs a window; keep it hidden.
   const win = opts.window === false ? { visible: false, hiddenUntilReady: false } : opts.window;
+  // The dev image has an absolute path. Packaged images travel with the executable.
+  const splash = opts.splash?.image
+    ? { ...opts.splash, image: resolve(dirname(process.execPath), process.platform === "darwin" ? "../Resources" : ".", opts.splash.image) }
+    : opts.splash;
   const windowId = ui.shell_window_create(
     // `version`: app.getVersion on Linux/Windows (macOS reads Info.plist).
     // `args`/`cwd`: URLs and documents the app was opened with (Linux/Windows; macOS gets Apple events).
-    cstr(JSON.stringify({ title: opts.appName, appName: opts.appName, identifier: opts.identifier, version: opts.version, args: process.argv.slice(2), cwd: process.cwd(), singleInstance: opts.singleInstance ?? false, quitOnLastWindowClosed: opts.quitOnLastWindowClosed ?? true, appIcon: opts.appIcon, testChannel: opts.testChannel ?? false, usageDescriptions: opts.usageDescriptions, protocols: opts.protocols, ...win })),
+    cstr(JSON.stringify({ title: opts.appName, appName: opts.appName, identifier: opts.identifier, version: opts.version, args: process.argv.slice(2), cwd: process.cwd(), singleInstance: opts.singleInstance ?? false, quitOnLastWindowClosed: opts.quitOnLastWindowClosed ?? true, appIcon: opts.appIcon, testChannel: opts.testChannel ?? false, usageDescriptions: opts.usageDescriptions, protocols: opts.protocols, ...win, splash })),
   );
   if (windowId <= 0) {
     worker.terminate();

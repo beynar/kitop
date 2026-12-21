@@ -59,7 +59,7 @@ From there, it's links:
 | --- | --- |
 | A link, `goto()`, the sidebar | The active tab goes there — the page you leave is unmounted, as on any SvelteKit navigation |
 | `target="_blank"` / ⌘-click, middle click | A new tab on it, in front / in the background — on a `keepAlive` route too: another one, with its own view, running from the start (in the background too) |
-| A link or `goto()` to a `keepAlive` route | Its tab if it's open, else a new one: it runs in its own web view and goes on while you're elsewhere (timers, sockets, what you typed). The page you were on stays on screen until the view is drawn, then the window's address becomes the tab's: `page.url`, your sidebar's active link, follow it |
+| A link or `goto()` to a `keepAlive` route | Its tab if it's open, else a new one. The view keeps running while you're elsewhere. The previous page or the [route skeleton](/ui/skeletons) stays visible until the view is drawn. The window's address and `page.url` then follow the tab. |
 | ⌘T / the + button | A new tab on `newTab` |
 | ⌘W / × / Delete on a tab | Close the tab (`beforeClose` can keep it); the main window keeps a tab on `newTab` |
 | Drag a tab, or ⇧← ⇧→ on it | Reorder. A regular route tab can move to another window's bar; with at least two tabs, dragging it outside opens a new window. Kept-alive and external tabs stay in their window |
@@ -110,9 +110,11 @@ The main window's tabs are restored at the next launch:
 - `layout` gets `bar` (the tab bar: `class`, `label`, `start`, `end`), `content` (the page, and each kept-alive tab's view in the same place) and `api`; without it, the bar goes above the content.
 - `embedded`: a kept-alive tab's view runs your app again, layout included — there, and in a popover, `<WindowTabs>` renders the page alone (or this snippet), on the server too (the view's request says so), so the view shows at its first paint. Your own code can test `embedded` from `kitop/tabs` (in the page).
 
+If a new tab has a [route skeleton](/ui/skeletons), the window draws it inside the same `embedded` snippet. During this preview, `page` renders the skeleton and `target` supplies the destination. The actual page runs in the tab's own view as usual.
+
 `api` is available as `bind:api` in the browser, and as the `api` argument of the `layout` snippet on the server. It has: `items`, `active`, `open(path | url, { background, reuse })` (`reuse: false`: another tab on a kept-alive route already open), `close(id?)`, `activate(id)`, `reopen()`, `cycle(1 | -1)`, `move(id, index)`. `api.open('https://…')` shows another site in a tab of its own (external links keep opening the browser); it can't call native APIs and receives none of the app's events. A tab is `{ id, path?, url?, title? }`. Reuse of a kept-alive tab matches the pathname, ignoring query and hash; it activates the existing tab without changing its URL. Use `reuse: false` to open a separate tab with different parameters.
 
-A view is drawn over the page: your page's popovers and dialogs can't cover a kept-alive tab or another site. A kept-alive tab's view is see-through: where its page paints nothing, the background of your layout around `content` shows — give the `embedded` page no background of its own and it blends in. It waits for its page-ready signal (or a load failure or three-second timeout); until then the tab you were on stays. A link to a kept-alive route starts loading that tab's view when SvelteKit would preload the link, so the click shows it at once: `data-sveltekit-preload-data="hover"` (the default in `app.html`) preloads once the pointer rests on the link, `"tap"` when it is pressed, `"false"` never. A preloaded view that goes unused is dropped after 5 s; at launch, restored kept-alive tabs start once your page is up.
+A view is drawn over the page: your page's popovers and dialogs can't cover a kept-alive tab or another site. A kept-alive tab's view is see-through: where its page paints nothing, the background of your layout around `content` shows — give the `embedded` page no background of its own and it blends in. Until it signals that the page is ready, the previous tab or the destination’s skeleton stays visible. A load failure ends the wait. After three seconds without a signal, kitop reveals the view unless a skeleton is visible and the platform still reports that the page is loading. A link to a kept-alive route starts loading that tab's view when SvelteKit would preload the link, so the click shows it at once: `data-sveltekit-preload-data="hover"` (the default in `app.html`) preloads once the pointer rests on the link, `"tap"` when it is pressed, `"false"` never. A preloaded view that goes unused is dropped after 5 s; at launch, restored kept-alive tabs start once your page is up.
 
 <TypeTable
   type={{
@@ -133,7 +135,7 @@ A view is drawn over the page: your page's popovers and dialogs can't cover a ke
     api: { type: "TabGroup", description: "The tabs, for your code (bindable)." },
     tab: { type: "Snippet<[{ tab, active, closable, close, index }]>", description: "Each tab." },
     layout: { type: "Snippet<[{ bar, content, api }]>", description: "Where the bar and the content go. With `split`, `content` takes `bar` for the panes' bars." },
-    embedded: { type: "Snippet<[{ page }]>", description: "The page in a kept-alive tab's own view." },
+    embedded: { type: "Snippet<[{ page, target? }]>", description: "The page in a tab's own view. While the window draws a skeleton, target contains its route, params and URL." },
   }}
 />
 

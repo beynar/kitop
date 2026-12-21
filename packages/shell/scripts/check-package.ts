@@ -18,6 +18,7 @@ const NEEDED_BY_PATH = [
   "native/linux",
   "native/portable",
   "native/portable/anchor.hpp",
+  "native/portable/launch.h",
   "native/platform_anchor.mm",
   "native/windows",
   "native/vendor/webview",

@@ -1,5 +1,15 @@
 import type { VibrancyMaterial, VibrancyState, WindowAnimation } from "./platform/index.ts";
 
+/** The native launch layer. Colours are opaque 0xRRGGBB, image is a local PNG at runtime. */
+export interface LaunchSplash {
+  image?: string;
+  width: number;
+  light: number;
+  dark: number;
+  delay: number;
+  fadeDuration: number;
+}
+
 export interface WindowOptions {
   /** Shown at launch (default true). false: created hidden (menu-bar apps). */
   visible?: boolean;
@@ -33,17 +43,18 @@ export interface WindowOptions {
   displayFrameRate?: boolean;
   /** Come in animated when it shows (macOS): `true` or a WindowAnimation (duration, easing, offset, scale, opacity). */
   animate?: boolean | WindowAnimation;
-  /** Keep the window invisible until DOMContentLoaded to avoid a white flash. Default true. */
+  /** Wait for DOMContentLoaded before revealing the window. A launch splash can cover it earlier. Default true. */
   hiddenUntilReady?: boolean;
   readyTimeoutMs?: number;
 }
 
 export interface ShellOptions {
   appName: string;
-  /** false: no visible main window at start (menu-bar apps). */
   /** Reverse-DNS id, e.g. dev.kitop.notes — names the data directories. */
   identifier: string;
+  /** false: no visible main window at start (menu-bar apps). */
   window?: WindowOptions | false;
+  splash?: LaunchSplash;
   /** Absolute path of libshell for this platform. */
   lib: string;
   /** App native plugins (libapp-native, the Rust and Go ones), loaded on the UI thread before the loop starts. */

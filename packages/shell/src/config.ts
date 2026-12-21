@@ -9,7 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { IconSpec } from "./build/icons.ts";
-import type { UpdateConfig, WindowOptions } from "./types.ts";
+import type { LaunchSplash, UpdateConfig, WindowOptions } from "./types.ts";
 import { isCustomProtocolScheme } from "./protocol-schemes.ts";
 
 export interface FileTypeConfig {
@@ -97,6 +97,19 @@ export interface LocaleStrings {
   permissions?: Partial<Record<string, string>>;
 }
 
+export interface SplashConfig {
+  /** Image relative to the project. Defaults to the app icon, or the app name if there is none. */
+  image?: string;
+  /** Image width in logical pixels, preserving its aspect ratio. Default 96. */
+  width?: number;
+  /** An opaque hex colour, or one for each system appearance. Defaults to white and #18181b. */
+  background?: string | { light: string; dark: string };
+  /** Skip the splash if the page is ready within this many milliseconds. Default 100. */
+  delay?: number;
+  /** Milliseconds to fade out over the page. Default 150. Use zero for an immediate handoff. */
+  fadeDuration?: number;
+}
+
 export interface DesktopConfig {
   appName: string;
   /** Reverse-DNS bundle id. */
@@ -113,6 +126,8 @@ export interface DesktopConfig {
   copyright?: string;
   /** Main window. `false` → no main window at start (menu-bar apps). */
   window?: WindowOptions | false;
+  /** A native layer over the main window until the first page is ready. Off by default. */
+  splash?: boolean | SplashConfig;
   /** Signed self-update feed. */
   update?: UpdateConfig & {
     /** ed25519 private key file used by `vite build` to sign release/update.json. Default $KITOP_UPDATE_KEY. */
@@ -265,10 +280,11 @@ export function usageDescriptions(osPermissions: Record<string, string>): Record
   return keys;
 }
 
-export interface ResolvedConfig extends Omit<DesktopConfig, "window" | "native"> {
+export interface ResolvedConfig extends Omit<DesktopConfig, "window" | "native" | "splash"> {
   root: string;
   version: string;
   window: WindowOptions | false;
+  splash?: LaunchSplash;
   /** Absolute native sources dir, or null. */
   native: string | null;
   icon?: IconSpec;
@@ -303,6 +319,27 @@ export function findIcon(root: string, option: DesktopConfig["icon"]): IconSpec 
   const spec = typeof option === "string" ? { source: option } : option;
   const source = spec?.source ?? ICON_CANDIDATES.find((f) => existsSync(join(root, f)));
   return source ? { ...spec, source: resolve(root, source) } : undefined;
+}
+
+function resolveSplash(root: string, option: DesktopConfig["splash"]): LaunchSplash | undefined {
+  if (option === undefined || option === false) return;
+  if (option !== true && (!option || typeof option !== "object" || Array.isArray(option)))
+    throw new Error("kitop: splash must be a boolean or an object");
+  const { image, width = 96, delay = 100, fadeDuration = 150, background = { light: "#fff", dark: "#18181b" } } = option === true ? {} : option;
+  for (const [name, value] of Object.entries({ delay, fadeDuration, width })) {
+    if (!Number.isFinite(value) || value < 0 || value > 2147483647 || (name === "width" && value === 0))
+      throw new Error(`kitop: invalid splash.${name} (expected a ${name === "width" ? "positive" : "non-negative"} number)`);
+  }
+  const colour = (key: "light" | "dark") => {
+    const hex = typeof background === "string" ? background : background?.[key];
+    if (typeof hex !== "string" || !/^#?(?:[\da-f]{3}|[\da-f]{6})$/i.test(hex))
+      throw new Error(`kitop: splash.background needs a hex colour (#rgb or #rrggbb) for ${key} mode`);
+    const rgb = hex.replace(/^#/, "");
+    return parseInt(rgb.length === 3 ? rgb.replace(/./g, "$&$&") : rgb, 16);
+  };
+  if (image !== undefined && (typeof image !== "string" || !image.trim()))
+    throw new Error("kitop: splash.image must be a local image path");
+  return { image: image && resolve(root, image), width, delay, fadeDuration, light: colour("light"), dark: colour("dark") };
 }
 
 export function resolveConfig(root: string, config: Partial<DesktopConfig>, configFile: string | null = null): ResolvedConfig {
@@ -341,6 +378,8 @@ export function resolveConfig(root: string, config: Partial<DesktopConfig>, conf
     identifier,
     version: config.version ?? pkg.version ?? "0.0.0",
     window: config.window === false ? false : (config.window ?? {}),
+    splash: config.window === false || config.window?.visible === false || config.window?.hiddenUntilReady === false
+      ? undefined : resolveSplash(root, config.splash),
     native: nativeDir && existsSync(nativeDir) ? nativeDir : null,
     icon: findIcon(root, config.icon),
     configFile,

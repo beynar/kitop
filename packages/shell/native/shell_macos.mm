@@ -17,6 +17,7 @@
 #include "platform_web_policy.h"
 #include "platform_web_content.h"
 #include "shell.h"
+#include "portable/launch.h"
 #include "webview/api.h"
 
 static const int kAbiVersion = 2;
@@ -58,6 +59,38 @@ static id parse_json(const char *json) {
 @property(nonatomic, assign) int windowId;
 @end
 
+// Kept in the same content view as the app, below the native title bar controls.
+@interface SDLaunchSplash : NSView
+@property(nonatomic, strong) NSImage *logo;
+@property(nonatomic, copy) NSString *name;
+@property(nonatomic, copy) NSDictionary *options;
+@end
+@implementation SDLaunchSplash
+- (BOOL)mouseDownCanMoveWindow { return YES; }
+- (NSView *)hitTest:(NSPoint)point { return self.alphaValue < 1 ? nil : [super hitTest:point]; }
+- (void)viewDidChangeEffectiveAppearance { [super viewDidChangeEffectiveAppearance]; self.needsDisplay = YES; }
+- (void)drawRect:(NSRect)dirty {
+  NSRect bounds = self.bounds;
+  NSAppearanceName match = [self.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+  int rgb = [self.options[[match isEqual:NSAppearanceNameDarkAqua] ? @"dark" : @"light"] intValue];
+  int r = rgb >> 16, g = (rgb >> 8) & 255, b = rgb & 255;
+  [[NSColor colorWithSRGBRed:r / 255. green:g / 255. blue:b / 255. alpha:1] setFill];
+  NSRectFill(bounds);
+  NSSize size = self.logo.size;
+  if (size.width > 0 && size.height > 0) {
+    CGFloat scale = MIN(MIN([self.options[@"width"] doubleValue], NSWidth(bounds)) / size.width, NSHeight(bounds) / size.height);
+    NSRect rect = NSMakeRect(NSMidX(bounds) - size.width * scale / 2, NSMidY(bounds) - size.height * scale / 2,
+                             size.width * scale, size.height * scale);
+    [self.logo drawInRect:rect];
+  } else {
+    NSColor *ink = r * 299 + g * 587 + b * 114 > 128000 ? NSColor.blackColor : NSColor.whiteColor;
+    NSDictionary *attrs = @{NSFontAttributeName: [NSFont boldSystemFontOfSize:24], NSForegroundColorAttributeName: ink};
+    NSSize text = [self.name sizeWithAttributes:attrs];
+    [self.name drawAtPoint:NSMakePoint(NSMidX(bounds) - text.width / 2, NSMidY(bounds) - text.height / 2) withAttributes:attrs];
+  }
+}
+@end
+
 struct Window {
   int id;
   webview_t wv;
@@ -69,6 +102,8 @@ struct Window {
   NSString *label;
   std::vector<NSObject *> observers; // NotificationCenter tokens
   NSDictionary *animation = nil;     // how it comes in when it shows (create {animate}); nil: at once
+  SDLaunchSplash *splash = nil;
+  bool launching = false;
 };
 
 static std::map<int, Window *> g_windows; // main thread only
@@ -127,6 +162,38 @@ static void reveal(Window *w) {
     [[win animator] setFrame:to display:YES];
     [[win animator] setAlphaValue:1.0];
   }];
+}
+
+static void show_splash(Window *w, NSDictionary *options) {
+  if (w->shown) return;
+  NSView *host = w->webview.superview;
+  SDLaunchSplash *layer = [[SDLaunchSplash alloc] initWithFrame:host.bounds];
+  layer.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  layer.options = options;
+  layer.name = g_app_name;
+  if (NSString *path = options[@"image"]) layer.logo = [[NSImage alloc] initWithContentsOfFile:path];
+  layer.wantsLayer = YES;
+  layer.layer.zPosition = 1; // keep any embedded views the app adds during startup underneath
+  [host addSubview:layer];
+  w->splash = layer;
+  reveal(w);
+}
+
+static void finish_startup(Window *w) {
+  w->launching = false;
+  reveal(w);
+  SDLaunchSplash *layer = w->splash;
+  if (!layer) return;
+  w->splash = nil;
+  double duration = [layer.options[@"fadeDuration"] doubleValue] / 1000.0;
+  if (duration <= 0 || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    [layer removeFromSuperview];
+    return;
+  }
+  [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+    ctx.duration = duration;
+    [[layer animator] setAlphaValue:0];
+  } completionHandler:^{ [layer removeFromSuperview]; }];
 }
 
 static bool same_origin(NSURL *url) {
@@ -213,8 +280,13 @@ id<WKNavigationDelegate> shell_make_nav_delegate(int nativeId) {
 void shell_on_page_ready(int wid) {
   Window *w = find(wid);
   if (!w) return platform_popover_page_ready(wid);
-  reveal(w);
+  if (w->launching) [w->webview evaluateJavaScript:@SD_REQUEST_FRAME completionHandler:nil];
+  else reveal(w);
   emit(@{@"type" : @"ready", @"window" : @(wid)});
+}
+
+void shell_on_page_painted(int wid) {
+  if (Window *w = find(wid); w && w->launching) finish_startup(w);
 }
 
 // Close veto: webview/webview's window delegate only implements windowWillClose:,
@@ -439,8 +511,16 @@ static int create_window(NSDictionary *o) {
   int wid = w->id;
   if (hidden && visible) {
     double timeout = o[@"readyTimeoutMs"] ? [o[@"readyTimeoutMs"] doubleValue] / 1000.0 : 3.0;
+    NSDictionary *splash = wid == 1 && [o[@"splash"] isKindOfClass:NSDictionary.class] ? o[@"splash"] : nil;
+    double delay = [splash[@"delay"] doubleValue] / 1000.0;
+    if (splash && delay < timeout) {
+      w->launching = true;
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (Window *x = find(wid)) show_splash(x, splash);
+      });
+    }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-      if (Window *x = find(wid)) reveal(x);
+      if (Window *x = find(wid)) finish_startup(x);
     });
   }
 

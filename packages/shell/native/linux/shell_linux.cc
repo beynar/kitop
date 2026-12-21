@@ -29,6 +29,7 @@
 #include <thread>
 
 #include "../shell.h"
+#include "../portable/launch.h"
 #include "linux.hpp"
 
 namespace sd {
@@ -226,6 +227,81 @@ void reveal(Window *w) {
   gtk_window_present(GTK_WINDOW(w->window));
 }
 
+// A native overlay on the original WebKit view. A timeout only retains the window
+// id, so closing the window or getting ready before the delay is harmless.
+struct LaunchSplash {
+  int id;
+  json options;
+  std::string name;
+  GdkPixbuf *logo = nullptr;
+  ~LaunchSplash() { if (logo) g_object_unref(logo); }
+};
+
+static gboolean draw_splash(GtkWidget *area, cairo_t *cr, gpointer data) {
+  auto &s = *static_cast<LaunchSplash *>(data);
+  int rgb = s.options.value(theme_app_dark() ? "dark" : "light", 0);
+  int r = rgb >> 16, g = (rgb >> 8) & 255, b = rgb & 255;
+  cairo_set_source_rgb(cr, r / 255., g / 255., b / 255.);
+  cairo_paint(cr);
+  double width = gtk_widget_get_allocated_width(area), height = gtk_widget_get_allocated_height(area);
+  if (s.logo) {
+    double iw = gdk_pixbuf_get_width(s.logo), ih = gdk_pixbuf_get_height(s.logo);
+    double scale = std::min({s.options.value("width", 96.) / iw, width / iw, height / ih});
+    cairo_translate(cr, (width - iw * scale) / 2, (height - ih * scale) / 2);
+    cairo_scale(cr, scale, scale);
+    gdk_cairo_set_source_pixbuf(cr, s.logo, 0, 0);
+    cairo_paint(cr);
+  } else {
+    PangoLayout *label = gtk_widget_create_pango_layout(area, s.name.c_str());
+    PangoFontDescription *font = pango_font_description_from_string("Sans Bold 18");
+    pango_layout_set_font_description(label, font);
+    pango_font_description_free(font);
+    int tw, th;
+    pango_layout_get_pixel_size(label, &tw, &th);
+    double ink = r * 299 + g * 587 + b * 114 > 128000 ? 0 : 1;
+    cairo_set_source_rgb(cr, ink, ink, ink);
+    cairo_move_to(cr, (width - tw) / 2, (height - th) / 2);
+    pango_cairo_show_layout(cr, label);
+    g_object_unref(label);
+  }
+  return TRUE;
+}
+
+static gboolean show_splash(gpointer data) {
+  std::unique_ptr<LaunchSplash> s(static_cast<LaunchSplash *>(data));
+  Window *w = find_window(s->id);
+  if (!w || w->shown) return G_SOURCE_REMOVE;
+  if (s->options.contains("image")) s->logo = gdk_pixbuf_new_from_file(s->options.value("image", "").c_str(), nullptr);
+  GtkWidget *layer = w->splash = gtk_revealer_new();
+  gtk_revealer_set_transition_type(GTK_REVEALER(layer), GTK_REVEALER_TRANSITION_TYPE_CROSSFADE);
+  gtk_revealer_set_transition_duration(GTK_REVEALER(layer), s->options.value("fadeDuration", 150u));
+  GtkWidget *canvas = gtk_drawing_area_new();
+  gtk_container_add(GTK_CONTAINER(layer), canvas);
+  g_signal_connect_data(canvas, "draw", G_CALLBACK(draw_splash), s.release(),
+                        [](gpointer p, GClosure *) { delete static_cast<LaunchSplash *>(p); }, G_CONNECT_DEFAULT);
+  gtk_overlay_add_overlay(GTK_OVERLAY(gtk_widget_get_parent(w->box)), layer);
+  gtk_revealer_set_reveal_child(GTK_REVEALER(layer), TRUE); // unmapped: immediately visible
+  gtk_widget_show_all(layer);
+  reveal(w);
+  return G_SOURCE_REMOVE;
+}
+
+static void finish_startup(Window *w) {
+  w->launching = false;
+  reveal(w);
+  if (!w->splash) return;
+  auto *layer = GTK_REVEALER(w->splash);
+  if (!gtk_revealer_get_reveal_child(layer)) return;
+  // GtkRevealer respects gtk-enable-animations, including an immediate finish.
+  gtk_overlay_set_overlay_pass_through(GTK_OVERLAY(gtk_widget_get_parent(w->box)), w->splash, TRUE);
+  g_signal_connect(layer, "notify::child-revealed", G_CALLBACK(+[](GtkRevealer *child, GParamSpec *, gpointer data) {
+    if (gtk_revealer_get_child_revealed(child)) return;
+    if (Window *x = find_window(GPOINTER_TO_INT(data))) x->splash = nullptr;
+    gtk_widget_destroy(GTK_WIDGET(child));
+  }), GINT_TO_POINTER(w->id));
+  gtk_revealer_set_reveal_child(layer, FALSE);
+}
+
 static json bounds_event(Window *w) {
   GdkRectangle f = frame_rect(w);
   return json{{"windowId", public_id(w->id)}, {"x", f.x}, {"y", f.y}, {"width", f.width}, {"height", f.height}};
@@ -318,7 +394,7 @@ static void on_scale(GObject *obj, GParamSpec *, gpointer data) {
 }
 
 static gboolean reveal_timeout(gpointer data) {
-  if (Window *w = find_window(GPOINTER_TO_INT(data))) reveal(w);
+  if (Window *w = find_window(GPOINTER_TO_INT(data))) finish_startup(w);
   return G_SOURCE_REMOVE;
 }
 
@@ -465,14 +541,21 @@ static int create_window(const json &o) {
       webkit_web_view_set_background_color(w->webview, &clear);
     }
   }
-  // window → box (app menu bar, then the overlay) → overlay (the page; view.* on top)
+  // Keep the entire box under the launch layer. Adding the menu or a pane during
+  // startup must neither displace the logo nor draw a child above it.
+  bool splash = w->id == 1 && o.contains("splash") && o["splash"].is_object();
   w->accel = gtk_accel_group_new();
   gtk_window_add_accel_group(win, w->accel);
   w->box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
   w->overlay = gtk_overlay_new();
   gtk_container_add(GTK_CONTAINER(w->overlay), GTK_WIDGET(w->webview));
   gtk_box_pack_end(GTK_BOX(w->box), w->overlay, TRUE, TRUE, 0);
-  gtk_container_add(GTK_CONTAINER(w->window), w->box);
+  if (splash) {
+    GtkWidget *host = gtk_overlay_new();
+    gtk_container_add(GTK_CONTAINER(host), w->box);
+    gtk_container_add(GTK_CONTAINER(w->window), host);
+    gtk_widget_show(host);
+  } else gtk_container_add(GTK_CONTAINER(w->window), w->box);
   gtk_widget_show_all(w->box);
   attach_app_menu(w);
 
@@ -496,7 +579,17 @@ static int create_window(const json &o) {
   w->visible = visible;
   if (!visible) w->shown = true; // never auto-reveal; window.show() does
   else if (!hidden) reveal(w);
-  else g_timeout_add((guint)num("readyTimeoutMs", 3000), reveal_timeout, id);
+  else {
+    guint timeout = (guint)num("readyTimeoutMs", 3000);
+    g_timeout_add(timeout, reveal_timeout, id);
+    if (splash) {
+      guint delay = o["splash"].value("delay", 100u);
+      if (delay < timeout) {
+        w->launching = true;
+        g_timeout_add(delay, show_splash, new LaunchSplash{w->id, o["splash"], str("appName")});
+      }
+    }
+  }
 
   std::string url = str("url"), html = str("html");
   if (!url.empty()) session_load(w->webview, url);
@@ -531,7 +624,7 @@ static std::string bridge_script(const std::string &nonce) {
          "post:(req)=>raw({t:'call',req:typeof req==='string'?P(req):req}),"
          "setSink:(fn)=>{sink=fn;for(const [n,d] of q.splice(0))fn(n,d);},"
          "deliver:(n,d)=>{sink?sink(n,d):q.push([n,d]);}});"
-         "document.addEventListener('DOMContentLoaded',()=>raw({t:'ready'}));" +
+         "document.addEventListener('DOMContentLoaded',()=>raw({t:'ready'}));" SD_WATCH_FRAME("raw") +
          std::string(kDragListener) + "})();";
 }
 
@@ -750,12 +843,17 @@ std::vector<int> backend_page_ids() {
 
 void backend_page_ready(int native_id) {
   if (lx::Window *w = lx::find_window(native_id)) {
-    lx::reveal(w);
+    if (w->launching) backend_eval_in_page(native_id, SD_REQUEST_FRAME);
+    else lx::reveal(w);
     emit_raw(json{{"type", "ready"}, {"window", native_id}});
     lx::flush_open_requests();
     return;
   }
   lx::popover_page_ready(native_id);
+}
+
+void backend_page_painted(int native_id) {
+  if (lx::Window *w = lx::find_window(native_id); w && w->launching) lx::finish_startup(w);
 }
 
 int backend_public_window_id(int native_id) { return lx::public_id(native_id); }

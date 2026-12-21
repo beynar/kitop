@@ -9,14 +9,22 @@
 	import type { Snippet } from 'svelte';
 	import { useTabs } from './tabs.svelte.ts';
 	import { isolatedView } from './isolated.ts';
+	import Skeleton from '../navigation/Skeleton.svelte';
+	import { viewSkeletons, type Embedded } from '../navigation/pending.svelte.ts';
 
 	interface Props {
 		class?: string;
 		children: Snippet;
+		embedded?: Embedded;
 	}
 
-	let { class: className = '', children }: Props = $props();
+	let { class: className = '', children, embedded }: Props = $props();
 	const tabs = useTabs();
+	const skeletons = viewSkeletons();
+	const loading = $derived(tabs.activeId && tabs.activeId !== tabs.shown ? skeletons?.get(`${tabs.id}-${tabs.activeId}`) : undefined);
+	// A sidebar link can take the window back from a kept-alive view to its own router.
+	// At that address it may have no page mounted to draw the placeholder for it.
+	const returning = $derived(!tabs.pageShown && !loading?.visible && !!skeletons?.page.visible);
 	const isolated = $derived(tabs.items.filter((t) => tabs.isIsolated(t)));
 	const labelled = $derived(tabs.shown ?? tabs.activeId);
 </script>
@@ -28,22 +36,28 @@
 	aria-labelledby={labelled ? `${tabs.id}-tab-${labelled}` : undefined}
 	data-sd-tabcontent
 	class={className}
-	hidden={!tabs.pageShown}
+	hidden={!returning && (!tabs.pageShown || !!loading?.visible)}
 >
-	{#if tabs.pageRendered}{@render children()}{/if}
+	{#if tabs.pageRendered}
+		{@render children()}
+	{:else if returning}
+		<Skeleton pending={skeletons?.page} />
+	{/if}
 </div>
 {#each isolated as t (t.id)}
-	{@const shown = t.id === tabs.shown}
-	<!-- Its page is drawn over this, in a web view of its own: empty here, whatever a screen reader finds in it. -->
+	{@const shown = t.id === tabs.shown && !loading?.visible && !returning}
+	{@const placeholder = t.id === tabs.activeId && loading?.visible}
 	<div
 		id={`${tabs.id}-panel-${t.id}`}
 		role="tabpanel"
 		aria-labelledby={`${tabs.id}-tab-${t.id}`}
 		data-sd-tabview
 		class={className}
-		hidden={!shown}
-		use:isolatedView={{ tabs, tab: t, active: t.id === tabs.activeId, shown, suspended: tabs.suspended.has(t.id) }}
-	></div>
+		hidden={!shown && !placeholder}
+		use:isolatedView={{ tabs, tab: t, active: t.id === tabs.activeId && !returning, shown, skeletons, suspended: tabs.suspended.has(t.id) }}
+	>
+		{#if placeholder}<Skeleton pending={loading} {embedded} />{/if}
+	</div>
 {/each}
 
 <style>

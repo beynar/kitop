@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync, inflateSync } from "node:zlib";
+import type { LaunchSplash } from "../types.ts";
 
 export interface IconSpec {
   /** Absolute path of the source: PNG, JPEG or WebP, square, 1024 px or more (SVG on macOS). */
@@ -49,6 +50,29 @@ const MASTER = 1024;
 /** The icons for `spec`, generated into `<root>/.desktop/icons` unless already up to date. */
 export async function appIcons(root: string, spec: IconSpec): Promise<AppIcons> {
   return generateIcons(spec, join(root, ".desktop", "icons"));
+}
+
+// Only the relative filename goes in the compiled entry. In dev the shell gets the absolute
+// path in .desktop/dev. Neither the command line nor the environment carries image bytes.
+export const SPLASH_FILE = "kitop-splash.png";
+
+/** Ship a small PNG the OS can display with no web renderer. Preserve a custom logo's shape. */
+export async function writeSplash(splash: LaunchSplash | undefined, dir: string, icon?: string): Promise<LaunchSplash | undefined> {
+  if (!splash) return;
+  const source = splash.image ?? icon;
+  if (!source) return splash;
+  if (!existsSync(source)) throw new Error(`kitop: splash.image not found: ${source}`);
+  const size = Math.min(2048, Math.ceil(splash.width * 3));
+  const image = join(dir, SPLASH_FILE);
+  mkdirSync(dir, { recursive: true });
+  try {
+    const input = /\.svg$/i.test(source) ? await rasterizeSvg(source) : source;
+    const png = await new Bun.Image(input).resize(size, size, { fit: "inside" }).png().bytes();
+    writeFileSync(image, png);
+  } catch (error) {
+    throw new Error(`kitop: cannot prepare splash.image ${source}: ${error}`);
+  }
+  return { ...splash, image };
 }
 
 export async function generateIcons(spec: IconSpec, dir: string, opts: { force?: boolean } = {}): Promise<AppIcons> {
@@ -101,20 +125,25 @@ type Rgb = [number, number, number];
 
 /** The source on a transparent MASTER×MASTER canvas (centered if not square). */
 async function loadMaster(source: string): Promise<Raster> {
-  if (/\.svg$/i.test(source)) source = await rasterizeSvg(source);
-  const { width, height } = await new Bun.Image(source).metadata();
+  const input = /\.svg$/i.test(source) ? await rasterizeSvg(source) : source;
+  const { width, height } = await new Bun.Image(input).metadata();
   if (Math.max(width, height) < MASTER) console.warn(`  \x1b[33m!\x1b[0m icon: ${source} is ${width}×${height}, upscaled to ${MASTER} px (use ${MASTER} px or more)`);
-  const fitted = decodePng(await new Bun.Image(source).resize(MASTER, MASTER, { fit: "inside" }).png().bytes());
+  const fitted = decodePng(await new Bun.Image(input).resize(MASTER, MASTER, { fit: "inside" }).png().bytes());
   return fitted.w === MASTER && fitted.h === MASTER ? fitted : centered(fitted, MASTER);
 }
 
 /** SVG → PNG with the system's renderer: sips on macOS (Bun.Image has no SVG decoder). */
-async function rasterizeSvg(svg: string): Promise<string> {
+async function rasterizeSvg(svg: string): Promise<Buffer> {
   if (process.platform !== "darwin") throw new Error(`icon: ${svg}: SVG sources need macOS (sips); export a ${MASTER} px PNG`);
-  const png = join(mkdtempSync(join(tmpdir(), "sd-icon-")), "source.png");
-  const r = await $`sips -s format png -Z ${MASTER} ${svg} --out ${png}`.nothrow().quiet();
-  if (r.exitCode !== 0 || !existsSync(png)) throw new Error(`icon: ${svg}: sips could not render it (${r.stderr.toString().trim()})`);
-  return png;
+  const dir = mkdtempSync(join(tmpdir(), "sd-icon-"));
+  const png = join(dir, "source.png");
+  try {
+    const r = await $`sips -s format png -Z ${MASTER} ${svg} --out ${png}`.nothrow().quiet();
+    if (r.exitCode !== 0 || !existsSync(png)) throw new Error(`icon: ${svg}: sips could not render it (${r.stderr.toString().trim()})`);
+    return readFileSync(png);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 function centered(r: Raster, size: number): Raster {

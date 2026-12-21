@@ -10,6 +10,7 @@
 
 #include "../include/kitop.h"
 #include "../shell.h"
+#include "launch.h"
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -169,6 +170,7 @@ const char *const kBridgeScript =
     "setSink:(fn)=>{sink=fn;for(const [n,d] of q.splice(0))fn(n,d);},"
     "deliver:(n,d)=>{sink?sink(n,d):q.push([n,d]);}});"
     "document.addEventListener('DOMContentLoaded',()=>raw({t:'ready'}));" SD_DRAG_LISTENER
+    SD_WATCH_FRAME("raw")
     // No elastic overscroll (rubber band): zero specificity, so the app's CSS can bring it back.
     "const os=()=>{const s=document.createElement('style');s.textContent=':where(html,body){overscroll-behavior:none}';(document.head||document.documentElement).prepend(s);};document.documentElement?os():addEventListener('DOMContentLoaded',os,{once:true});" "})();";
 
@@ -229,6 +231,10 @@ void on_bridge_message(int native_id, const std::string &body, const std::string
       }
       if (styled) publish_chrome(native_id); // every new document
     }
+    return;
+  }
+  if (t == "painted") {
+    if (main_frame && page_loaded(native_id)) backend_page_painted(native_id);
     return;
   }
   if (t == "drag" || t == "dragDouble") {

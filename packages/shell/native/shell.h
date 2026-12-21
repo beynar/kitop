@@ -31,7 +31,9 @@ SHELL_API void shell_free(void *p);
 
 // UI thread only.
 // opts: {"title","width","height","minWidth","minHeight","debug","url","html",
-//        "autosaveName","hiddenUntilReady","appName"}
+//        "autosaveName","hiddenUntilReady","appName","splash"}
+// splash (main window only): {image?:PNG path,width,light,dark,delay,fadeDuration}.
+// The layer never sends "ready". That still belongs to the app's first document.
 // Returns a window id > 0, or a negative error code.
 SHELL_API int shell_window_create(const char *opts_json);
 SHELL_API int shell_run(void);

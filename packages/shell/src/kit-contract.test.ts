@@ -73,6 +73,38 @@ test("without them, both sides fail and name the SvelteKit installed", async () 
   await expect(web({ root: shellRoot, plugins: [{ name: "vite-plugin-svelte" }] })).rejects.toThrow(`desktop() goes next to SvelteKit's plugin, plugins: [sveltekit(), desktop()], and there's none here (SvelteKit ${kit.version})`);
 });
 
+test("skeletons wrap only Kit's leaf, on both sides, with the original component binding and source map", async () => {
+  const dir = mkdtempSync(join(shellRoot, ".kit-contract-"));
+  dirs.push(dir);
+  const routes = join(dir, "pages");
+  mkdirSync(routes);
+  writeFileSync(join(routes, "+page.svelte"), "<p>Page</p>");
+  const id = join(dirname(require.resolve("@sveltejs/kit/package.json")), "src/runtime/components/root.svelte").replaceAll("\\", "/");
+  const code = readFileSync(id, "utf8");
+  const config = async (side: "desktop" | "web", options?: false | { delay: number; minDuration: number }) => {
+    const plugin = routesOverlay(side, {}, options);
+    const plugins = await flatPlugins(sveltekit({ files: { routes: "pages" } }));
+    await plugin.config.handler({ root: dir, plugins });
+    expect(plugin.transform.filter.id.test(id + "?v=abc")).toBe(true);
+    expect(plugin.transform.filter.id.test(id + "?svelte&type=style")).toBe(false);
+    return plugin.transform.handler(code, id);
+  };
+  expect(await config("web")).toBeUndefined();
+  writeFileSync(join(routes, "skeleton.svelte"), "<p>Loading</p>");
+  expect(await config("desktop", false)).toBeUndefined();
+  for (const side of ["desktop", "web"] as const) {
+    const result = await config(side, { delay: 0, minDuration: 150 });
+    expect(result.code).toContain('{"delay":0,"minDuration":150}');
+    expect(result.code).toContain('pages/skeleton.svelte');
+    expect(result.code.match(/<KitopSkeleton /g)).toHaveLength(1);
+    expect(result.code.indexOf("<KitopSkeleton ")).toBeGreaterThan(result.code.indexOf("{@render node(n.child, depth + 1)}"));
+    const line = (source: string) => source.split("\n").findLastIndex((s) => s.includes("<Component bind:this={components[depth]}"));
+    const at = line(result.code);
+    expect(at).toBeGreaterThan(0);
+    expect(new SourceMap(JSON.parse(result.map.toString())).findEntry(at, 3)).toMatchObject({ originalSource: id, originalLine: line(code) });
+  }
+});
+
 // Links: Windows makes them only in Developer Mode.
 test.skipIf(process.platform === "win32")("what kitop changes in them is what SvelteKit builds: the routes, the hooks, the adapter", async () => {
   const dir = mkdtempSync(join(shellRoot, ".kit-contract-"));
@@ -81,6 +113,7 @@ test.skipIf(process.platform === "win32")("what kitop changes in them is what Sv
     "src/app.html": "<!doctype html><html><head>%sveltekit.head%</head><body>%sveltekit.body%</body></html>\n",
     "src/routes/+page.svelte": "<p>CONTRACT_WEB_PAGE</p>\n",
     "src/routes/+page.desktop.svelte": "<p>CONTRACT_DESKTOP_PAGE</p>\n",
+    "src/routes/skeleton.svelte": "<p>CONTRACT_PLACEHOLDER</p>\n",
     "src/hooks.server.ts": "export const handle = ({ event, resolve }) => resolve(event, { transformPageChunk: ({ html }) => html + 'CONTRACT_WEB_HOOK' });\n",
     "src/hooks.server.desktop.ts": "export const handle = ({ event, resolve }) => resolve(event, { transformPageChunk: ({ html }) => html + 'CONTRACT_DESKTOP_HOOK' });\n",
   };
@@ -91,9 +124,10 @@ test.skipIf(process.platform === "win32")("what kitop changes in them is what Sv
   let adapted = false;
   const adapter = {
     name: "contract",
-    adapt(builder: { writeServer(dir: string): void }) {
+    adapt(builder: { writeServer(dir: string): void; writeClient(dir: string): void }) {
       adapted = true;
       builder.writeServer(join(dir, "out"));
+      builder.writeClient(join(dir, "client"));
     },
   };
   // What the shell's adapter plugin does for a desktop target, with this adapter.
@@ -116,4 +150,9 @@ test.skipIf(process.platform === "win32")("what kitop changes in them is what Sv
   expect(server).not.toContain("CONTRACT_WEB_PAGE");
   expect(server).toContain("CONTRACT_DESKTOP_HOOK");
   expect(server).not.toContain("CONTRACT_WEB_HOOK");
+  expect(server).not.toContain("CONTRACT_PLACEHOLDER");
+  const client = readdirSync(join(dir, "client"), { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile() && e.name.endsWith(".js"))
+    .map((e) => readFileSync(join(e.parentPath, e.name), "utf8"));
+  expect(client.some((s) => s.includes("CONTRACT_PLACEHOLDER"))).toBe(true);
 }, 120_000);

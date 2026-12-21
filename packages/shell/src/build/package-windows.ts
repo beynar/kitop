@@ -24,7 +24,7 @@ import { sidecarEntries, type ResolvedConfig } from "../config.ts";
 import { compileStaged, sizeFlags } from "./bun-compile.ts";
 import { writeNotices } from "./notices.ts";
 import { keepsTestChannel } from "./test-channel-policy.ts";
-import { appIcons } from "./icons.ts";
+import { appIcons, writeSplash } from "./icons.ts";
 import { buildLanguagePlugins } from "./native-langs.ts";
 import { pluginSources } from "./native.ts";
 import type { Arch, PackageResult } from "./package.ts";
@@ -868,6 +868,7 @@ export async function packageWindows(c: ResolvedConfig, stage: string): Promise<
   copyFileSync(await ensureShellDll(arch), join(appDir, "shell.dll"));
   // The notifications backend registers it as the toast icon (AppUserModelId IconUri).
   if (icons) copyFileSync(icons.png(256), join(appDir, `${c.identifier}.png`));
+  await writeSplash(c.splash, appDir, icons?.png(512));
   const plugin = await buildWindowsPlugin(c, arch, join(work, "native"));
   if (plugin) copyFileSync(plugin, join(appDir, "app-native.dll"));
   if (c.native)

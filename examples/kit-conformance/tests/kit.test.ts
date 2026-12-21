@@ -76,6 +76,58 @@ test('client-side navigation, page state and history', async () => {
 	expect(await textOf('#grouped')).toBe('inside a (group)');
 });
 
+test('route skeletons inherit the destination, keep the page mounted and leave the layout alone', async () => {
+	await load('/');
+	const start = (to: string) => app.eval(`(void window.__desktopGoto(${JSON.stringify(to)}).catch(() => {}))`);
+	const idle = () => until(() => !document.querySelector('[data-kitop-skeleton]'));
+	await app.eval(`(() => {
+		window.original = document.querySelector('#home');
+		window.layout = document.querySelector('#layout');
+		window.bare = new Text('bare page text');
+		window.original.after(window.bare);
+	})()`);
+	await start('/params/hello/world?wait=one');
+	await app.waitFor('#params-loading');
+	expect(await textOf('#params-loading')).toBe('/params/[slug]/[[optional]] hello one');
+	expect(await app.eval('window.original === document.querySelector("#home") && !window.original.getClientRects().length')).toBe(true);
+	expect(await app.eval('window.layout === document.querySelector("#layout") && window.layout.getClientRects().length > 0')).toBe(true);
+	expect(await app.eval('window.bare.data')).toBe('');
+	await app.eval("window.bare.data = 'updated while covered'");
+	expect(await app.eval('window.bare.data')).toBe('');
+
+	// Supersede a slow load by going back to the mounted page. Even its DOM node survives.
+	await start('/');
+	await idle();
+	expect(await app.eval('window.original === document.querySelector("#home") && window.original.getClientRects().length > 0')).toBe(true);
+	expect(await app.eval('window.bare.data')).toBe('updated while covered');
+	await app.eval('window.bare.remove()');
+
+	// A short skeleton mustn't change the position Kit saves for Back.
+	await app.eval(`(() => {
+		window.tall = document.head.appendChild(document.createElement('style'));
+		window.tall.textContent = '#home { height: 2800px }';
+		window.scrollTo(0, 800);
+	})()`);
+	await start('/params/again?wait=two');
+	await app.waitFor('#params-loading');
+	expect(await textOf('#params-loading')).toBe('/params/[slug]/[[optional]] again two');
+	expect(await app.eval('window.scrollY')).toBe(800);
+	expect(await app.eval('document.querySelector("#params-loading").getBoundingClientRect().bottom > 0')).toBe(true);
+	await app.waitFor('#params');
+	await idle();
+	expect(JSON.parse(await textOf('#params'))).toEqual({ slug: 'again' });
+	expect(await app.eval('window.layout === document.querySelector("#layout")')).toBe(true);
+	await app.eval('history.back()');
+	await until(() => !!document.querySelector('#home') && window.scrollY === 800);
+	await app.eval('window.tall.remove()');
+
+	await start('/params/unavailable?wait=three&fail');
+	await app.waitFor('#params-loading');
+	await app.waitFor('#error-status');
+	await idle();
+	expect(await textOf('#error-status')).toBe('503');
+});
+
 test('param matchers reject, unknown routes 404 with the error page', async () => {
 	expect((await req('/match/abc')).status).toBe(404);
 	await load('/nope/nowhere');

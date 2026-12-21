@@ -302,3 +302,18 @@ test('a tab dragged out opens in its own window (with its title); one taken by a
 	expect(await titles('.app-tabs')).not.toContain(other);
 	await app.platform('window', 'close', { windowId: torn.windowId });
 }, 30_000);
+
+test('a route skeleton comes back from a kept-alive view to the window page', async () => {
+	await app.click('a[href="/activity"]');
+	// The panel can already be visible with the app-wide skeleton before its view has taken over.
+	await app.waitFor(() => {
+		const tabs = (window as any).__tabs;
+		return tabs.active?.path === '/activity' && tabs.shown === tabs.activeId;
+	}, { timeout: 15_000 });
+	const id = await app.eval<string>("'app-' + window.__tabs.shown");
+	await app.click('a[href="/reports"]');
+	await app.waitFor('[data-sd-tabcontent]:not([hidden]) [data-report-loading]');
+	expect(await app.platform<{ hidden: boolean }>('view', 'getInfo', { id }).then((view) => view.hidden)).toBe(true);
+	await app.waitFor('[data-sd-tabcontent] [data-report=current]');
+	expect(await app.eval("!!document.querySelector('[data-report-loading]')")).toBe(false);
+}, 30_000);

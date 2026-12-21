@@ -61,7 +61,7 @@ static void place(Embedded *e) {
   Window *w = find_window(e->window);
   if (!w || !e->child) return;
   double s = scale_of(w->hwnd);
-  SetWindowPos(e->child, HWND_TOP, (int)(e->x * s), (int)(e->y * s), std::max(1, (int)(e->w * s)), std::max(1, (int)(e->h * s)), SWP_NOACTIVATE);
+  SetWindowPos(e->child, w->splash ? w->splash : HWND_TOP, (int)(e->x * s), (int)(e->y * s), std::max(1, (int)(e->w * s)), std::max(1, (int)(e->h * s)), SWP_NOACTIVATE);
   view_resize(&e->view);
 }
 
@@ -297,6 +297,8 @@ static void register_view_ops() {
   });
   op("show", [](CallPtr c, Embedded *e) {
     ShowWindow(e->child, SW_SHOWNA);
+    if (Window *w = find_window(e->window); w && w->splash)
+      SetWindowPos(w->splash, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     e->view.pageHidden = false;
     view_apply_visibility(&e->view);
     c->ok();

@@ -23,7 +23,7 @@ beforeEach(() => {
   t.serve("notifications", "claim", { ok: true, value: [] });
   stub("document", { documentElement: { hasAttribute: () => true }, querySelector: () => null });
   stub("window", globalThis);
-  stub("location", { origin: "http://x", pathname: "/" });
+  stub("location", new URL("http://x/"));
   stub("addEventListener", () => {});
   stub("removeEventListener", () => {});
   stub("ResizeObserver", class { observe() {} disconnect() {} });
@@ -74,6 +74,29 @@ test("a view made ahead, its tab closed before it was drawn: the view with that 
   await tick();
   expect(ops()).not.toContain("hide app-b");
   second.destroy();
+});
+
+test("a view still loading at the first-paint timeout keeps its skeleton until ready", async () => {
+  const { isolatedView } = await load();
+  const later = globalThis.setTimeout;
+  let fallback: () => void;
+  stub("setTimeout", (fn: () => void, ms: number) => {
+    if (ms !== 3000) return later(fn, ms);
+    fallback = fn;
+  });
+  t.serve("view", "getInfo", { ok: true, value: { loading: true } });
+  const pending = { start() {}, visible: true, finish() {}, cancel() {} };
+  const skeletons = { create: () => pending, get: () => pending, delete() {} };
+  const action = isolatedView(element(), { ...params("report"), skeletons });
+  await tick();
+  fallback!();
+  await tick();
+  expect(ops()).toContain("getInfo app-report");
+  expect(ops()).not.toContain("show app-report");
+  t.emit("message", { channel: "tabs:view-ready", data: { id: "app-report" } });
+  await tick();
+  expect(ops()).toContain("show app-report");
+  action.destroy();
 });
 
 test("an empty box: a shown view steps aside, and comes back with its box", async () => {

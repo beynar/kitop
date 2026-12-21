@@ -25,7 +25,7 @@ import { APP_FOLDER_MARKER } from "../updater/platform.ts";
 import { compileStaged, sizeFlags } from "./bun-compile.ts";
 import { writeNotices } from "./notices.ts";
 import { keepsTestChannel } from "./test-channel-policy.ts";
-import { appIcons } from "./icons.ts";
+import { appIcons, writeSplash } from "./icons.ts";
 import { buildLanguagePlugins } from "./native-langs.ts";
 import { pluginSources as sharedPluginSources } from "./native.ts";
 import { ensureLibshell, writeRelease, type Arch, type PackageResult } from "./package.ts";
@@ -225,6 +225,7 @@ export async function packageLinux(c: ResolvedConfig, stage: string): Promise<Pa
     chmodSync(join(app, name), 0o755);
   }
   const icons = c.icon ? await appIcons(c.root, c.icon) : null;
+  await writeSplash(c.splash, app, icons?.png(512));
   const hasIcon = !!icons;
   if (icons) copyFileSync(icons.png(512), join(app, `${c.identifier}.png`));
   writeFileSync(join(app, `${c.identifier}.desktop`), desktopEntry(c, exe, hasIcon));

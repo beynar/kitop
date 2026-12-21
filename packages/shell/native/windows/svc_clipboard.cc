@@ -167,6 +167,13 @@ static bool read_file(const std::wstring &path, std::string &out) {
   return ok && read == out.size();
 }
 
+HICON image_from_file(const std::string &path, UINT &w, UINT &h) {
+  std::string bytes;
+  std::vector<uint8_t> pixels;
+  if (!read_file(wide(path), bytes) || !wic_decode(bytes, pixels, w, h)) return nullptr;
+  return icon_from_bgra(pixels, w, h);
+}
+
 static HICON stock_icon(const std::string &name, int size) {
   static const std::map<std::string, SHSTOCKICONID> ids = {
       {"folder", SIID_FOLDER}, {"openpanel", SIID_FOLDEROPEN}, {"trashempty", SIID_RECYCLER}, {"trashfull", SIID_RECYCLERFULL},

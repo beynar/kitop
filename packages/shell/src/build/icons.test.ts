@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveConfig } from "../config.ts";
-import { decodePng, encodePng, generateIcons } from "./icons.ts";
+import { decodePng, encodePng, generateIcons, SPLASH_FILE, writeSplash } from "./icons.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "sd-icons-"));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
@@ -28,6 +28,48 @@ const alphaAt = (png: string, fx: number, fy: number) => {
 };
 const bleed = source("bleed.png", true);
 const shaped = source("shaped.png", false);
+
+test("splash: opt in only for a main window that waits for the page", () => {
+  const config = { appName: "Splash", splash: true };
+  expect(resolveConfig(tmp, { appName: "Splash" }).splash).toBeUndefined();
+  expect(resolveConfig(tmp, { ...config, splash: false }).splash).toBeUndefined();
+  for (const window of [false, { visible: false }, { hiddenUntilReady: false }] as const) {
+    expect(resolveConfig(tmp, { ...config, window }).splash).toBeUndefined();
+  }
+  const splash = resolveConfig(tmp, config).splash;
+  expect(splash).toEqual({ image: undefined, width: 96, light: 0xffffff, dark: 0x18181b, delay: 100, fadeDuration: 150 });
+  expect(resolveConfig(tmp, { ...config, splash: { background: "#abc" } }).splash).toMatchObject({ light: 0xaabbcc, dark: 0xaabbcc });
+});
+
+test("splash: reject invalid colours, timings and images early", async () => {
+  for (const splash of [{ width: 0 }, { delay: -1 }, { fadeDuration: Infinity }, { background: "#abababag" }, { image: "" }])
+    expect(() => resolveConfig(tmp, { appName: "A", splash })).toThrow("splash.");
+  const splash = resolveConfig(tmp, { appName: "A", splash: { image: "missing.png" } }).splash;
+  await expect(writeSplash(splash, tmp, shaped)).rejects.toThrow("splash.image not found");
+});
+
+test("splash: one portable PNG, with icon and name fallbacks and no distortion", async () => {
+  const dir = join(tmp, "resources");
+  const file = join(dir, SPLASH_FILE);
+  const splash = resolveConfig(tmp, { appName: "A", splash: true }).splash!;
+  expect(await writeSplash(undefined, dir, shaped)).toBeUndefined();
+  expect(await writeSplash(splash, dir)).toEqual(splash);
+  expect(existsSync(dir)).toBe(false);
+  expect((await writeSplash(splash, dir, shaped))?.image).toBe(file);
+  expect(alphaAt(file, 0, 0)).toBe(0);
+  expect(decodePng(readFileSync(file)).w).toBe(288);
+  const banner = join(tmp, "wide.png");
+  writeFileSync(banner, encodePng({ w: 600, h: 200, px: new Uint8Array(600 * 200 * 4).fill(255) }));
+  const custom = resolveConfig(tmp, {
+    appName: "A",
+    splash: { image: "./wide.png", width: 64, delay: 0, fadeDuration: 0, background: { light: "#123", dark: "#102030" } },
+  }).splash!;
+  expect(custom).toEqual({ image: banner, width: 64, delay: 0, fadeDuration: 0, light: 0x112233, dark: 0x102030 });
+  await writeSplash(custom, dir, shaped);
+  const { w, h } = decodePng(readFileSync(file));
+  expect([w, h]).toEqual([192, 64]);
+  expect(custom.image).toBe(banner);
+});
 
 test("png codec round-trips RGBA", () => {
   const px = new Uint8Array([255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 0, 9, 9, 9, 255]);

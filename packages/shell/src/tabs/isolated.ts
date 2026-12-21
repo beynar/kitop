@@ -5,6 +5,7 @@
 // element's bounds, hidden while another tab is shown, destroyed with the tab. Its navigations and
 // title flow back into the tab.
 import { callPlatform, onPlatform } from '../platform/bus';
+import type { Pending, ViewSkeletons } from '../navigation/pending.svelte.ts';
 import type { TabGroup, TabLike } from './tabs.svelte.ts';
 
 export interface IsolatedParams {
@@ -14,6 +15,8 @@ export interface IsolatedParams {
 	active: boolean;
 	/** The tab on screen (the active one, or the one before while the active one loads). */
 	shown: boolean;
+	/** Destination placeholders in the window, while a new native view draws its first page. */
+	skeletons?: ViewSkeletons;
 	/** Its view suspended (memory): closed while not on screen, made again when shown. */
 	suspended?: boolean;
 	/** Where its view goes (panes: its pane's box), rather than this element's. */
@@ -24,7 +27,7 @@ export interface IsolatedParams {
 	grab?: () => { top: number; right: number; bottom: number; left: number } | null;
 }
 
-/** How long a view may take to draw its page before it's shown anyway. */
+/** Fallback for a view that never signals its first paint. */
 const READY_TIMEOUT = 3000;
 
 type Rect = { x: number; y: number; width: number; height: number };
@@ -44,10 +47,19 @@ export function contentBox(): Rect {
 }
 
 /** Its page drawn: the app's (a route) says so once rendered, another site once loaded. */
-function drawn(id: string, route: boolean): Promise<void> {
+function drawn(id: string, route: boolean, covered?: () => boolean): Promise<void> {
 	return new Promise<void>((resolve) => {
-		const done = () => (clearTimeout(timer), offReady(), offFailed(), resolve());
-		const timer = setTimeout(done, READY_TIMEOUT);
+		let finished = false;
+		const done = () => (finished = true, clearTimeout(timer), offReady(), offFailed(), resolve());
+		// A blocking server load can outlast the first-paint fallback. Keep a visible skeleton
+		// while the platform is still loading. Ready and failed events still finish immediately.
+		const fallback = async () => {
+			const loading = covered?.() && await callPlatform<{ loading: boolean }>('view', 'getInfo', { id }).then((info) => info?.loading, () => false);
+			if (finished) return;
+			if (loading) timer = setTimeout(fallback, READY_TIMEOUT);
+			else done();
+		};
+		let timer = setTimeout(fallback, READY_TIMEOUT);
 		const offReady = route
 			? onPlatform<{ channel?: string; data?: { id?: string } }>('message', (m) => void (m?.channel === 'tabs:view-ready' && m.data?.id === id && done()))
 			: onPlatform<{ id: string }>('viewLoaded', (e) => void (e?.id === id && done()));
@@ -59,9 +71,9 @@ function drawn(id: string, route: boolean): Promise<void> {
  *  be drawn; false if it couldn't be made. An app page is see-through for good: where it paints
  *  nothing, your layout's background under it shows (not WebKit's own, black or white); another
  *  site keeps a browser's white. */
-async function make(id: string, target: { route: string } | { url: string }, bounds: Rect, pane: boolean, stopped?: Promise<void>): Promise<boolean> {
+async function make(id: string, target: { route: string } | { url: string }, bounds: Rect, pane: boolean, stopped?: Promise<void>, covered?: () => boolean): Promise<boolean> {
 	const route = 'route' in target;
-	const ready = drawn(id, route);
+	const ready = drawn(id, route, covered);
 	const made = await callPlatform('view', 'create', { id, ...target, tab: true, ...(pane && { pane: true }), transparent: route, bounds, hidden: true }).then(() => true, () => false);
 	if (made) await (stopped ? Promise.race([ready, stopped]) : ready);
 	return made;
@@ -73,7 +85,7 @@ const retiring = new Map<string, Promise<unknown>>();
 
 /** Views made ahead for a tab about to open (a hovered link, the spare one): drawn, then out of
  *  the window. `want`: the page the tab it went to is at, when not the one it was made on. */
-type Ahead = { made: Promise<boolean>; path: string; want?: string; abandoned?: boolean };
+type Ahead = { made: Promise<boolean>; path: string; want?: string; abandoned?: boolean; pending?: Pending };
 const ahead = new Map<string, Ahead>();
 /** Those a tab took, not drawn yet: where it should go can still change. */
 const adopting = new Map<string, Ahead>();
@@ -83,7 +95,7 @@ export function prepareView(id: string, path: string, bounds: Rect, pane = false
 	if (ahead.has(id)) return;
 	const entry: Ahead = { path, made: Promise.resolve(false) };
 	// Its tab closed before it was drawn: another view may have this id by now, not to be hidden.
-	entry.made = make(id, { route: path }, bounds, pane).then(async (ok) => {
+	entry.made = make(id, { route: path }, bounds, pane, undefined, () => !!entry.pending?.visible).then(async (ok) => {
 		if (ok && !entry.abandoned) await callPlatform('view', 'hide', { id }).catch(() => {});
 		return ok;
 	});
@@ -219,6 +231,17 @@ export const whenSettled = (): Promise<void> => settled;
 export function isolatedView(node: HTMLElement, params: IsolatedParams) {
 	let p = params;
 	const id = `${p.tabs.id}-${p.tab.id}`;
+	const pending = p.skeletons?.create(id);
+	let waitingFor: string | undefined;
+	function placeholder() {
+		if (!pending) return;
+		const path = p.active && !p.shown && !p.tab.url ? p.tab.path : undefined;
+		if (path === waitingFor) return;
+		waitingFor = path;
+		if (path) pending.start(new URL(path, location.href));
+		else pending.cancel();
+	}
+	placeholder();
 	// 'loading': in the window, see-through, until its page is drawn.
 	let view: 'none' | 'loading' | 'shown' | 'hidden' = 'none';
 	let placed = '';
@@ -252,6 +275,7 @@ export function isolatedView(node: HTMLElement, params: IsolatedParams) {
 			// reopened at once doesn't wait for a page that may never come.
 			ahead.delete(id);
 			adopted = entry;
+			entry.pending = pending;
 			adopting.set(id, entry);
 			view = 'hidden';
 			const made = await Promise.race([entry.made, stopped.then(() => true)]);
@@ -294,8 +318,10 @@ export function isolatedView(node: HTMLElement, params: IsolatedParams) {
 			placed = key;
 			grabbed = '';
 			const asked = p.tab.path;
-			if (!(await make(id, route ? { route: p.tab.path ?? '/' } : { url: p.tab.url! }, b, !!p.box, stopped))) view = 'none';
-			else {
+			if (!(await make(id, route ? { route: p.tab.path ?? '/' } : { url: p.tab.url! }, b, !!p.box, stopped, () => !!pending?.visible))) {
+				view = 'none';
+				pending?.cancel();
+			} else {
 				// Sent elsewhere too early for it, just before it was made or meanwhile (a link right after its
 				// tab came back): there. Unless it's where it was made.
 				const to = missed.get(id);
@@ -310,6 +336,11 @@ export function isolatedView(node: HTMLElement, params: IsolatedParams) {
 		const grabKey = grab ? JSON.stringify(grab) : '';
 		if (grab && grabKey !== grabbed) (grabbed = grabKey), void call('setHitInset', grab).catch(() => {}); // only macOS's page hears under a view
 		if (view !== 'shown') {
+			const wait = pending?.finish(true);
+			if (wait) {
+				await wait;
+				return void run(); // it may have closed, moved, or been superseded
+			}
 			view = 'shown';
 			await call('show').catch(() => {});
 			// In panes the keyboard goes to the tab in focus (its window's page has it otherwise).
@@ -374,11 +405,14 @@ export function isolatedView(node: HTMLElement, params: IsolatedParams) {
 		update(next: IsolatedParams) {
 			const switched = next.active !== p.active || next.shown !== p.shown || next.suspended !== p.suspended;
 			p = next;
+			placeholder();
 			if (switched) run(); // shown / hidden now, not a frame later
 			else schedule();
 		},
 		destroy() {
 			gone = true;
+			pending?.cancel();
+			if (pending && p.skeletons?.get(id) === pending) p.skeletons.delete(id);
 			cancelAnimationFrame(frame);
 			clearTimeout(timer);
 			observer.disconnect();

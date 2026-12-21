@@ -13,6 +13,7 @@
 // Do not set `kit.paths.origin`: the app is served on a loopback port of its own (app-port.ts).
 import fs from 'node:fs';
 import { keepsTestChannel } from './build/test-channel-policy.ts';
+import { SPLASH_FILE } from './build/icons.ts';
 import { metafileInputs, shippedModules } from './build/notices.ts';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -138,6 +139,7 @@ function write_entries(dir, c, server_dir) {
 		identifier: c.identifier,
 		version: c.version,
 		window: c.window,
+		splash: c.splash && { ...c.splash, image: c.splash.image || c.icon ? SPLASH_FILE : undefined },
 		update: c.update ? { manifestUrl: c.update.manifestUrl, publicKey: c.update.publicKey, channel: c.update.channel } : undefined,
 		pagePermissions: c.bridgeAllow,
 		testChannel: keepsTestChannel(c),

@@ -182,6 +182,9 @@ struct Window {
   View view;
   std::string label;
   bool shown = false;     // revealed (or never auto-revealed)
+  HWND splash = nullptr;  // the first window's native launch layer
+  bool launching = false;
+  ULONGLONG splashFade = 0;
   bool veto = false;      // close veto armed
   bool alwaysOnBottom = false;
   double minW = 0, minH = 0, maxW = 0, maxH = 0; // DIP, content size
@@ -311,6 +314,7 @@ void set_fullscreen(Window *w, bool on);
 bool wic_decode(const std::string &bytes, std::vector<uint8_t> &bgra, UINT &w, UINT &h);
 bool wic_encode(const uint8_t *bgra, UINT w, UINT h, UINT stride, bool jpeg, double quality, std::string &out);
 HICON icon_from_bgra(const std::vector<uint8_t> &bgra, UINT w, UINT h);
+HICON image_from_file(const std::string &path, UINT &w, UINT &h);
 /// {native}|{path}|string -> HICON at `size` px. nullptr + error.
 HICON load_icon(const json &spec, int size, const std::string &ctx, std::string &error);
 HICON app_icon(bool small);

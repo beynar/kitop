@@ -17,7 +17,7 @@ const at = (dayOffset: number, hour: number, minute = 0) => {
 const civil = (dayOffset: number) => {
 	const d = new Date();
 	d.setDate(d.getDate() + dayOffset);
-	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` as `${number}-${number}-${number}`;
 };
 
 export type Board = { columns: KanbanColumnData<Task>[] };

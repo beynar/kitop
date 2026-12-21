@@ -52,6 +52,8 @@ struct Window {
   bool ignoreMouse = false;
   GtkWidget *box = nullptr;      // vertical: app menu bar + overlay
   GtkWidget *overlay = nullptr;  // the page, plus view.* web views on top
+  GtkWidget *splash = nullptr;   // initial window only, owned by the overlay
+  bool launching = false;
   GtkWidget *menubar = nullptr;
   GtkAccelGroup *accel = nullptr;
   std::string autosave;          // autosaveName → state file

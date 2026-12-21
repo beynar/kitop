@@ -21,6 +21,7 @@ prepare notes
 cp /work/packages/shell/test/docker/crash-probe.ts src/lib/server/crash-probe.ts
 echo "import '#lib/server/crash-probe.ts';" >> src/hooks.server.ts
 bunx --bun vite build 2>&1 | grep -E " error|✓ /" | tail -1
+bun test --timeout 15000 /work/packages/shell/test/docker/linux-splash.test.ts
 bun test --timeout 60000 tests/mcp.test.ts tests/relaunch.test.ts
 bun test --timeout 60000 tests/app.test.ts -t 'host.store'
 bun test --timeout 60000 /work/packages/shell/test/docker/crash-recovery.test.ts
@@ -39,7 +40,9 @@ A11Y_APP=panes bun test --timeout 60000 /work/packages/shell/test/docker/a11y.te
 
 # Under vite dev, with only what's known to pass: `tests/tabs.test.ts` has two failures of its own.
 prepare dashboard
-bun test --timeout 60000 tests/tabs.test.ts -t 'popover route'
+# Each suite restores its own tabs. Reopening a slow report would take focus mid-keyboard test.
+XDG_DATA_HOME="$(mktemp -d)" bun test --timeout 60000 tests/tabs.test.ts -t 'popover route|route skeleton'
+XDG_DATA_HOME="$(mktemp -d)" bun test --timeout 60000 tests/skeletons.test.ts
 A11Y_APP=dashboard A11Y_SPLIT=0 bun test --timeout 60000 /work/packages/shell/test/docker/a11y.test.ts
 A11Y_APP=dashboard A11Y_SPLIT=1 bun test --timeout 60000 /work/packages/shell/test/docker/a11y.test.ts
 
@@ -47,6 +50,7 @@ A11Y_APP=dashboard A11Y_SPLIT=1 bun test --timeout 60000 /work/packages/shell/te
 prepare kit-conformance
 bunx --bun vite build 2>&1 | grep -E " error|✓ /" | tail -1
 bun test --timeout 60000 tests/bridge.test.ts
+bun test --timeout 60000 tests/kit.test.ts -t 'route skeletons'
 KIT_NO_LIST=1 KITOP_AOT=1 bunx kitop build --linux --release
 grep -q 'testChannel: false' .desktop/stage/desktop-worker.js
 bun test --timeout 90000 tests/release.test.ts

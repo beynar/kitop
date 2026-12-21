@@ -1,5 +1,9 @@
 {
 	"extends": "$app/tsconfig",
-	"compilerOptions": { "strict": true, "types": ["$app/types", "bun"] },
+	"compilerOptions": {
+		"strict": true,
+		"types": ["$app/types", "bun"],
+		"paths": { "#lib/*": ["./src/lib/*"] }
+	},
 	"include": ["src", "*"]
 }

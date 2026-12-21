@@ -36,7 +36,7 @@ function websiteHost() {
 export async function desktop(options = {}) {
   if (!process.env.KITOP_TARGET && options.website !== false) {
     writeHostTypes(process.cwd());
-    return [routesOverlay("web", options.routes), websiteHost()];
+    return [routesOverlay("web", options.routes, options.skeletons), websiteHost()];
   }
   if (typeof Bun === "undefined") throw new Error("kitop runs on Bun: use `bunx --bun vite …`");
   return (await import("./vite.ts")).desktop(options);
