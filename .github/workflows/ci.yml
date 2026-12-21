@@ -120,6 +120,12 @@ jobs:
       - name: Split panes
         working-directory: examples/panes
         run: bun test --timeout 60000 tests/panes.test.ts
+      - name: Kept pages
+        if: ${{ !cancelled() }}
+        working-directory: examples/panes
+        run: |
+          VITE_PANES_RETAIN=1 bunx --bun vite build
+          bun test --timeout 60000 tests/retain.test.ts
       - name: A closed bridge list
         working-directory: examples/kit-conformance
         run: |
