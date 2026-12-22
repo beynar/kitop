@@ -63,6 +63,13 @@ export interface AppHandle {
 const fnSource = (code: string | ((...a: any[]) => unknown), args: unknown[]) =>
   typeof code === "string" ? code : `(${code.toString()})(...${JSON.stringify(args)})`;
 
+/** One the OS picks: free, and not one web engines refuse to load a page from, such as 6000 or 6667. */
+function freePort(): number {
+  const taken = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+  taken.stop(true);
+  return taken.port;
+}
+
 export async function launch(options: LaunchOptions = {}): Promise<AppHandle> {
   const timeout = options.timeout ?? 30_000;
   let resolveHello!: (h: { origin: string }) => void;
@@ -144,7 +151,7 @@ export async function launch(options: LaunchOptions = {}): Promise<AppHandle> {
     const d = typeof options.dev === "object" ? options.dev : {};
     cwd = resolve(d.cwd ?? process.cwd());
     (env as Record<string, string | undefined>).KITOP_TARGET ??= hostTarget(); // with an adapter, the project is a website otherwise
-    cmd = ["bunx", "--bun", "vite", "dev", "--port", String(d.port ?? 5000 + Math.floor(Math.random() * 3000)), "--strictPort"];
+    cmd = ["bunx", "--bun", "vite", "dev", "--port", String(d.port ?? freePort()), "--strictPort"];
   } else {
     const app = resolve(options.app ?? findApp(cwd));
     if (existsSync(join(app, "Contents/Info.plist"))) {

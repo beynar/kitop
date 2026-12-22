@@ -16,6 +16,11 @@ test("an app's ports: always the same, different per app, below the OS's outgoin
   }
 });
 
+test("never the port web engines refuse", () => {
+  // Its first one would be 10080: the window would stay on about:blank at every launch.
+  expect(appPorts("dev.x.app4931")).toEqual([17999, 25918, 11837, 19756, 27675, 13594, 21513]);
+});
+
 test("the first free port, a real listener", () => {
   const ports = appPorts(`dev.test.${process.pid}`);
   const taken = Bun.serve({ hostname: "127.0.0.1", port: ports[0]!, fetch: () => new Response("") });

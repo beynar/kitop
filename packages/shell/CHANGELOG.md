@@ -2,6 +2,11 @@
 
 Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.dev/reference/versioning) says what each kind of release may change.
 
+## 0.1.5
+
+- Fix an app that never shows its page when its identifier gives it port 10080, which web engines refuse to load. It takes the next port of its list. Every other app keeps the port it has, and what it stores with it.
+- `launch({ dev: true })` from `kitop/test` starts `vite dev` on a free port. It drew one that could be taken, or refused by the web view (6000, 6667): the test then waited on an empty window until its timeout.
+
 ## 0.1.4
 
 - Fix pages losing part of their CSS with `<WindowTabs retain>`. The stylesheet of a component imported on demand, or compiled with `css: 'injected'`, was turned off for every tab once the first tab to use it was hidden or closed. A stylesheet that code adds to `<head>` now stays in effect for the window. Only what a page writes in its `<svelte:head>` goes with its tab.

@@ -8,12 +8,14 @@
 const FIRST_PORT = 10000;
 const PORTS = 22000;
 const CANDIDATES = 8;
+/** The one port of this range web engines never load a page from (https://fetch.spec.whatwg.org/#bad-port). */
+const REFUSED = 10080;
 
 /** The ports this app tries, in order. Always the same for an identifier. */
 export function appPorts(identifier: string): number[] {
   let hash = 0x811c9dc5;
   for (const byte of new TextEncoder().encode(identifier)) hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
-  return Array.from({ length: CANDIDATES }, (_, i) => FIRST_PORT + ((hash + i * 7919) % PORTS));
+  return Array.from({ length: CANDIDATES }, (_, i) => FIRST_PORT + ((hash + i * 7919) % PORTS)).filter((port) => port !== REFUSED);
 }
 
 /** Starts on the first free port of this app. All taken: any free port, for this launch. */
