@@ -159,7 +159,7 @@ export class RetainedTabs {
 		if (!tab) return;
 		this.#tabs.delete(id);
 		tab.close();
-		forget(tab);
+		void tick().then(() => forget(tab)); // once Svelte has destroyed its page
 		this.#skeletons?.delete(`retained-${id}`);
 		this.pages = this.pages.filter((t) => t !== tab);
 		this.#recent = this.#recent.filter((t) => t !== tab);
@@ -262,6 +262,7 @@ export class RetainedTabs {
 			if (tab.shown || tab.id === this.#host.activeId) continue;
 			tab.unload();
 			this.pages = this.pages.filter((t) => t !== tab);
+			void tick().then(() => forget(tab));
 			over--;
 		}
 	}

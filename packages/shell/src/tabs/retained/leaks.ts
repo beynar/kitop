@@ -1,5 +1,5 @@
 // What a page does outside of its own elements, in a window it shares with the other tabs' pages: its
-// title, its styles in <head>, what it moves to <body>, its keyboard shortcuts, its modal dialogs, its
+// title, its <svelte:head>, what it moves to <body>, its keyboard shortcuts, its modal dialogs, its
 // ids. Each goes to the tab it comes from (the component running, or the event being handled), and is
 // out of the way while that tab is hidden. Installed once, for good: without a tab, all of it is the
 // browser's own.
@@ -9,8 +9,8 @@ type Listener = EventListenerOrEventListenerObject;
 /** What a shortcut hears, on the window or the document: for the tab in focus only. */
 const KEYS = new Set(['keydown', 'keyup', 'keypress', 'copy', 'cut', 'paste']);
 
-/** The tab something in <head> or <body> was put there by. */
-const owners = new WeakMap<Node, RetainedTab>();
+/** The tab something in <head> or <body> was put there by. Null: the window's, whichever tab was first to need it. */
+const owners = new WeakMap<Node, RetainedTab | null>();
 const owned = new Map<RetainedTab, Set<Element>>();
 /** The tab whose code this is: a component's (its setup, its effects), or a handler's of an event in it. */
 export const running = (): RetainedTab | undefined => contextTab() ?? tabOf(window.event?.composedPath()[0]);
@@ -29,8 +29,15 @@ export function tabOf(target: EventTarget | null | undefined): RetainedTab | und
 export const claim = (panel: Element, tab: RetainedTab) => void owners.set(panel, tab);
 
 function own(node: Node, tab: RetainedTab): void {
+	if (tab.closed) return;
+	const before = owners.get(node);
 	owners.set(node, tab);
 	if (!(node instanceof Element)) return;
+	// One element the pages take turns with: it goes with the last one that put it there.
+	if (before && before !== tab) {
+		owned.get(before)?.delete(node);
+		put(node, false);
+	}
 	const all = owned.get(tab) ?? new Set();
 	owned.set(tab, all.add(node));
 	if (!tab.shown) put(node, true);
@@ -57,7 +64,16 @@ export function installOwnership(): void {
 			const native = parent[name] as (...args: unknown[]) => unknown;
 			(parent as unknown as Record<string, unknown>)[name] = function (this: Element, ...args: unknown[]) {
 				const tab = this === parent ? running() : undefined;
-				if (tab) for (const arg of args) if (arg instanceof Node) for (const node of arg instanceof DocumentFragment ? [...arg.childNodes] : [arg]) own(node, tab);
+				// Not what it's put before.
+				for (const arg of this !== parent ? [] : name === 'insertBefore' ? args.slice(0, 1) : args) {
+					if (!(arg instanceof Node)) continue;
+					for (const node of arg instanceof DocumentFragment ? [...arg.childNodes] : [arg]) {
+						// A stylesheet code puts in <head> is put once, and every tab's page counts on it: Vite's for a chunk,
+						// Svelte's for `css: 'injected'`, a library's. <svelte:head> only puts a text there, its anchor.
+						if (parent === document.head && node instanceof Element) owners.set(node, null);
+						else if (tab) own(node, tab);
+					}
+				}
 				return native.apply(this, args);
 			};
 		}
@@ -65,7 +81,8 @@ export function installOwnership(): void {
 		new MutationObserver((records) => {
 			for (const { nextSibling, addedNodes } of records) {
 				const tab = nextSibling && !(nextSibling instanceof Element) ? owners.get(nextSibling) : undefined;
-				if (tab) for (const node of addedNodes) if (!owners.has(node)) own(node, tab);
+				// In dev, Vite puts a stylesheet after its last one, maybe before an anchor.
+				if (tab) for (const node of addedNodes) if (!owners.has(node) && !(node instanceof Element && node.hasAttribute('data-vite-dev-id'))) own(node, tab);
 			}
 			for (const all of owned.values()) for (const el of all) if (!el.isConnected) all.delete(el);
 		}).observe(parent, { childList: true });
@@ -192,4 +209,10 @@ export function comeBack(tab: RetainedTab): void {
 	for (const undo of undos.get(tab) ?? []) undo();
 	undos.delete(tab);
 }
-export const forget = (tab: RetainedTab) => void owned.delete(tab);
+/** Its page is destroyed: what's still there wasn't the page's to remove. It's the window's, as it was. */
+export function forget(tab: RetainedTab): void {
+	const left = elementsOf(tab);
+	comeBack(tab);
+	for (const el of left) owners.set(el, null);
+	owned.delete(tab);
+}

@@ -49,6 +49,7 @@
 	<label for="field">Field</label> <input id="field" class="text" />
 	<div class="box"><div>Tall</div></div>
 	<a class="next" href="/kept/{params.id}-next">Next</a>
+	<a class="cards" href="/cards/{params.id}" data-sveltekit-preload-data="tap">Cards</a>
 	<button class="late" onclick={async () => { await new Promise((r) => setTimeout(r, 400)); await goto(`/kept/${params.id}-late`); }}>Later</button>
 	<button class="note" onclick={() => pushState('', { note: 'noted' })}>Note</button>
 	<button class="open" onclick={() => dialog.showModal()}>Dialog</button>
@@ -56,8 +57,9 @@
 	<form method="POST" use:enhance><input name="text" value="from {params.id}" /><button class="send">Send</button></form>
 	<div class="fixed">fixed</div>
 	<div class="tall"></div>
+	<!-- Inside: Svelte removes a page from its first root element to its last, which have to stay in place. -->
+	<div class="moved moved-{params.id}" {@attach toBody}><a href="/kept/{params.id}-moved">In the body</a></div>
 </article>
-<div class="moved moved-{params.id}" {@attach toBody}><a href="/kept/{params.id}-moved">In the body</a></div>
 
 <style>
 	.box { height: 60px; overflow: auto; }

@@ -2,6 +2,11 @@
 
 Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.dev/reference/versioning) says what each kind of release may change.
 
+## 0.1.4
+
+- Fix pages losing part of their CSS with `<WindowTabs retain>`. The stylesheet of a component imported on demand, or compiled with `css: 'injected'`, was turned off for every tab once the first tab to use it was hidden or closed. A stylesheet that code adds to `<head>` now stays in effect for the window. Only what a page writes in its `<svelte:head>` goes with its tab.
+- With `retain`, what a closed page leaves in `<body>` is shown again and keeps its ids, instead of staying hidden for the rest of the session. An element inserted at the top of `<body>` with `insertBefore()` no longer hides the whole app when its tab does.
+
 ## 0.1.3
 
 - `<WindowTabs retain>` keeps each tab's page in the window's own web view. Back on a tab, no `load` runs and nothing is mounted again: same elements, `$state`, typed text and scroll. `retain={{ max: 10 }}` limits how many pages are kept. Without it, tabs, `keepAlive` and `split` work as before. See [Keep the pages](https://kitop.beynar.workers.dev/ui/tabs#keep-the-pages).

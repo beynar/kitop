@@ -205,7 +205,7 @@ Without `retain`, and in your layout, `useTab()` is the window's page: `shown` a
 
 ### A hidden page
 
-Svelte pauses the effects of a hidden page, and what changes meanwhile is drawn when it comes back. kitop also takes out of the way what a page has outside of its own elements: its title, its styles in `<head>`, what it moved to `<body>` (a popover, a toast), its modal dialogs, its `id`s. They come back with it. A `keydown`, `copy` or `paste` listener a page puts on `window` or `document` only hears the tab in focus, so a shortcut acts in one page.
+Svelte pauses the effects of a hidden page, and what changes meanwhile is drawn when it comes back. kitop also takes out of the way what a page has outside of its own elements: its title, the styles in its `<svelte:head>`, what it moved to `<body>` (a popover, a toast), its modal dialogs, its `id`s. They come back with it. A `keydown`, `copy` or `paste` listener a page puts on `window` or `document` only hears the tab in focus, so a shortcut acts in one page.
 
 The rest is yours, since it runs outside of Svelte:
 
@@ -226,6 +226,8 @@ The rest is yours, since it runs outside of Svelte:
 
 - **What a page gives your layout** (a header, actions, through a context) stays there when another tab is in front. Give it while `tab.focused`, and take it back in the effect's cleanup. This also avoids your layout reading a `$derived` of a hidden page: Svelte doesn't compute it then, and it can stay out of date after the page is back.
 - **Media** keeps playing. Pause it when `shown` turns false, if that's what your app wants.
+- **A stylesheet added to `<head>` by code**, yours or a library's, stays in effect: it's often added once, for every page. Write a page's own in its `<svelte:head>`.
+- **An element a library adds once to `<body>`** for every page (a container for its popovers) goes with the tab that was first to need it, until that tab closes. Have your layout add it.
 - **What a library changes on `<html>` or `<body>`** (a scroll lock) isn't undone when the tab changes.
 
 ### With `split`
@@ -269,6 +271,7 @@ Media queries, `100vh`, `innerWidth` and `matchMedia` are about the window, not 
 - An error in a page shows its nearest `+error.svelte` in its own tab. Above the layout that has `<WindowTabs>`, it takes the whole window.
 - A `<form method="POST">` without `use:enhance` loads the whole window again, as does `location.reload()`. The other tabs then load when shown. What `snapshot()` saved doesn't survive that.
 - One remote `form()` used in two tabs is one form. Use `form.for(id)` to tell them apart.
+- The page the window starts with comes with its `<svelte:head>` already in the document: a `<style>` in it stays in effect until its tab closes.
 - In dev, editing the layout that has `<WindowTabs>` mounts it again: only the page in front is kept.
 - `retain` gives each tab a SvelteKit router of its own, made from SvelteKit's client when your app builds. If a new SvelteKit changes the parts it relies on, the build says that `retain` is off and tabs load their page again, in one bar if you asked for `split`. Tested from `vite dev` and built, with SvelteKit 3.1.0, 3.1.1 and 3.5.3, and Svelte 5.57.2, 5.57.3 and 5.63.0.
 

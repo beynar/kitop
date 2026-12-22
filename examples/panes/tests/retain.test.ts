@@ -163,6 +163,31 @@ describe('a tab and back', () => {
 		expect(await text(b, '.loads')).toBe(String(other + 1));
 	});
 
+	test("a stylesheet put once for the window stays in effect for the other tabs' pages: its first one hidden, then closed", async () => {
+		const colors = (id: string) => inTab<string[]>(id, `['.route', '.card', '.injected'].map((s) => el.querySelector(s) && getComputedStyle(el.querySelector(s)).color)`);
+		const styled = ['rgb(10, 20, 30)', 'rgb(40, 50, 60)', 'rgb(70, 80, 90)'];
+		const drawn = (id: string) => until(async () => (await text(id, '.card')) !== null, 'the component loaded on demand');
+		// From a link in a page, preloaded as it's pressed: the sheets come while its tab's code runs.
+		const a = await open('/kept/a');
+		await inTab(a, `(el.querySelector('.cards').dispatchEvent(new MouseEvent('mousedown', { bubbles: true })), el.querySelector('.cards').click(), true)`);
+		await drawn(a);
+		await until(async () => (await colors(a)).join() === styled.join(), 'its styles');
+		await click(a, '.mark');
+		const b = await open('/cards/b');
+		await drawn(b);
+		expect(await colors(b)).toEqual(styled);
+		// What an element was put before isn't the page's: here, the whole app.
+		expect(await inTab(b, 'el.getClientRects().length')).toBe(1);
+		await app.eval(`(window.__tabs.close('${a}'), true)`);
+		await until(async () => (await app.eval(`document.getElementById('app-panel-${a}')`)) === null, 'closed');
+		expect(await colors(b)).toEqual(styled);
+		// What the closed page leaves in <body> isn't its own any more.
+		await until(() => app.eval<boolean>(`(getComputedStyle(document.getElementById('once')).display !== 'none')`), 'the element left in <body>');
+		const c = await open('/cards/c');
+		await drawn(c);
+		expect(await colors(c)).toEqual(styled);
+	});
+
 	test('closed, a page is gone for good', async () => {
 		const a = await open('/kept/a');
 		const b = await open('/kept/b');
