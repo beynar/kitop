@@ -32,6 +32,7 @@ test/docker/run.sh platform        # the Linux native suites, in Docker
 test/docker/run.sh e2e             # Linux end to end: the examples, real updates, the packed tarball
 test/docker/run.sh init            # kitop init on an app made by sv create, its website on Node
 test/run-platform.sh               # the macOS native suites: real windows
+test/keychain-update.sh            # macOS: an updated app and its earlier version's secrets. Takes an Apple signing identity, so not in CI
 ```
 
 `bun test` in `examples/*` and `test/run-platform.sh` open real windows and take the keyboard: run them when you aren't using the machine, or leave them to CI. What runs where is in `.github/workflows`: `ci.yml` (unit tests on Ubuntu and macOS, the macOS native suites and built apps, the Linux suites in Docker), `windows.yml` (the Windows build and its end to end on a Windows runner) and `update-test.yml` (real updates on macOS and Windows).

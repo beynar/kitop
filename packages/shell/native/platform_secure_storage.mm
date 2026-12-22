@@ -98,6 +98,40 @@ static void get_password(PlatformCall *call) {
   });
 }
 
+// SecItemDelete only deletes for the very binary that made the entry (or that its access list names). After an
+// update the app still reads and changes what its earlier version stored, but gets errSecInvalidOwnerEdit here.
+// So by reference, which macOS doesn't check: what this app can read without asking the user, nothing else.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations" // no other API for the file-based keychain
+static OSStatus delete_readable(NSDictionary *query) {
+  NSMutableDictionary *q = [query mutableCopy];
+  q[(__bridge id)kSecReturnRef] = @YES;
+  q[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitAll;
+  CFTypeRef out = NULL;
+  OSStatus found = SecItemCopyMatching((__bridge CFDictionaryRef)q, &out);
+  if (found != errSecSuccess) return found;
+  NSArray *items = (__bridge_transfer NSArray *)out;
+  OSStatus result = errSecSuccess;
+  Boolean asks = true;
+  SecKeychainGetUserInteractionAllowed(&asks);
+  SecKeychainSetUserInteractionAllowed(false);
+  for (id item in items) {
+    SecKeychainItemRef ref = (__bridge SecKeychainItemRef)item;
+    UInt32 length = 0;
+    void *secret = NULL;
+    OSStatus st = SecKeychainItemCopyContent(ref, NULL, NULL, &length, &secret);
+    if (st == errSecSuccess) {
+      if (secret) memset(secret, 0, length);
+      SecKeychainItemFreeContent(NULL, secret);
+      st = SecKeychainItemDelete(ref);
+    }
+    if (st != errSecSuccess) result = st;
+  }
+  SecKeychainSetUserInteractionAllowed(asks);
+  return result;
+}
+#pragma clang diagnostic pop
+
 // account omitted -> every entry of the service.
 static void delete_password(PlatformCall *call) {
   NSString *service, *account;
@@ -109,6 +143,7 @@ static void delete_password(PlatformCall *call) {
       st = SecItemDelete((__bridge CFDictionaryRef)base_query(service, account));
       if (st != errSecSuccess) break;
     }
+    if (st == errSecInvalidOwnerEdit) st = delete_readable(base_query(service, account));
     on_main(^{
       if (st == errSecSuccess || st == errSecItemNotFound) [call ok:nil];
       else fail_status(call, @"deletePassword", st);

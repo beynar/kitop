@@ -49,7 +49,7 @@ await host.secureStorage.deletePassword('com.example.notes', 'api-token');
 
 `service` and `account` are as in `setPassword`; both are required.
 
-Resolves `null`. Invalid keys reject with `invalid_args`.
+Resolves `null`. Invalid keys reject with `invalid_args`. On macOS, an updated app deletes what its earlier versions stored. An entry it can't read, stored by another app under the same key, stays and the call rejects with `denied`.
 
 Credential operations may trigger an OS access prompt. macOS maps cancellation, failed authentication and denied access to `denied`; other Keychain failures use `internal`. Linux needs `libsecret` and a reachable Secret Service and may reject with `unavailable`. Windows credential API failures use `internal`.
 

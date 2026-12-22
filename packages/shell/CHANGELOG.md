@@ -6,6 +6,7 @@ Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.d
 
 - Fix pages losing part of their CSS with `<WindowTabs retain>`. The stylesheet of a component imported on demand, or compiled with `css: 'injected'`, was turned off for every tab once the first tab to use it was hidden or closed. A stylesheet that code adds to `<head>` now stays in effect for the window. Only what a page writes in its `<svelte:head>` goes with its tab.
 - With `retain`, what a closed page leaves in `<body>` is shown again and keeps its ids, instead of staying hidden for the rest of the session. An element inserted at the top of `<body>` with `insertBefore()` no longer hides the whole app when its tab does.
+- macOS: `secureStorage.deletePassword` deletes a secret stored by an earlier version of the app. After an update it rejected with `internal` (OSStatus -25244) and left the secret in the keychain. An entry the app can't read, another app's, is never deleted: the call rejects with `denied`.
 
 ## 0.1.3
 
