@@ -23,6 +23,8 @@
 	let { class: className = '', children, embedded }: Props = $props();
 	const tabs = useTabs();
 	const skeletons = viewSkeletons();
+	// To a tab at another address of the same page: until it's there, the page on screen is the tab before's.
+	if (skeletons) skeletons.covered = () => !tabs.retains && (tabs.activeId !== tabs.shown || !tabs.pageShown);
 	const loading = $derived(tabs.activeId && tabs.activeId !== tabs.shown ? skeletons?.get(`${tabs.id}-${tabs.activeId}`) : undefined);
 	// A sidebar link can take the window back from a kept-alive view to its own router.
 	// At that address it may have no page mounted to draw the placeholder for it.

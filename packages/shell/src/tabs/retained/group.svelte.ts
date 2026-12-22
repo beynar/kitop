@@ -3,7 +3,7 @@
 // own router keeps the window's state and does nothing more: whatever is asked of it goes to a tab's.
 import { tick } from 'svelte';
 import type { AfterNavigate, Navigation } from '$app/navigation';
-import type { ViewSkeletons } from '../../navigation/pending.svelte.ts';
+import { samePage, type ViewSkeletons } from '../../navigation/pending.svelte.ts';
 import type { TabLike } from '../tabs.svelte.ts';
 import { comeBack, forget, installOwnership, leave, running, settle, tabOf } from './leaks.ts';
 import { RetainedTab, contextTab, layoutDepth, pageOf, targetOf, type BranchNode, type RenderNode, type Result, type Router, type RouterState, type Stale, type Where, type WindowKit } from './tab.svelte.ts';
@@ -286,8 +286,9 @@ export class RetainedTabs {
 	navigates(tab: RetainedTab): void {
 		if (tab === this.focused || tab.id === this.#host.activeId) this.kit.set_navigation(tab.navigation);
 		if (!tab.pending) return;
-		const to = tab.navigation?.to;
+		const { from, to } = tab.navigation ?? {};
 		if (!to?.route.id || tab.navigation!.willUnload || !to.params) return tab.pending.cancel();
+		if (tab.ready && !tab.page.error && samePage(from, to)) return tab.pending.cancel();
 		tab.pending.start({ route: { id: to.route.id }, params: to.params, url: to.url } as never);
 	}
 

@@ -317,3 +317,26 @@ test('a route skeleton comes back from a kept-alive view to the window page', as
 	await app.waitFor('[data-sd-tabcontent] [data-report=current]');
 	expect(await app.eval("!!document.querySelector('[data-report-loading]')")).toBe(false);
 }, 30_000);
+
+test('no route skeleton when only the query changes in a tab; one to another tab of the same route', async () => {
+	const last = await app.eval<string>(`window.__tabs.open('/reports?week=last', { reuse: false }).id`);
+	await app.waitFor('[data-sd-tabcontent] [data-report=last]');
+	await app.waitFor(() => (window as any).__tabs.shown === (window as any).__tabs.activeId);
+	const load = (act: string, until: string) => app.eval<{ skeletons: number; kept: number }>(`new Promise((done) => {
+		const report = document.querySelector('[data-report]');
+		let skeletons = 0, kept = 0;
+		const each = setInterval(() => {
+			skeletons += document.querySelectorAll('[data-kitop-skeleton]').length;
+			kept += report.isConnected && report.offsetHeight > 0 ? 1 : 0;
+			if (${until}) clearInterval(each), done({ skeletons, kept });
+		}, 20);
+		${act};
+	})`);
+	const within = await load(`document.querySelector('.report nav a[href="/reports"]').click()`, `document.querySelector('[data-report=current]')`);
+	expect(within.skeletons).toBe(0);
+	expect(within.kept).toBeGreaterThan(20);
+	// The bar says another tab: this one's page is not to stay under its name.
+	const other = await load(`window.__tabs.open('/reports?week=other', { reuse: false })`, `location.search === '?week=other' && !document.querySelector('[data-kitop-skeleton]')`);
+	expect(other.skeletons).toBeGreaterThan(20);
+	await app.eval(`(window.__tabs.close(window.__tabs.activeId), window.__tabs.close('${last}'), true)`);
+}, 30_000);

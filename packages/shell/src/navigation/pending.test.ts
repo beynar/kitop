@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Component } from "svelte";
 import type { SkeletonProps } from "../navigation.ts";
-import { Pending, ViewSkeletons, type Loader } from "./pending.svelte.ts";
+import { Pending, samePage, ViewSkeletons, type Loader } from "./pending.svelte.ts";
 
 const target = (slug: string) => ({ route: { id: "/(app)/[slug]" }, params: { slug }, url: new URL(`https://app.test/${slug}`) });
 const module = { default: (() => ({})) as Component<SkeletonProps> };
@@ -11,6 +11,20 @@ const setup = (load: Loader = async () => module) => ({
   delay: 0,
   minDuration: 0,
 });
+test("a page to itself: the same route with the same params, whatever the query", () => {
+  const at = (id: string | null, params: Record<string, unknown> | null = {}) => ({ route: { id }, params });
+  expect(samePage(at("/reports"), at("/reports"))).toBe(true);
+  expect(samePage(at("/p/[id]", { id: "42" }), at("/p/[id]", { id: "42" }))).toBe(true);
+  expect(samePage(at("/p/[id]", { id: "42" }), at("/p/[id]", { id: "43" }))).toBe(false);
+  expect(samePage(at("/reports/[[period]]"), at("/reports/[[period]]", { period: "month" }))).toBe(false);
+  expect(samePage(at("/reports/[[period]]", { period: "month" }), at("/reports/[[period]]"))).toBe(false);
+  expect(samePage(at("/reports"), at("/board"))).toBe(false);
+  // The first page, a route SvelteKit doesn't have, a document that unloads.
+  expect(samePage(null, at("/reports"))).toBe(false);
+  expect(samePage(at(null, null), at(null, null))).toBe(false);
+  expect(samePage(at("/reports"), null)).toBe(false);
+});
+
 const tick = async () => {
   await Promise.resolve();
   await Bun.sleep(5);

@@ -4,6 +4,7 @@ Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.d
 
 ## 0.1.5
 
+- A navigation that stays on the same page no longer shows its route skeleton. When only the query or the hash changes (a filter, a tab, a refresh), the page stays on screen while its `load` runs again, instead of flashing and losing its focus, its open menu and its scroll. Use `navigating` to say it's loading: see [The page you're already on](https://kitop.beynar.workers.dev/ui/skeletons#the-page-youre-already-on). A change of route or params, and another tab, show the skeleton as before.
 - Fix an app that never shows its page when its identifier gives it port 10080, which web engines refuse to load. It takes the next port of its list. Every other app keeps the port it has, and what it stores with it.
 - `launch({ dev: true })` from `kitop/test` starts `vite dev` on a free port. It drew one that could be taken, or refused by the web view (6000, 6667): the test then waited on an empty window until its timeout.
 

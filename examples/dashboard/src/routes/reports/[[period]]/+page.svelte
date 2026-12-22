@@ -6,11 +6,14 @@
 	import { lightningIcon } from 'entasis/icons/lightning';
 	import { arrowClockwiseIcon } from 'entasis/icons/arrowClockwise';
 	import { arrowSquareOutIcon } from 'entasis/icons/arrowSquareOut';
+	import { navigating, page } from '$app/state';
 	import type { PageProps } from './$types';
 	import '../report.css';
 
 	let { data }: PageProps = $props();
 	const report = $derived(data.month ? '/reports/month' : '/reports');
+	// Another query, or Refresh: this page stays while its load runs again, and says so.
+	const rereading = $derived(navigating.to?.url.pathname === page.url.pathname);
 	const icons = [stackIcon, creditCardIcon, compassIcon, bookOpenIcon, lightningIcon];
 	const stats = $derived([
 		['Completed', data.done],
@@ -21,7 +24,7 @@
 
 <svelte:head><title>Reports</title></svelte:head>
 
-<div class="report text-neutral" data-report={data.month ? 'month' : data.last ? 'last' : 'current'} data-sveltekit-preload-data="off">
+<div class="report text-neutral transition-opacity {rereading ? 'opacity-60' : ''}" aria-busy={rereading} data-report={data.month ? 'month' : data.last ? 'last' : 'current'} data-sveltekit-preload-data="off">
 	<header>
 		<nav aria-label="Report period" class="bg-surface-recessed flex max-w-full overflow-x-auto rounded-md p-0.5">
 			<a href="/reports" aria-current={!data.month && !data.last ? 'page' : undefined}>This week</a>

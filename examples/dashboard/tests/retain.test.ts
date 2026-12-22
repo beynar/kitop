@@ -69,6 +69,29 @@ test('a report that takes 1.4 s: its skeleton once, then nothing loads and nothi
 	await until(async () => (await app.platform<string>('window', 'getTitle')) === 'Reports', "the window's title");
 }, 30_000);
 
+test('its query changes: the page stays, with its focus and scroll; another param has its skeleton', async () => {
+	const report = await open('/reports', '[data-report=current]');
+	// As a filter does: a link here, to have the options of goto().
+	const go = (href: string) => inTab(report, `(() => { const a = document.createElement('a'); a.href = ${JSON.stringify(href)}; a.dataset.sveltekitReplacestate = ''; a.dataset.sveltekitReset = 'false'; el.append(a); a.click(); a.remove(); return true; })()`);
+	const watch = () => app.eval(`(window.__seen = 0, window.__watch = setInterval(() => (window.__seen += document.querySelectorAll('[data-kitop-skeleton]').length), 20), true)`);
+	await inTab(report, `(window.__report = el.querySelector('[data-report]'), window.__focus = el.querySelector('nav a'), window.__focus.focus(), true)`);
+	await watch();
+	await go('/reports?week=1');
+	await until(() => inTab<boolean>(report, `window.__report.ariaBusy === 'true'`), 'its load');
+	await Bun.sleep(400); // the skeleton's delay is 100 ms
+	expect(await inTab(report, `[window.__report.offsetHeight > 0, document.activeElement === window.__focus]`)).toEqual([true, true]);
+	await until(() => app.eval<boolean>(`location.search === '?week=1' && window.__report.ariaBusy !== 'true'`), 'the filter');
+	expect(await inTab(report, `[window.__seen, el.querySelector('[data-report]') === window.__report, document.activeElement === window.__focus]`)).toEqual([0, true, true]);
+
+	await go('/reports/month');
+	await until(() => shown(report, '[data-report-loading]'), "the month's skeleton");
+	// Called back before it's there: the page that didn't leave, at once.
+	await go('/reports?week=2');
+	await until(() => inTab<boolean>(report, `!el.querySelector('[data-kitop-skeleton]') && window.__report.offsetHeight > 0`), 'the page back');
+	await until(() => app.eval<boolean>(`location.search === '?week=2'`), 'the second filter');
+	await app.eval(`(clearInterval(window.__watch), true)`);
+}, 30_000);
+
 test("a component's own state, what its containers and the layout's are scrolled to: as they were", async () => {
 	const form = await open('/form', 'input');
 	await inTab(form, `(window.__field = el.querySelector('input:not([type=checkbox]):not([type=radio]):not([type=file])'), window.__field.value = 'typed', true)`);

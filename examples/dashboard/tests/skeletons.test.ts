@@ -55,10 +55,17 @@ test('the active page and new native tabs use the same report skeleton without m
 	await until(() => view<boolean>(tab, "!!document.querySelector('[data-report=current]')"), 'the report');
 	expect(await view<number[]>(tab, rows('[data-report]'))).toEqual(before);
 
-	// Refresh on the same URL reruns the server load. A fast change of period stays usable.
-	await view(tab, "document.querySelector('.report > header > div > a').click(); true");
-	await until(() => view<boolean>(tab, "!!document.querySelector('[data-report-loading]')"), 'the refresh skeleton');
-	await until(() => view<boolean>(tab, "!document.querySelector('[data-report-loading]')"), 'the refreshed report');
+	// Refresh on the same URL reruns the server load, under the page there already. A fast change of period stays usable.
+	const seen = await view<{ skeletons: number; busy: number; same: boolean }>(tab, `new Promise((done) => {
+		const report = document.querySelector('[data-report]');
+		let skeletons = 0, busy = 0;
+		const look = () => { skeletons += document.querySelectorAll('[data-kitop-skeleton]').length; busy += report.ariaBusy === 'true' && report.offsetHeight > 0 ? 1 : 0; };
+		const each = setInterval(look, 20);
+		document.querySelector('.report > header > div > a').click();
+		const over = setInterval(() => busy && report.ariaBusy !== 'true' && (clearInterval(each), clearInterval(over), done({ skeletons, busy, same: document.querySelector('[data-report]') === report })), 20);
+	})`);
+	expect(seen).toMatchObject({ skeletons: 0, same: true });
+	expect(seen.busy).toBeGreaterThan(20); // all along its 1.4 s
 	await view(tab, "document.querySelector('a[href=\"/reports?week=last\"]').click(); true");
 	await until(() => view<boolean>(tab, "!!document.querySelector('[data-report=last]')"), 'last week');
 	expect(await view<number[]>(tab, rows('[data-report]'))).toEqual(before);

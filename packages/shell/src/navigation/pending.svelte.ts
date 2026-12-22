@@ -9,7 +9,16 @@ type Settings = Required<SkeletonOptions> & {
 	loaders: Map<string, Loader>;
 	resolve: (url: URL) => Promise<SkeletonProps | null>;
 };
+type Place = { route: { id: string | null }; params: Record<string, unknown> | null } | null | undefined;
 type Visible = { component: Component<SkeletonProps>; props: SkeletonProps };
+
+/** From a page to itself: only the query or the hash changes, or nothing. It stays on screen while its data is
+ *  read again, with its focus, its open menu and its scroll. Params are compared as SvelteKit does. */
+export function samePage(from: Place, to: Place): boolean {
+	if (!from?.route.id || from.route.id !== to?.route.id) return false;
+	const [a, b] = [from.params ?? {}, to.params ?? {}];
+	return Object.keys({ ...a, ...b }).every((name) => a[name] === b[name]);
+}
 
 /** One page or one native view. Resolving a route, loading its code and waiting out the delay
  *  can all finish after a different destination has taken over. Only this request may draw. */
@@ -86,6 +95,8 @@ export class Pending {
 // Svelte root (including in embedded apps), separate from the page's router.
 export class ViewSkeletons extends SvelteMap<string, Pending> {
 	readonly page: Pending;
+	/** What's on screen isn't the page of the tab that navigates: the tab before's, or a view over it. */
+	covered = () => false;
 	readonly #settings: Settings;
 	constructor(settings: Settings) {
 		super();

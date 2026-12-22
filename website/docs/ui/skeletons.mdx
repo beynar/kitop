@@ -25,6 +25,23 @@ On a link, `goto()` or history traversal, kitop loads the destination's skeleton
 
 A fast navigation skips the skeleton. Hovering over a link to preload it doesn't show one. If the destination has no skeleton, the previous page stays visible as usual.
 
+## The page you're already on
+
+A navigation to the same route with the same params doesn't show a skeleton: a filter or a tab in the query, a hash, a link to the address you're at. Neither do `invalidate()` and `refreshAll()`. The page stays on screen while its `load` runs again, with its focus, its open menus and what it scrolled. To say that it's reading, use `navigating`:
+
+```svelte src/routes/reports/+page.svelte
+<script lang="ts">
+  import { navigating, page } from '$app/state';
+
+  let { data } = $props();
+  const rereading = $derived(navigating.to?.url.pathname === page.url.pathname);
+</script>
+
+<div aria-busy={rereading} style:opacity={rereading ? 0.6 : 1}>…</div>
+```
+
+From `/clients/42` to `/clients/43`, a param changes: the skeleton shows. It also shows when you go to another [tab](/ui/tabs) at the same route, and when an error page is in the page's place. If a query parameter decides which record a page is about, make it a route param to have the skeleton.
+
 ## Sharing a skeleton
 
 For each destination, kitop starts in the page's folder and looks up through the parents until it finds a `skeleton.svelte`. A section can override the default for its whole subtree. A single page can override both. Route groups count, even when they have no layout of their own.
@@ -81,7 +98,7 @@ Use `desktop({ skeletons: false })` to turn off discovery, for example if your p
 
 [WindowTabs](/ui/tabs) uses the same convention. In an existing web view, the page's router handles the navigation. When a new view opens, the window draws the skeleton in that tab's panel while its first page loads. Other panes stay visible and background tabs don't take over the panel.
 
-With [`retain`](/ui/tabs#keep-the-pages), a tab's skeleton is drawn in its own place in the window's page, the first time it loads and on slow navigations inside it. Coming back to a kept page never shows one.
+With [`retain`](/ui/tabs#keep-the-pages), a tab's skeleton is drawn in its own place in the window's page, the first time it loads and on slow navigations to another page inside it. Coming back to a kept page never shows one.
 
 If your `embedded` snippet supplies a header or padding, it also surrounds the new view's skeleton. During that preview, use the optional `target` for the destination instead of reading the window's current address.
 
@@ -93,7 +110,7 @@ In `examples/dashboard`, run `DASHBOARD_SLOW_START=1 bun run dev`. This adds 1.4
 
 1. Open **Reports**, then **This month**. Both routes inherit `reports/skeleton.svelte` from the parent of `[[period]]`. The report takes 1.4 seconds, and **Last week** responds immediately.
 2. Click **Refresh overview** to see `src/routes/skeleton.svelte`, the app default.
-3. Back in **Reports**, use the button next to **Refresh** to see the same report skeleton in a new tab.
+3. Back in **Reports**, click **Refresh**: the report dims and stays while it's read again. The button next to it opens a new tab, with the report skeleton.
 
 ## First load and streaming
 
