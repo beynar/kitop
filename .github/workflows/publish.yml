@@ -9,8 +9,12 @@ permissions:
   contents: read
 
 jobs:
-  # 0.1.5 only: tested on its pull request, and GitHub had no macOS runner free to do it again.
+  ci:
+    name: CI on the tagged commit
+    uses: ./.github/workflows/ci.yml
+
   publish:
+    needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
