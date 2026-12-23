@@ -238,32 +238,30 @@ export async function moveToApplications(app: MovingApp, seams: MoveSeams = {}):
 
 		/** `again`: a process of its own. Otherwise the one that's there comes forward. */
 		const reopen = async (path: string, again: boolean) => {
-			const folder = await mkdtemp(join(tmpdir(), "kitop-open-"));
-			const script = join(folder, "open.sh");
-			const openWith = (links: string[]) => {
-				const args = [...(again ? ["-n"] : []), ...(links.length ? ["-a"] : []), path, ...links, ...(again && app.args.length ? ["--args", ...app.args] : [])];
-				writeFileSync(script, `rm -rf ${shQuote(folder)}\nexec ${[seams.open ?? "/usr/bin/open", ...args].map(shQuote).join(" ")}\n`);
-			};
-			openWith([]);
-			const updater = createUpdater({
-				manifestUrl: app.update.manifestUrl,
-				publicKey: app.update.publicKey,
-				currentVersion: app.version,
-				appName: app.identifier,
-				installPath: path,
-				relaunchCommand: ["/bin/sh", script],
-				quit() {
-					// Last: taken, a link is for the other one, and this process can't be the one that stays any more.
-					const links = app.opened?.() ?? [];
-					if (links.length) openWith(links);
-					return seams.quit ? seams.quit() : process.exit(0);
-				},
-			});
+			const open = (links: string[]) => [seams.open ?? "/usr/bin/open", ...(again ? ["-n"] : []), ...(links.length ? ["-a"] : []), path, ...links, ...(again && app.args.length ? ["--args", ...app.args] : [])];
 			// Once this process is gone: they share their data, and maybe a single-instance lock.
-			await updater.restart({ waitForPid: seams.waitForPid }).catch(async (error) => {
+			const onceGone = (relaunchCommand: string[]) =>
+				createUpdater({ manifestUrl: app.update.manifestUrl, publicKey: app.update.publicKey, currentVersion: app.version, appName: app.identifier, installPath: path, relaunchCommand })
+					.restart({ waitForPid: seams.waitForPid, quit: false });
+			const folder = await mkdtemp(join(tmpdir(), "kitop-open-"));
+			try {
+				const plain = join(folder, "open.sh");
+				writeFileSync(plain, `rm -rf ${shQuote(folder)}\nexec ${open([]).map(shQuote).join(" ")}\n`);
+				await onceGone(["/bin/sh", plain]);
+			} catch (error) {
 				await rm(folder, { recursive: true, force: true });
 				throw error;
-			});
+			}
+			// It leaves for sure, so the links are for the other one. Taken before, they'd be lost if it stayed.
+			const links = app.opened?.() ?? [];
+			if (links.length) {
+				await onceGone(open(links)).then(
+					() => rm(folder, { recursive: true, force: true }), // and the plain one opens nothing
+					(error) => console.error(`[shell] ${path} opens without ${links.join(" ")}: ${messageOf(error)}`),
+				);
+			}
+			if (seams.quit) seams.quit();
+			else process.exit(0);
 			return true;
 		};
 

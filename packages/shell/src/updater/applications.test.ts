@@ -183,8 +183,14 @@ describe.if(process.platform === "darwin")("moveToApplications", () => {
 
 	test("the links and documents it was opened with go to the one that opens, new or already there", async () => {
 		const app = onDisk("1.0.0"), links = ["my-app://note/1?a=b c&d='e'#f", "file:///Users/me/a%20note.md"];
-		expect(await launch(app, {}, ["--flag"], links)).toBe(true);
+		const leaving = Bun.spawn(["/bin/sleep", "30"]);
+		children.push(leaving);
+		expect(await launch(app, { waitForPid: leaving.pid }, ["--flag"], links)).toBe(true);
+		leaving.kill();
+		await leaving.exited;
 		await openedWith("-n", "-a", inSystem(), ...links, "--args", "--flag");
+		await Bun.sleep(300);
+		expect(openings()).toEqual([]); // once, not without them too
 		expect(await launch(app, {}, ["--flag"], [])).toBe(true);
 		await openedWith("-n", inSystem(), "--args", "--flag");
 		// Not asked for when it stays: they're for this one, then.

@@ -41,6 +41,8 @@ interface PlatformCapable {
 // package into the app's server bundle (it ships .svelte files) while the shell
 // runtime imports it directly, and both must share the transport + pending calls.
 type LinkClaim = { take: (url: string) => boolean; announce: () => void };
+/** `seq`: until it's heard. The next page gets it if this one leaves first. */
+type Links = { urls: string[]; seq?: number };
 
 interface BusState {
 	backend: PlatformCapable | null;
@@ -54,12 +56,12 @@ interface BusState {
 	nextChannelId: number;
 	watched: Set<string>;
 	links: {
-		waiting: { urls: string[]; seq?: number }[];
-		past: string[];
+		waiting: Links[];
+		past: Links[];
 		draining: boolean;
 		kept: boolean;
 		claims: Set<LinkClaim>;
-		observers: Set<(urls: string[]) => void>;
+		observers: Set<(history: string[]) => void>;
 	};
 }
 type Shared = Record<symbol, BusState | undefined>;
@@ -190,7 +192,7 @@ function handlePlatformEvent(eventType: string, data: unknown) {
  *  Each callback is isolated — a throwing listener must not abort the
  *  remaining subscribers for this event (or starve anyListeners). */
 function dispatchLocal(name: string, data: unknown) {
-	if (name === LINKS) return receiveLinks(data as { urls: string[]; seq?: number });
+	if (name === LINKS) return receiveLinks(data as Links & { signIn?: boolean });
 	for (const cb of listeners.get(name) ?? []) isolated(() => cb(data));
 	for (const cb of anyListeners) isolated(() => cb(name, data));
 }
@@ -289,17 +291,23 @@ export function onPlatform<T = unknown>(event: string, cb: (data: T) => void): (
 const LINKS = 'openUrls';
 const nativeLinks = () => (globalThis as { __shell?: { heard?(seq: number): void; expect?(state: string, redirect?: string): void } }).__shell;
 
-function heard(seq: number | undefined) {
+function heard(links: Links) {
+	const { seq } = links;
+	links.seq = undefined;
 	if (seq !== undefined) nativeLinks()?.heard?.(seq);
 }
 
-function receiveLinks({ urls: all, seq }: { urls: string[]; seq?: number }) {
+/** `signIn`: the native side gave it to this page only, for a sign-in. One that's over by now has no use for it,
+ *  and nobody else should see its code. */
+function receiveLinks({ urls: all, seq, signIn }: Links & { signIn?: boolean }) {
 	const urls = all.filter((url) => ![...S.links.claims].some((claim) => claim.take(url)));
-	if (!urls.length) return heard(seq);
+	const links = { urls: signIn ? [] : urls, seq };
+	if (!links.urls.length) return heard(links);
 	watchPageCache();
-	S.links.waiting.push({ urls, seq });
-	S.links.past = [...S.links.past, ...urls].slice(-100);
-	for (const cb of S.links.observers) isolated(() => cb([...urls]));
+	S.links.waiting.push(links);
+	S.links.past.push(links);
+	while (S.links.past.length > 1 && linkHistory().length > 100) S.links.past.shift();
+	tellHistory();
 	for (const cb of anyListeners) isolated(() => cb(LINKS, { urls: [...urls] }));
 	if (!S.links.draining) drainLinks(); // or they'd come before those that wait
 }
@@ -310,8 +318,13 @@ function drainLinks() {
 		const next = to.length ? S.links.waiting.shift() : undefined;
 		if (!next) return;
 		for (const cb of to) if (listeners.get(LINKS)?.has(cb)) isolated(() => cb({ urls: [...next.urls] }));
-		heard(next.seq);
+		heard(next);
 	}
+}
+
+const linkHistory = () => S.links.past.flatMap(({ urls }) => urls);
+function tellHistory() {
+	for (const cb of S.links.observers) isolated(() => cb(linkHistory()));
 }
 
 /** The engine can keep a page the user leaves, and show it again as it was. Meanwhile the next page was given
@@ -319,25 +332,32 @@ function drainLinks() {
 function watchPageCache() {
 	if (S.links.kept || typeof document === 'undefined') return;
 	S.links.kept = true;
-	addEventListener('pagehide', () => (S.links.waiting = S.links.waiting.filter(({ seq }) => seq === undefined)));
+	addEventListener('pagehide', () => {
+		S.links.waiting = S.links.waiting.filter(({ seq }) => seq === undefined);
+		S.links.past = S.links.past.filter(({ seq }) => seq === undefined);
+		tellHistory();
+	});
 	addEventListener('pageshow', ({ persisted }) => {
 		if (persisted) for (const claim of S.links.claims) claim.announce();
 	});
 }
 
-/** The links this page received, the 100 most recent, for `host.deepLink`: `cb` gets the next ones. */
-export function observeLinks(cb: (urls: string[]) => void): { past: string[]; off: () => void } {
+/** The links this page received, the 100 most recent, for `host.deepLink`: now, and each time they change. */
+export function observeLinks(cb: (history: string[]) => void): () => void {
 	S.links.observers.add(cb);
-	return { past: [...S.links.past], off: () => void S.links.observers.delete(cb) };
+	cb(linkHistory());
+	return () => void S.links.observers.delete(cb);
+}
+
+/** The app sets `host.deepLink.urls`, to forget some of them. */
+export function setLinkHistory(urls: string[]) {
+	S.links.past = urls.map((url) => ({ urls: [url] }));
 }
 
 /** The app reads `host.deepLink.urls`: it's a way to hear the links in it, and the next page isn't given them
  *  again. Those that come later aren't read yet. */
 export function linksRead() {
-	for (const link of S.links.waiting) {
-		heard(link.seq);
-		link.seq = undefined;
-	}
+	for (const links of S.links.past) heard(links);
 }
 
 /** The link that ends a sign-in is for the page that started it, in whatever window, and for no listener:

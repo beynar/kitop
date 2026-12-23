@@ -802,7 +802,7 @@ static void setup_controller(View *v, ICoreWebView2Controller *ctl) {
           BOOL canceled = FALSE;
           args->get_Cancel(&canceled);
           if (canceled)
-            if (View *nv = find_view(id)) nv->load.finish(navId);
+            if (View *nv = find_view(id); nv && nv->load.finish(navId)) links::page_stays(id); // a redirect: it was leaving
         };
         if (View *bv = find_view(id); bv && !bv->browserView.empty()) {
           // view.*: a browser view — web URLs load, anything else is refused; then the app's veto.
@@ -1244,6 +1244,7 @@ static void on_render_process_exit(int id) {
   View *v = find_view(id);
   if (!v) return;
   v->load.cancel();
+  quit_page_unloaded(id);
   page_unloaded(id);
   web_control_navigating(id); // the page its dialog belongs to is gone
   std::string recovery = web_control_recovery(id);
@@ -1268,6 +1269,7 @@ static void on_render_process_exit(int id) {
 
 // The browser process runs every view of its environment: when it keeps dying, no page can say so.
 static void on_browser_process_exit(int id) {
+  quit_page_unloaded(id);
   page_unloaded(id);
   View *dead = find_view(id);
   std::string key = dead ? session_environment_key(dead->session) : "";

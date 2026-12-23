@@ -71,10 +71,10 @@ function bringBack() {
 	void callPlatform('window', 'focus').catch(() => {});
 }
 
-/** `scheme:/path` (RFC 8252 §7.1), the scheme lowercase. */
+/** `scheme:/path` (RFC 8252 §7.1), the scheme lowercase, the path encoded: as the browser gives it back. */
 function schemeRedirect(scheme: string, path = 'oauth/callback'): string {
 	if (!/^[a-z][a-z0-9+.-]*$/i.test(scheme)) throw new OAuthError('invalid_request', `"${scheme}" isn't a URL scheme`);
-	return `${scheme.toLowerCase()}:/${path.replace(/^\/+/, '')}`;
+	return new URL(`${scheme.toLowerCase()}:/${path.replace(/^\/+/, '')}`).href;
 }
 
 /** What the link that ends a sign-in says, null for any other link. The native side picks it out in the same way

@@ -26,6 +26,7 @@ const cases: [url: string, redirect: string, state: string, its: boolean][] = [
   [`app://oauth/callback?state=${state}`, "app://oauth/callback", state, true],
   [`app:/cb?error=access_denied&error_description=a+b&state=${state}`, "app:/cb", state, true],
   [`app:/cb?st%61te=${state}`, "app:/cb", state, true],
+  [`app:/caf%C3%A9?state=${state}`, "app:/caf%C3%A9", state, true],
   ["app:/cb?state=a%20b%2Bc", "app:/cb", "a b+c", true],
   ["app:/cb?state=a+b", "app:/cb", "a b", true],
   [`app:/cb?state=other&state=${state}`, "app:/cb", state, true],

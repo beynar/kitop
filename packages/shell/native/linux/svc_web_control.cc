@@ -648,6 +648,7 @@ static gboolean reload_after_crash(gpointer data) {
 }
 
 static gboolean on_web_process_terminated(WebKitWebView *wv, WebKitWebProcessTerminationReason, Control *s) {
+  quit_page_unloaded(s->id);
   page_unloaded(s->id);
   finish_dialog(s, false, nullptr);
   fail_finds(s);

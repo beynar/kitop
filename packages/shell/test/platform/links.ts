@@ -119,11 +119,12 @@ export default async (t: Harness) => {
   // -- the page's process dies before the page hears it
   if (linux) {
     const webProcess = () => Bun.spawnSync(["pgrep", "-P", String(process.pid), "WebKitWebProces"]).stdout.toString().trim().split("\n").filter(Boolean).map(Number);
-    await fresh(async () => {
+    const terminated = t.waitEvent("webviewLifecycle", 4000);
+    const back = await fresh(async () => {
       for (const pid of webProcess()) process.kill(pid, "SIGKILL");
       await open("harness-test://crash");
     });
-    t.check("its process died: the page that comes back gets it", await has("harness-test://crash"), await got());
+    t.check("its process died: the page that comes back gets it", (await terminated)?.type === "terminated" && back && await has("harness-test://crash"), { terminated: await terminated, back, got: await got() });
   }
 
   // -- several windows: the main one's page
@@ -181,11 +182,13 @@ export default async (t: Harness) => {
       });
     for (const [decision, first, other] of [["cancel", [link], null], ["quit", null, [link]]] as const) {
       const app = run([], { QUIT: decision }), out = app.stdout.getReader();
-      let said = new TextDecoder().decode((await out.read()).value);
-      while (!said.includes("QUITTING")) said += new TextDecoder().decode((await out.read()).value);
+      let said = "";
+      const kill = setTimeout(() => app.kill(), 20_000);
+      for (let next = await out.read(); !next.done && !(said += new TextDecoder().decode(next.value)).includes("QUITTING"); ) next = await out.read();
       const late = run([link], {});
       for (let next = await out.read(); !next.done; next = await out.read()) said += new TextDecoder().decode(next.value);
       const saw = (text: string) => { const line = /OPENED (.*)/.exec(text)?.[1]; return line ? JSON.parse(line) : null; };
+      clearTimeout(kill);
       const result = { app: saw(said), late: saw(await new Response(late.stdout).text()) };
       t.check(decision === "cancel" ? "it stays: the link is for it, and the launch ends" : "it goes: the launch takes its place, with the link", JSON.stringify(result) === JSON.stringify({ app: first, late: other }), result);
     }

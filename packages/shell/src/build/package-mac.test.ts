@@ -130,6 +130,7 @@ test("restricted entitlements: only in a signed build, and as its profile allows
   const apns = (environment: string) => ({ push: { apns: { environment } }, sign: signed });
   expect((await run("Developer ID", apns("production"))).ent[APS]).toBe("production");
   await expect(run("Developer ID", apns("development"))).rejects.toThrow('push.apns.environment is "development" and the provisioning profile\'s is "production"');
+  await expect(run("Developer ID", { sign: { ...signed, entitlements: { [APS]: "development" } } })).rejects.toThrow("sign.entitlements: com.apple.developer.aps-environment is");
   // Without them in the profile, push notifications are off and the app opens.
   const off = await run("Developer ID", apns("production"), profile({}, { [APS]: undefined }));
   expect(off.ent[APS]).toBeUndefined();

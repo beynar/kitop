@@ -1027,6 +1027,26 @@ static std::string permission() {
   return setting == wun::NotificationSetting_Enabled ? "granted" : "denied";
 }
 
+/// Startup: series whose occurrences ran out while the app was closed get topped up.
+static void start_schedule() {
+  static bool started = false;
+  if (g_forwarding || std::exchange(started, true)) return;
+  toast_unavailable();
+  std::string err;
+  if (toast::notifier)
+    for (auto &e : store().items)
+      if (e.contains("repeat") && !os_schedule(e, &err)) fprintf(stderr, "[shell] notifications: %s\n", err.c_str());
+  reconcile();
+}
+
+void toast_activation_kept() {
+  g_forwarding = false;
+  backend_run_on_main([activation = json::parse(g_com_activation, nullptr, false)] {
+    start_schedule();
+    toast_activation_forwarded(activation);
+  });
+}
+
 void register_notifications() {
   load_records();
   g_started = notif::now_ms();
@@ -1040,16 +1060,7 @@ void register_notifications() {
     reconcile();
     return true;
   });
-  // Startup: series whose occurrences ran out while the app was closed get topped up.
-  backend_run_on_main([] {
-    if (g_forwarding) return;
-    toast_unavailable();
-    std::string err;
-    if (toast::notifier)
-      for (auto &e : store().items)
-        if (e.contains("repeat") && !os_schedule(e, &err)) fprintf(stderr, "[shell] notifications: %s\n", err.c_str());
-    reconcile();
-  });
+  backend_run_on_main(start_schedule);
   add_quit_hook([] {
     if (g_com_cookie) CoRevokeClassObject(g_com_cookie), g_com_cookie = 0;
     if (toast::balloons) tray_balloon_hide("");

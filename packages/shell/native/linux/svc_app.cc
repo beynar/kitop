@@ -3,6 +3,7 @@
 // willRestart, secondInstance. The desktop's side (recent documents, launcher, urgency, icons,
 // activation policy, metrics) is in svc_desktop.cc. hideOthers isn't registered → `unsupported`:
 // X11 and Wayland leave other applications to the window manager.
+#include <errno.h>
 #include <fcntl.h>
 #include <gio/gunixsocketaddress.h>
 #include <sys/file.h>
@@ -140,7 +141,8 @@ void flush_open_requests() {
 // ---------------------------------------------------------------------------
 // Single instance: flock on <caches>/instance.lock. The holder listens on a unix socket next to it; later
 // instances send {argv, cwd} there → `secondInstance`, and end once it answers "ok". On its way out it doesn't:
-// the one that asked takes its place, and starts with what it was given.
+// the one that asked takes its place, and starts with what it was given. The lock's file has the pid of a holder that
+// answers: those made with kitop 0.1.5 or before don't.
 
 static int g_lock_fd = -1;
 static GSocketService *g_instance_service = nullptr;
@@ -201,8 +203,8 @@ static gboolean on_instance_connection(GSocketService *, GSocketConnection *conn
 }
 
 /// Give the holder what this launch is for. True once it has taken it. `told`: the process it was given to, which
-/// doesn't get it twice (an app made with an earlier kitop takes it and doesn't answer).
-static bool hand_over(const std::string &sock, const std::string &msg, int &told) {
+/// doesn't get it twice.
+static bool hand_over(int lock, const std::string &sock, const std::string &msg, int &told) {
   GSocketClient *client = g_socket_client_new();
   GSocketAddress *addr = g_unix_socket_address_new(sock.c_str());
   GSocketConnection *conn = g_socket_client_connect(client, G_SOCKET_CONNECTABLE(addr), nullptr, nullptr);
@@ -216,13 +218,15 @@ static bool hand_over(const std::string &sock, const std::string &msg, int &told
   bool taken = false;
   if (pid != told) {
     told = pid;
+    char holder[16] = {};
+    bool answers = pread(lock, holder, sizeof holder - 1, 0) > 0 && atoi(holder) == pid;
     g_socket_set_timeout(s, 60); // it may be asking the user about unsaved work
     g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(conn)), msg.data(), msg.size(), nullptr, nullptr, nullptr);
     g_socket_shutdown(s, FALSE, TRUE, nullptr);
     char answer[2];
     gsize n = 0;
     g_input_stream_read_all(g_io_stream_get_input_stream(G_IO_STREAM(conn)), answer, sizeof answer, &n, nullptr, nullptr);
-    taken = n == 2;
+    taken = n == 2 || !answers;
   }
   g_object_unref(conn);
   return taken;
@@ -244,7 +248,7 @@ static int acquire_single_instance() {
   // The holder may have just taken the lock and not be listening yet, or be gone in a moment.
   for (gint64 since = g_get_monotonic_time(); flock(fd, LOCK_EX | LOCK_NB) != 0; g_usleep(50 * 1000)) {
     int before = told;
-    if (hand_over(sock, msg, told)) {
+    if (hand_over(fd, sock, msg, told)) {
       close(fd);
       return 0;
     }
@@ -255,6 +259,7 @@ static int acquire_single_instance() {
     return 0;
   }
   g_lock_fd = fd;
+  if (ftruncate(fd, 0) != 0 || dprintf(fd, "%d", (int)getpid()) < 0) g_warning("[shell] single instance: %s", g_strerror(errno));
   unlink(sock.c_str()); // stale socket of a crashed holder (we hold the lock now)
   g_instance_service = g_socket_service_new();
   GSocketAddress *addr = g_unix_socket_address_new(sock.c_str());

@@ -183,7 +183,7 @@ json take_expected(const json &urls, const std::function<void(int page)> &show) 
     for (auto &[state, waiting] : g_expected)
       if (url.is_string() && redirect::ends_sign_in(url.get<std::string>(), waiting.redirect, state)) page = waiting.page;
     if (page) {
-      backend_eval_in_page(page, deliver_js("openUrls", json{{"urls", json::array({url})}}));
+      backend_eval_in_page(page, deliver_js("openUrls", json{{"urls", json::array({url})}, {"signIn", true}}));
       show(page);
     } else {
       others.push_back(url);

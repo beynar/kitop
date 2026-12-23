@@ -2,7 +2,7 @@
  *  provider that redirects back to the loopback URL without the session cookie, the page gets the code. */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { startGate } from "../gate.ts";
-import { mockPlatform } from "./bus.ts";
+import { deliverPlatformEvent, mockPlatform } from "./bus.ts";
 import { authorize, exchange, OAuthError } from "./oauth.ts";
 
 let gate: ReturnType<typeof startGate>;
@@ -137,6 +137,25 @@ test("refusal, issuer checks, timeout and cancel reject with OAuthError", async 
   // The server forgot it: the browser coming back later completes nothing.
   const hop = await realFetch(url, { redirect: "manual" });
   expect(await (await realFetch(hop.headers.get("location")!)).text()).toContain("expired");
+});
+
+test("one of the app's schemes: the native side is told the redirect URI as the browser gives it back", async () => {
+  const transport = mockPlatform(), expected: string[][] = [];
+  const page = globalThis as { __shell?: object };
+  page.__shell = { expect: (...of: string[]) => expected.push(of) };
+  try {
+    const pending = authorize({ url: `${P()}/authorize`, redirect: { scheme: "Com.Example.App", path: "/caf\u00e9/../sign in" } });
+    const url = (await opened(transport))!, state = url.searchParams.get("state")!, redirect = "com.example.app:/sign%20in";
+    expect(url.searchParams.get("redirect_uri")).toBe(redirect);
+    expect(expected).toEqual([[state, redirect]]);
+    deliverPlatformEvent("openUrls", { urls: [`${redirect}?code=1&state=${state}`], signIn: true });
+    expect(await pending).toMatchObject({ code: "1", redirectUri: redirect });
+    expect(expected).toEqual([[state, redirect], [state]]);
+    // The link brought the window that waits, which isn't always the main one.
+    expect(transport.requests.map((r) => r.op)).toEqual(["openExternal"]);
+  } finally {
+    delete page.__shell;
+  }
 });
 
 test("server: a callback before the wait is kept; an aborted wait leaves the sign-in open; limits", async () => {

@@ -39,7 +39,7 @@ import {
 import { UPDATE_CHANNEL, type UpdateEvent } from '../updater/events.ts';
 import { windowState as windowStateSvc } from './windowState';
 import { store as storeSvc } from './store';
-import { linksRead, observeLinks, onAccessibilityMedia, onPlatform, oncePlatform, onPlatformReady, platformReady, watchPlatformOp, STATE_CHANNEL, NativeApiError } from './bus';
+import { linksRead, observeLinks, setLinkHistory, onAccessibilityMedia, onPlatform, oncePlatform, onPlatformReady, platformReady, watchPlatformOp, STATE_CHANNEL, NativeApiError } from './bus';
 import type {
 	AccessibilityInfo, AccentColor, AppearancePreference, AvailableUpdate,
 	BatteryInfo, CaptureSource, UpdateEndpoints, DockProgress,
@@ -987,7 +987,7 @@ class DeepLinkNamespace extends PlatformNamespace {
 	#urls = $state<string[]>([]);
 	/** URLs delivered by the OS, most recent last. */
 	get urls() { linksRead(); return this.#urls; }
-	set urls(urls: string[]) { this.#urls = urls; }
+	set urls(urls: string[]) { this.#urls = urls; setLinkHistory(urls); }
 	get last() { return this.urls[this.urls.length - 1] ?? null; }
 	/** Whether this app opens each scheme it asked about (isDefault, register); read again when the
 	 *  app comes back, since the user or another app can take a scheme over. */
@@ -995,9 +995,7 @@ class DeepLinkNamespace extends PlatformNamespace {
 
 	init(): this {
 		if (!this.#unsub) {
-			const { past, off } = observeLinks((urls) => { this.#urls = [...this.#urls, ...urls].slice(-100); });
-			this.#urls = past; // the link that starts the app can come before the stores are initialized
-			this.#unsub = off;
+			this.#unsub = observeLinks((history) => { this.#urls = history; }); // the link that starts the app is there already
 		}
 		this.#activated ??= onPlatform('appActivated', () => {
 			for (const scheme of Object.keys(this.defaults)) void this.isDefault(scheme).catch(() => {});

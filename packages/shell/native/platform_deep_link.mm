@@ -35,7 +35,7 @@ NSArray<NSString *> *platform_links_take_expected(NSArray<NSString *> *urls) {
     for (auto &[state, waiting] : g_expected)
       if (sd::redirect::ends_sign_in(url.UTF8String, waiting.redirect, state)) page = waiting.page;
     if (page) {
-      platform_deliver(page, @"openUrls", @{@"urls" : @[ url ]});
+      platform_deliver(page, @"openUrls", @{@"urls" : @[ url ], @"signIn" : @YES});
       platform_bring_to_front(page);
     } else {
       [others addObject:url];

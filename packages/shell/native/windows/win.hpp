@@ -338,6 +338,7 @@ void notification_balloon_clicked(const std::string &id);
 /// JSON, "" on timeout); the holder replays what it forwards.
 std::string toast_activation_wait(int ms);
 void toast_activation_forwarded(const json &activation);
+void toast_activation_kept(); // after toast_activation_wait: this process is the app after all
 /// A window's taskbar button exists (re-apply the badge overlay).
 void taskbar_button_created(HWND hwnd);
 /// Tray icon rect (physical px), false when no tray icon is placed (svc_tray.cc).

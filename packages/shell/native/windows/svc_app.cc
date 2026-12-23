@@ -178,6 +178,7 @@ static bool g_session_vote = false, g_session_ending = false;
 static std::string g_quit_reason;
 
 static void quit_phase();
+static void take_held();
 
 static void quit_finish(bool allow) {
   g_quit_pending.clear();
@@ -190,6 +191,7 @@ static void quit_finish(bool allow) {
     return request_quit();
   }
   emit("quitCancelled", json{{"requestId", g_quit_id}, {"reason", g_quit_reason}});
+  take_held();
 }
 
 static void quit_advance() {
@@ -368,13 +370,45 @@ void app_show_hidden_windows() {
   g_hidden_by_app.clear();
 }
 
+static std::vector<json> g_held; // launches that came while the app was closing, and don't ask again
+
+/// The app was launched again. A sign-in's link goes to the page that waits for it, and nowhere else: it has the
+/// code that signs in.
+static void relaunched(const json &launch) {
+  json all = launch.contains("argv") && launch["argv"].is_array() ? launch["argv"] : json::array(), given = json::array();
+  for (size_t i = 1; i < all.size(); i++)
+    if (all[i].is_string()) given.push_back(all[i]);
+  json others = links::take_expected(given, notif::bring_to_front);
+  if (others.empty() && !given.empty()) return;
+  json argv = json::array();
+  if (!all.empty()) argv.push_back(all[0]);
+  std::vector<std::wstring> args;
+  for (auto &a : others) {
+    argv.push_back(a);
+    args.push_back(wide(a.get<std::string>()));
+  }
+  if (jump_task_args(args)) return; // a click in the jump list, not a second launch
+  emit("secondInstance", json{{"argv", argv}, {"cwd", jstr(launch, "cwd")}});
+  std::wstring cwd = wide(jstr(launch, "cwd")), prev = current_dir();
+  if (!cwd.empty()) SetCurrentDirectoryW(cwd.c_str()); // resolve relative paths against the sender's cwd
+  if (launch.contains("toast")) toast_activation_forwarded(launch["toast"]);
+  else handle_open_args(args, true);
+  SetCurrentDirectoryW(prev.c_str());
+}
+
+static void take_held() {
+  for (auto &launch : std::exchange(g_held, {})) relaunched(launch);
+}
+
 // ---------------------------------------------------------------------------
 // Single instance: a named mutex; later instances WM_COPYDATA their argv/cwd to the holder's hidden window (found
 // by its class, and its title: the identifier, that only the holder's has). On its way out it says no: the one
-// that asked takes its place, and starts with what it was given.
+// that asked takes its place, and starts with what it was given. An app made with kitop 0.1.5 or before says yes
+// to everything (its window doesn't have kAnswers), and doesn't ask again (its launches have no id).
 
 static HANDLE g_instance_mutex = nullptr;
 static const ULONG_PTR kCopyDataTag = 0x53445349; // 'SDSI'
+static const wchar_t *const kAnswers = L"KitopAnswers";
 static const ULONGLONG kHandOver = 15000;
 
 /// Take the single-instance mutex, or hand this process's arguments to the holder.
@@ -386,6 +420,7 @@ static bool acquire_single_instance() {
     if (m && GetLastError() == ERROR_ALREADY_EXISTS) CloseHandle(m);
     else if (m) {
       g_instance_mutex = m;
+      SetPropW(hidden_window(), kAnswers, reinterpret_cast<HANDLE>(1));
       SetWindowTextW(hidden_window(), wide(app_identifier()).c_str());
     }
     return g_instance_mutex != nullptr;
@@ -397,7 +432,7 @@ static bool acquire_single_instance() {
     argv.push_back(utf8(a));
     toastLaunch = toastLaunch || lstrcmpiW(a.c_str(), L"-ToastActivated") == 0;
   }
-  json msg{{"argv", argv}, {"cwd", utf8(current_dir())}};
+  json msg{{"argv", argv}, {"cwd", utf8(current_dir())}, {"id", std::to_string(GetCurrentProcessId()) + "." + std::to_string(GetTickCount64())}};
   // Launched by the toast activator while another instance holds the lock (it hadn't
   // registered the class object yet): take the activation and hand it over.
   if (toastLaunch) {
@@ -406,22 +441,25 @@ static bool acquire_single_instance() {
   }
   std::string payload = msg.dump();
   std::wstring title = wide(app_identifier());
-  DWORD told = 0; // a message that timed out can still be read: the same process doesn't get it twice
   // The holder may have just started, with no window yet, or be on its way out.
   for (ULONGLONG until = GetTickCount64() + kHandOver; GetTickCount64() < until; Sleep(50)) {
-    if (take()) return true;
+    if (take()) {
+      if (toastLaunch) toast_activation_kept();
+      return true;
+    }
     HWND holder = FindWindowExW(nullptr, nullptr, kHiddenClass, title.c_str());
+    if (!holder) continue;
+    bool answers = GetPropW(holder, kAnswers) != nullptr;
     DWORD pid = 0;
-    if (holder) GetWindowThreadProcessId(holder, &pid);
-    if (!pid || pid == told) continue;
+    GetWindowThreadProcessId(holder, &pid);
     AllowSetForegroundWindow(pid); // let the holder bring its window forward
     COPYDATASTRUCT cds{kCopyDataTag, (DWORD)payload.size(), payload.data()};
     DWORD_PTR taken = 0;
-    if (!SendMessageTimeoutW(holder, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cds), SMTO_ABORTIFHUNG, 10000, &taken)) told = pid;
-    else if (taken) return false;
-    until = GetTickCount64() + kHandOver; // it may be asking the user about unsaved work
+    bool answered = SendMessageTimeoutW(holder, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cds), SMTO_ABORTIFHUNG, 10000, &taken) != 0;
+    if (taken || !answers) return false;
+    if (answered) until = GetTickCount64() + kHandOver; // it may be asking the user about unsaved work
   }
-  if (!told) fprintf(stderr, "[shell] single instance: the running app doesn't answer, and didn't get what this launch was for\n");
+  fprintf(stderr, "[shell] single instance: the running app doesn't answer, and didn't get what this launch was for\n");
   return false;
 }
 
@@ -681,32 +719,14 @@ void register_app() {
     if (msg != WM_COPYDATA) return false;
     auto *cds = reinterpret_cast<COPYDATASTRUCT *>(lp);
     if (!cds || cds->dwData != kCopyDataTag) return false;
-    *result = FALSE;
-    if (g_quit_active || g_quit_done) return true;
-    *result = TRUE;
-    json d = json::parse(std::string(static_cast<const char *>(cds->lpData), cds->cbData), nullptr, false);
-    if (d.is_object()) {
-      json all = d.contains("argv") && d["argv"].is_array() ? d["argv"] : json::array(), given = json::array();
-      for (size_t i = 1; i < all.size(); i++)
-        if (all[i].is_string()) given.push_back(all[i]);
-      // A sign-in's link goes to the page that waits for it, and nowhere else: it has the code that signs in.
-      json others = links::take_expected(given, notif::bring_to_front);
-      if (others.empty() && !given.empty()) return true;
-      json argv = json::array();
-      if (!all.empty()) argv.push_back(all[0]);
-      std::vector<std::wstring> args;
-      for (auto &a : others) {
-        argv.push_back(a);
-        args.push_back(wide(a.get<std::string>()));
-      }
-      if (jump_task_args(args)) return true; // a click in the jump list, not a second launch
-      emit("secondInstance", json{{"argv", argv}, {"cwd", jstr(d, "cwd")}});
-      std::wstring cwd = wide(jstr(d, "cwd")), prev = current_dir();
-      if (!cwd.empty()) SetCurrentDirectoryW(cwd.c_str()); // resolve relative paths against the sender's cwd
-      if (d.contains("toast")) toast_activation_forwarded(d["toast"]);
-      else handle_open_args(args, true);
-      SetCurrentDirectoryW(prev.c_str());
-    }
+    json launch = json::parse(std::string(static_cast<const char *>(cds->lpData), cds->cbData), nullptr, false);
+    bool closing = g_quit_active || g_quit_done, asksAgain = launch.is_object() && launch.contains("id");
+    *result = !(closing && asksAgain);
+    if (!*result || !launch.is_object()) return true;
+    static std::set<std::string> taken; // one that had no answer in time asks again
+    if (asksAgain && !taken.insert(jstr(launch, "id")).second) return true;
+    if (closing) g_held.push_back(launch);
+    else relaunched(launch);
     return true;
   });
 }

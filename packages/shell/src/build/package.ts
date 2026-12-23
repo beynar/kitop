@@ -186,14 +186,6 @@ export function associatedDomains(c: ResolvedConfig): string[] {
   return [...new Set([...(Array.isArray(own) ? own : []), ...(c.universalLinks ?? []).map((domain) => `applinks:${domain}`)])];
 }
 
-/** push.apns environment: what the profile grants. */
-function apsEnvironment(c: ResolvedConfig, granted: string): string {
-  const wanted = typeof c.push?.apns === "object" && c.push.apns.environment;
-  if (wanted && wanted !== granted)
-    throw new Error(`push.apns.environment is "${wanted}" and the provisioning profile's is "${granted}": macOS wouldn't open the app. Leave it out, or use a profile for ${wanted}`);
-  return granted;
-}
-
 function signIdentity(c: ResolvedConfig): string {
   return c.sign?.identity ?? process.env.CODESIGN_IDENTITY ?? "-";
 }
@@ -253,13 +245,16 @@ export async function restrictedEntitlements(
   if (granted[team]) ent[team] = granted[team];
   if (apns) {
     if (!granted[APS_ENVIRONMENT]) sign.warn(`push.apns: the provisioning profile has no aps-environment — enable Push Notifications for ${c.identifier}`);
-    else ent[APS_ENVIRONMENT] = apsEnvironment(c, String(granted[APS_ENVIRONMENT]));
+    else ent[APS_ENVIRONMENT] = (typeof c.push?.apns === "object" && c.push.apns.environment) || granted[APS_ENVIRONMENT];
   }
   if (links) {
     if (!granted[ASSOCIATED_DOMAINS])
       throw new Error(`universalLinks: the provisioning profile has no Associated Domains. Turn the capability on for ${c.identifier} in your Apple developer account, then generate the profile again`);
     ent[ASSOCIATED_DOMAINS] = associatedDomains(c);
   }
+  const [aps, allowed] = [ent[APS_ENVIRONMENT], granted[APS_ENVIRONMENT]];
+  if (aps && allowed && aps !== allowed)
+    throw new Error(`${apns ? "push.apns.environment" : `sign.entitlements: ${APS_ENVIRONMENT}`} is "${aps}" and the provisioning profile's is "${allowed}": macOS wouldn't open the app. Leave it out, or use a profile for ${aps}`);
   refuse(wanted.filter((key) => granted[key] === undefined), "isn't in the provisioning profile: macOS won't open the app");
   return file;
 }
