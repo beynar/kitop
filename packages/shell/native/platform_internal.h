@@ -111,6 +111,7 @@ int platform_view_last_owner(int nativeId); // the window it was in, even gone s
 void platform_views_window_closed(int windowNative); // its views go with it
 WKWebView *_Nullable platform_view_focused(NSWindow *window); // the view with the keyboard in it, if any
 void platform_view_reveal(int nativeId); // asks the window's page to show it (viewReveal)
+void platform_bring_to_front(int nativeId); // the window, the tab for a view (platform_notifications.mm)
 void platform_app_observe_launch(void);
 void platform_register_metrics(void);
 void platform_register_window(void);
@@ -226,9 +227,10 @@ BOOL platform_webview_page_ready(void);
 void platform_webview_wait_for_page(void);
 /// Links → `openUrls` (platform_deep_link.mm). Main thread.
 void platform_links_open(NSArray<NSString *> *urls);
-/// Those a sign-in waits for go to its page, and are done with. Returns the others.
+/// Those a sign-in waits for go to its page, whose window comes to the front, and are done with. Returns the others.
 NSArray<NSString *> *platform_links_take_expected(NSArray<NSString *> *urls);
-void platform_links_expect(int page, NSString *mark, BOOL on);
+/// No redirect: that sign-in is over.
+void platform_links_expect(int page, NSString *state, NSString *_Nullable redirect);
 void platform_links_heard(int page, int seq);
 void platform_links_page_gone(int page);
 /// To the page, and to the server code: what waits for them.

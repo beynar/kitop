@@ -108,11 +108,11 @@ test("restricted entitlements: only in a signed build, and as its profile allows
   const signed = { provisioningProfile: "app.provisionprofile" }, links = { universalLinks: ["app.example.com"] };
   const own = { "com.apple.application-identifier": "ABCDE12345.com.example.app", "com.apple.developer.team-identifier": "TEAM123456" };
   // Ad hoc, macOS kills an app that has one, whatever its profile says.
-  const adHoc = await run("-", { ...links, push: { apns: true }, sign: { ...signed, entitlements: { [DOMAINS]: ["webcredentials:example.com"], "com.apple.developer.kernel.increased-memory-limit": true } } });
+  const adHoc = await run("-", { ...links, push: { apns: true }, sign: { ...signed, entitlements: { [DOMAINS]: ["webcredentials:example.com"], "com.apple.developer.kernel.increased-memory-limit": true, "keychain-access-groups": ["ABCDE12345.shared"] } } });
   expect(adHoc.ent).toEqual({});
   expect(adHoc.file).toBeUndefined();
   expect(adHoc.warned.length).toBe(3);
-  expect(adHoc.warned[2]).toContain("sign.entitlements: com.apple.developer.kernel.increased-memory-limit left out");
+  expect(adHoc.warned[2]).toContain("sign.entitlements: com.apple.developer.kernel.increased-memory-limit, keychain-access-groups left out");
   expect((await run("-", {})).warned).toEqual([]);
 
   const ok = await run("Developer ID", { ...links, push: { apns: true }, sign: signed });
@@ -121,7 +121,17 @@ test("restricted entitlements: only in a signed build, and as its profile allows
   await expect(run("Developer ID", { ...links, sign: signed }, profile({}, { [DOMAINS]: undefined }))).rejects.toThrow("no Associated Domains");
   await expect(run("Developer ID", { sign: signed }, profile({ expires: new Date(0) }))).rejects.toThrow("sign.provisioningProfile: the provisioning profile \"App profile\" expired");
   const byHand = { entitlements: { [DOMAINS]: ["webcredentials:example.com"] } };
-  expect((await run("Developer ID", { sign: byHand })).warned[0]).toContain("needs sign.provisioningProfile, or macOS won't open the app");
-  expect((await run("Developer ID", { sign: { ...signed, ...byHand } }, profile({}, { [DOMAINS]: undefined }))).warned[0]).toContain("macOS won't open the app");
+  await expect(run("Developer ID", { sign: byHand })).rejects.toThrow("needs sign.provisioningProfile, or macOS won't open the app");
+  await expect(run("Developer ID", { sign: { ...signed, ...byHand } }, profile({}, { [DOMAINS]: undefined }))).rejects.toThrow("isn't in the provisioning profile");
   expect((await run("Developer ID", { sign: { ...signed, ...byHand } })).warned).toEqual([]);
+  const group = { entitlements: { "keychain-access-groups": ["ABCDE12345.shared"] } };
+  expect((await run("Developer ID", { sign: group })).warned).toEqual([expect.stringContaining("keychain-access-groups needs sign.provisioningProfile")]);
+
+  const apns = (environment: string) => ({ push: { apns: { environment } }, sign: signed });
+  expect((await run("Developer ID", apns("production"))).ent[APS]).toBe("production");
+  await expect(run("Developer ID", apns("development"))).rejects.toThrow('push.apns.environment is "development" and the provisioning profile\'s is "production"');
+  // Without them in the profile, push notifications are off and the app opens.
+  const off = await run("Developer ID", apns("production"), profile({}, { [APS]: undefined }));
+  expect(off.ent[APS]).toBeUndefined();
+  expect(off.warned.length).toBe(1);
 });

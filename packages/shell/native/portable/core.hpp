@@ -72,8 +72,8 @@ void page_unloaded(int native_id);
 /// Links the app is opened with → `openUrls` (core.cc). Main thread.
 namespace links {
 void open(const json &urls);
-/// Those a sign-in waits for go to its page, and are done with. Returns the others.
-json take_expected(const json &urls);
+/// Those a sign-in waits for go to its page, given to `show`, and are done with. Returns the others.
+json take_expected(const json &urls, const std::function<void(int page)> &show);
 void page_leaving(int native_id); // a navigation started: that page can't be counted on
 void page_stays(int native_id);   // …it ended: the page there is the one to count on
 void window_closed();             // another may be the main one now

@@ -74,34 +74,6 @@ static json own_argv() {
 }
 
 // ---------------------------------------------------------------------------
-// Single instance: flock on <caches>/instance.lock. The holder listens on a unix
-// socket next to it; later instances send {argv, cwd} there → `secondInstance`.
-
-static int g_lock_fd = -1;
-static GSocketService *g_instance_service = nullptr;
-
-static gboolean on_instance_connection(GSocketService *, GSocketConnection *conn, GObject *, gpointer) {
-  GInputStream *in = g_io_stream_get_input_stream(G_IO_STREAM(conn));
-  std::string body;
-  char buf[4096];
-  for (int i = 0; i < 2048; i++) { // ≤8 MB, more than a command line can hold
-    gssize n = g_input_stream_read(in, buf, sizeof buf, nullptr, nullptr);
-    if (n <= 0) break;
-    body.append(buf, (size_t)n);
-  }
-  json msg = json::parse(body, nullptr, false);
-  if (msg.is_object()) {
-    emit("secondInstance", json{{"argv", msg.value("argv", json::array())}, {"cwd", msg.value("cwd", std::string())}});
-    // argv[0] is the executable; the rest may be URLs (scheme handler) or documents.
-    json args = json::array();
-    json argv = msg.value("argv", json::array());
-    for (size_t i = 1; i < argv.size(); i++) args.push_back(argv[i]);
-    handle_open_args(args, msg.value("cwd", std::string()));
-  }
-  return FALSE;
-}
-
-// ---------------------------------------------------------------------------
 // Launch arguments: `Exec=app %U` passes URLs (x-scheme-handler) and documents
 // (MimeType) → openUrls {urls} / openFiles {paths}, as Apple events do on macOS.
 
@@ -147,11 +119,10 @@ void set_launch_args(const json &args, const std::string &cwd) {
 void handle_open_args(const json &args, const std::string &cwd) {
   json urls = json::array(), files = json::array();
   split_args(args, cwd, urls, files);
-  json others = links::take_expected(urls); // a sign-in's page brings its own window back
   // Launched again, by the user or for a link: the main window in front, hidden, minimized or behind others.
   // While the app starts, its launch shows it.
-  if (int w = primary_window(); w && g_page_ready && !g_windowless && (others.size() || urls.empty())) sd::notif::bring_to_front(w);
-  links::open(others);
+  if (int w = primary_window(); w && g_page_ready && !g_windowless) sd::notif::bring_to_front(w);
+  links::open(urls);
   for (const auto &f : files) g_opened_files.push_back(f);
   if (!g_page_ready) {
     for (const auto &f : files) g_pending_files.push_back(f);
@@ -166,6 +137,97 @@ void flush_open_requests() {
   g_pending_files = json::array();
 }
 
+// ---------------------------------------------------------------------------
+// Single instance: flock on <caches>/instance.lock. The holder listens on a unix socket next to it; later
+// instances send {argv, cwd} there → `secondInstance`, and end once it answers "ok". On its way out it doesn't:
+// the one that asked takes its place, and starts with what it was given.
+
+static int g_lock_fd = -1;
+static GSocketService *g_instance_service = nullptr;
+
+struct Launch {
+  GSocketConnection *conn;
+  json argv;
+  std::string cwd;
+};
+static std::vector<Launch> g_held; // they came while the app was closing
+
+static bool closing();
+
+/// The app was launched again. A sign-in's link goes to the page that waits for it, and nowhere else: it has the
+/// code that signs in.
+static void relaunched(const Launch &launch) {
+  json args = json::array(); // argv[0] is the executable; the rest may be URLs (scheme handler) or documents
+  for (size_t i = 1; i < launch.argv.size(); i++) args.push_back(launch.argv[i]);
+  json others = links::take_expected(args, sd::notif::bring_to_front);
+  if (others.size() || args.empty()) {
+    json argv = json::array();
+    if (launch.argv.size()) argv.push_back(launch.argv[0]);
+    for (const auto &a : others) argv.push_back(a);
+    emit("secondInstance", json{{"argv", argv}, {"cwd", launch.cwd}});
+    handle_open_args(others, launch.cwd);
+  }
+  g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(launch.conn)), "ok", 2, nullptr, nullptr, nullptr);
+}
+
+/// The app stays open: what came meanwhile is for it.
+static void take_held() {
+  for (auto &launch : std::exchange(g_held, {})) {
+    relaunched(launch);
+    g_object_unref(launch.conn);
+  }
+}
+
+static gboolean on_instance_connection(GSocketService *, GSocketConnection *conn, GObject *, gpointer) {
+  g_socket_set_timeout(g_socket_connection_get_socket(conn), 2); // a sender that hangs doesn't hang the app
+  GInputStream *in = g_io_stream_get_input_stream(G_IO_STREAM(conn));
+  std::string body;
+  char buf[4096];
+  for (int i = 0; i < 2048; i++) { // ≤8 MB, more than a command line can hold
+    gssize n = g_input_stream_read(in, buf, sizeof buf, nullptr, nullptr);
+    if (n <= 0) break;
+    body.append(buf, (size_t)n);
+  }
+  json msg = json::parse(body, nullptr, false);
+  if (!msg.is_object() || !msg.contains("argv") || !msg["argv"].is_array()) return FALSE;
+  Launch launch{conn, msg["argv"], msg.contains("cwd") && msg["cwd"].is_string() ? msg["cwd"].get<std::string>() : ""};
+  if (closing()) {
+    g_object_ref(conn);
+    g_held.push_back(launch);
+  } else {
+    relaunched(launch);
+  }
+  return FALSE;
+}
+
+/// Give the holder what this launch is for. True once it has taken it. `told`: the process it was given to, which
+/// doesn't get it twice (an app made with an earlier kitop takes it and doesn't answer).
+static bool hand_over(const std::string &sock, const std::string &msg, int &told) {
+  GSocketClient *client = g_socket_client_new();
+  GSocketAddress *addr = g_unix_socket_address_new(sock.c_str());
+  GSocketConnection *conn = g_socket_client_connect(client, G_SOCKET_CONNECTABLE(addr), nullptr, nullptr);
+  g_object_unref(addr);
+  g_object_unref(client);
+  if (!conn) return false;
+  GSocket *s = g_socket_connection_get_socket(conn);
+  GCredentials *peer = g_socket_get_credentials(s, nullptr);
+  int pid = peer ? (int)g_credentials_get_unix_pid(peer, nullptr) : 0; // 0 too for one in another sandbox
+  if (peer) g_object_unref(peer);
+  bool taken = false;
+  if (pid != told) {
+    told = pid;
+    g_socket_set_timeout(s, 60); // it may be asking the user about unsaved work
+    g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(conn)), msg.data(), msg.size(), nullptr, nullptr, nullptr);
+    g_socket_shutdown(s, FALSE, TRUE, nullptr);
+    char answer[2];
+    gsize n = 0;
+    g_input_stream_read_all(g_io_stream_get_input_stream(G_IO_STREAM(conn)), answer, sizeof answer, &n, nullptr, nullptr);
+    taken = n == 2;
+  }
+  g_object_unref(conn);
+  return taken;
+}
+
 /// Take the single-instance lock, or hand this process's arguments to the holder.
 /// Returns 1 acquired, 0 held by another instance (arguments sent), -1 error.
 static int acquire_single_instance() {
@@ -176,45 +238,36 @@ static int acquire_single_instance() {
   int fd = open(lock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
   if (fd < 0) return -1;
   gchar *cwd = g_get_current_dir();
-  std::string here = cwd;
+  std::string msg = json{{"argv", own_argv()}, {"cwd", cwd}}.dump(-1, ' ', false, json::error_handler_t::replace);
   g_free(cwd);
-  GSocketConnection *conn = nullptr;
-  bool mine = false;
-  // The holder may have just taken the lock and not be listening yet, or be on its way out: up to 5 seconds.
-  for (int i = 0; i < 100 && !conn && !(mine = flock(fd, LOCK_EX | LOCK_NB) == 0); i++) {
-    if (i) g_usleep(50 * 1000);
-    GSocketClient *client = g_socket_client_new();
-    GSocketAddress *addr = g_unix_socket_address_new(sock.c_str());
-    conn = g_socket_client_connect(client, G_SOCKET_CONNECTABLE(addr), nullptr, nullptr);
-    g_object_unref(addr);
-    g_object_unref(client);
-  }
-  if (mine) {
-    g_lock_fd = fd;
-    unlink(sock.c_str()); // stale socket of a crashed holder (we hold the lock now)
-    g_instance_service = g_socket_service_new();
-    GSocketAddress *addr = g_unix_socket_address_new(sock.c_str());
-    GError *err = nullptr;
-    if (!g_socket_listener_add_address(G_SOCKET_LISTENER(g_instance_service), addr, G_SOCKET_TYPE_STREAM, G_SOCKET_PROTOCOL_DEFAULT,
-                                       nullptr, nullptr, &err)) {
-      g_warning("[shell] single instance socket: %s", err->message);
-      g_clear_error(&err);
+  int told = -1;
+  // The holder may have just taken the lock and not be listening yet, or be gone in a moment.
+  for (gint64 since = g_get_monotonic_time(); flock(fd, LOCK_EX | LOCK_NB) != 0; g_usleep(50 * 1000)) {
+    int before = told;
+    if (hand_over(sock, msg, told)) {
+      close(fd);
+      return 0;
     }
-    g_object_unref(addr);
-    g_signal_connect(g_instance_service, "incoming", G_CALLBACK(on_instance_connection), nullptr);
-    g_socket_service_start(g_instance_service);
-    return 1;
+    if (told != before) since = g_get_monotonic_time();
+    if (g_get_monotonic_time() - since < 5 * G_USEC_PER_SEC) continue;
+    if (told < 0) g_warning("[shell] single instance: the running app doesn't answer, and didn't get what this launch was for");
+    close(fd);
+    return 0;
   }
-  close(fd);
-  // Tell the holder, then report that we didn't get the lock.
-  if (!conn) g_warning("[shell] single instance: the running app doesn't answer, and didn't get what this launch was for");
-  if (conn) {
-    std::string msg = json{{"argv", own_argv()}, {"cwd", here}}.dump(-1, ' ', false, json::error_handler_t::replace);
-    g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(conn)), msg.data(), msg.size(), nullptr, nullptr, nullptr);
-    g_io_stream_close(G_IO_STREAM(conn), nullptr, nullptr);
-    g_object_unref(conn);
+  g_lock_fd = fd;
+  unlink(sock.c_str()); // stale socket of a crashed holder (we hold the lock now)
+  g_instance_service = g_socket_service_new();
+  GSocketAddress *addr = g_unix_socket_address_new(sock.c_str());
+  GError *err = nullptr;
+  if (!g_socket_listener_add_address(G_SOCKET_LISTENER(g_instance_service), addr, G_SOCKET_TYPE_STREAM, G_SOCKET_PROTOCOL_DEFAULT,
+                                     nullptr, nullptr, &err)) {
+    g_warning("[shell] single instance socket: %s", err->message);
+    g_clear_error(&err);
   }
-  return 0;
+  g_object_unref(addr);
+  g_signal_connect(g_instance_service, "incoming", G_CALLBACK(on_instance_connection), nullptr);
+  g_socket_service_start(g_instance_service);
+  return 1;
 }
 
 static void request_single_instance(CallPtr c) {
@@ -348,6 +401,8 @@ static guint g_quit_timer = 0;
 static bool g_quit_active = false, g_quit_done = false;
 static std::string g_quit_reason;
 
+static bool closing() { return g_quit_active || g_quit_done; }
+
 static void quit_phase();
 
 static void quit_finish(bool allow) {
@@ -360,6 +415,7 @@ static void quit_finish(bool allow) {
     return request_quit();
   }
   emit("quitCancelled", json{{"requestId", g_quit_id}, {"reason", g_quit_reason}});
+  take_held();
 }
 
 static void quit_advance() {

@@ -5,6 +5,8 @@
 // (application:openURLs:, installed by platform_core.mm).
 #include "platform_internal.h"
 #include "shell.h"
+#include "portable/redirect.hpp"
+#include <map>
 
 // Each link goes to the server code, and to one page: the main window's. It's kept until that page says a
 // listener heard it. A page that goes away first (a reload, a redirect to sign-in) leaves it to the next one.
@@ -19,25 +21,33 @@
 static NSMutableArray<SDLink *> *g_links;
 static NSMutableArray<NSArray<NSString *> *> *g_untold; // the server's thread isn't listening yet
 static NSArray<NSString *> *g_initial_urls;
-static NSMutableDictionary<NSString *, NSNumber *> *g_expected; // a sign-in's `state` → the page that waits for its link
+struct SignIn {
+  int page; // it waits for the link to `redirect` with its `state`, the key
+  std::string redirect;
+};
+static std::map<std::string, SignIn> g_expected;
 static BOOL g_started = NO; // a page of the app has loaded, once
 
 NSArray<NSString *> *platform_links_take_expected(NSArray<NSString *> *urls) {
   NSMutableArray *others = [NSMutableArray array];
   for (NSString *url in urls) {
     int page = 0;
-    for (NSString *mark in g_expected)
-      if ([url containsString:mark]) page = g_expected[mark].intValue;
-    if (page) platform_deliver(page, @"openUrls", @{@"urls" : @[ url ]});
-    else [others addObject:url];
+    for (auto &[state, waiting] : g_expected)
+      if (sd::redirect::ends_sign_in(url.UTF8String, waiting.redirect, state)) page = waiting.page;
+    if (page) {
+      platform_deliver(page, @"openUrls", @{@"urls" : @[ url ]});
+      platform_bring_to_front(page);
+    } else {
+      [others addObject:url];
+    }
   }
   return others;
 }
 
-void platform_links_expect(int page, NSString *mark, BOOL on) {
-  if (mark.length < 16) return; // it would match by accident
-  if (!g_expected) g_expected = [NSMutableDictionary dictionary];
-  g_expected[mark] = on ? @(page) : nil;
+void platform_links_expect(int page, NSString *state, NSString *redirect) {
+  std::string key = state.UTF8String;
+  if (redirect.length) g_expected[key] = {page, redirect.UTF8String};
+  else if (auto it = g_expected.find(key); it != g_expected.end() && it->second.page == page) g_expected.erase(it); // a page only ends its own
 }
 
 void platform_links_open(NSArray<NSString *> *urls) {
@@ -82,7 +92,7 @@ void platform_links_heard(int page, int seq) {
 void platform_links_page_gone(int page) {
   for (SDLink *link in g_links)
     if (link.page == page) link.page = 0;
-  [g_expected removeObjectsForKeys:[g_expected allKeysForObject:@(page)]];
+  for (auto it = g_expected.begin(); it != g_expected.end();) it = it->second.page == page ? g_expected.erase(it) : std::next(it);
 }
 
 static void on_main(dispatch_block_t block) {
@@ -166,12 +176,20 @@ void platform_register_deep_link(void) {
 @interface SDDeparture : NSObject <NSApplicationDelegate>
 @property(nonatomic, strong) NSMutableArray<NSString *> *urls;
 @property(nonatomic) BOOL launched, forSomething;
+@property(nonatomic) BOOL coming; // a Universal Link announced, and not there yet
 @end
 @implementation SDDeparture
 - (void)application:(NSApplication *)app openURLs:(NSArray<NSURL *> *)urls {
   for (NSURL *url in urls) [self.urls addObject:url.absoluteString];
 }
+- (BOOL)application:(NSApplication *)app willContinueUserActivityWithType:(NSString *)type {
+  return self.coming = [type isEqualToString:NSUserActivityTypeBrowsingWeb];
+}
+- (void)application:(NSApplication *)app didFailToContinueUserActivityWithType:(NSString *)type error:(NSError *)error {
+  self.coming = NO;
+}
 - (BOOL)application:(NSApplication *)app continueUserActivity:(NSUserActivity *)activity restorationHandler:(void (^)(NSArray<id<NSUserActivityRestoring>> *))handler {
+  self.coming = NO;
   if (![activity.activityType isEqualToString:NSUserActivityTypeBrowsingWeb] || !activity.webpageURL) return NO;
   [self.urls addObject:activity.webpageURL.absoluteString];
   return YES;
@@ -189,10 +207,20 @@ char *shell_opened_with(int timeout_ms) {
   departure.urls = [NSMutableArray array];
   NSApplication *app = NSApplication.sharedApplication;
   app.delegate = departure;
-  NSDate *end = [NSDate dateWithTimeIntervalSinceNow:timeout_ms / 1000.0];
+  const NSTimeInterval timeout = timeout_ms / 1000.0, together = 0.1; // several can come one by one
+  NSTimeInterval started = NSProcessInfo.processInfo.systemUptime, last = 0;
+  NSUInteger seen = 0;
   [app finishLaunching];
-  // Opened for nothing in particular, as almost always: it's known as soon as the app has launched.
-  while (end.timeIntervalSinceNow > 0 && !departure.urls.count && !(departure.launched && !departure.forSomething)) {
+  for (;;) {
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    if (departure.urls.count > seen) seen = departure.urls.count, last = now;
+    if (departure.coming) {
+      if (now - started > 5 * timeout) break;
+    } else if (seen) {
+      if (now - last > together) break;
+    } else if (now - started > timeout || (departure.launched && !departure.forSomething)) {
+      break; // opened for nothing in particular, as almost always: it's known as soon as the app has launched
+    }
     @autoreleasepool {
       NSDate *next = [NSDate dateWithTimeIntervalSinceNow:0.05];
       if (NSEvent *event = [app nextEventMatchingMask:NSEventMaskAny untilDate:next inMode:NSDefaultRunLoopMode dequeue:YES]) [app sendEvent:event];

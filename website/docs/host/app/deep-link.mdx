@@ -81,7 +81,7 @@ Incoming URLs work on all three platforms. On Linux and Windows, packaged launch
 
 A link goes to one page, the main window's, and is heard once. It waits there until something listens, so you can listen in `onMount`, or in a component that comes much later. If the page goes away first, the next one gets the link. When the app sends a signed-out user to `/login` and back, listen in the pages behind the sign-in: the link is still there.
 
-Reading `host.deepLink.urls` or `last` counts as listening. They collect the links this page received, the 100 most recent, and start empty after a full page load.
+Reading `host.deepLink.urls` or `last` counts as listening, for the links they give. They collect the links this page received, the 100 most recent, and start empty after a full page load.
 
 With several windows, the main one is the first that was opened. If it's closed, that's the next one. To follow a link in another window, listen in the main one and open or [focus](/host/windows/window) the other from there.
 
@@ -97,7 +97,7 @@ host.ready(() => {
 });
 ```
 
-The link that ends a [`host.oauth`](/host/web/oauth) sign-in only goes to the page that started it. No listener gets it, and `urls` doesn't have it.
+The link that ends a [`host.oauth`](/host/web/oauth) sign-in only goes to the page that started it, whose window comes to the front. No listener gets it, and neither `urls` nor `secondInstance` has it. If that page is gone, it's a link like any other.
 
 ## Universal Links
 

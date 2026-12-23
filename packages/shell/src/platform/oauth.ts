@@ -63,7 +63,8 @@ async function openInBrowser(url: string) {
 	else window.open(url, '_blank', 'noopener'); // the app in a browser (dev without the window)
 }
 
-/** Back to the app once the browser is done with the sign-in. */
+/** Back to the app once the browser is done with the sign-in. After a link to one of the app's schemes, it is:
+ *  the link brings the window that waits for it. */
 function bringBack() {
 	if (!platformReady()) return;
 	void callPlatform('app', 'show').catch(() => {});
@@ -74,6 +75,14 @@ function bringBack() {
 function schemeRedirect(scheme: string, path = 'oauth/callback'): string {
 	if (!/^[a-z][a-z0-9+.-]*$/i.test(scheme)) throw new OAuthError('invalid_request', `"${scheme}" isn't a URL scheme`);
 	return `${scheme.toLowerCase()}:/${path.replace(/^\/+/, '')}`;
+}
+
+/** What the link that ends a sign-in says, null for any other link. The native side picks it out in the same way
+ *  (native/portable/redirect.hpp). */
+export function signInAnswer(url: string, redirectUri: string, state: string): Record<string, string> | null {
+	if (!sameRedirect(url, redirectUri)) return null;
+	const params = Object.fromEntries(new URL(url).searchParams);
+	return params.state === state ? params : null;
 }
 
 /** The same redirect URI, the scheme compared without case (`com.Example.App:/x` is `com.example.app:/x`). */
@@ -114,18 +123,17 @@ export async function authorize(options: AuthorizeOptions): Promise<AuthorizeRes
 		const codeVerifier = options.pkce === false ? undefined : random(32); // 43 chars, base64url
 		const challenge = codeVerifier && base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(codeVerifier))));
 
+		const loopback = !options.redirect || options.redirect === 'loopback';
 		let redirectUri: string;
 		let callback: Promise<Record<string, string>>;
 		if (options.redirect && options.redirect !== 'loopback') {
 			// One of the app's URL schemes: the deep link to exactly this redirect URI, with our state.
 			redirectUri = schemeRedirect(options.redirect.scheme, options.redirect.path);
 			callback = new Promise((resolve) => {
-				cleanups.push(claimLink(state, (u) => {
-					if (!sameRedirect(u, redirectUri)) return false;
-					const params = Object.fromEntries(new URL(u).searchParams);
-					if (params.state !== state) return false;
-					resolve(params);
-					return true;
+				cleanups.push(claimLink(state, redirectUri, (u) => {
+					const params = signInAnswer(u, redirectUri, state);
+					if (params) resolve(params);
+					return params !== null;
 				}));
 			});
 		} else {
@@ -160,7 +168,7 @@ export async function authorize(options: AuthorizeOptions): Promise<AuthorizeRes
 		await step(openInBrowser(url.href));
 
 		const params = await step(callback);
-		bringBack();
+		if (loopback) bringBack();
 		if (params.state !== state) throw new OAuthError('state_mismatch', 'the sign-in came back with another state');
 		if (options.issuer !== undefined) {
 			if (params.iss !== undefined ? params.iss !== options.issuer : (options.requireIssuer ?? true))

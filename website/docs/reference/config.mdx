@@ -156,12 +156,12 @@ Every field of `WindowAnimation` is optional. These defaults apply when animatio
 
 <TypeTable
   type={{
-    apns: { type: "boolean | { environment?: 'development' | 'production' }", description: "macOS. Adds the `com.apple.developer.aps-environment` entitlement when `sign.provisioningProfile` grants Push Notifications. `true` uses the profile's environment; an object can override it. Without a suitable profile, the build warns and omits the entitlement." },
+    apns: { type: "boolean | { environment?: 'development' | 'production' }", description: "macOS. Adds the `com.apple.developer.aps-environment` entitlement when `sign.provisioningProfile` grants Push Notifications. The environment is the profile's; with `environment`, the build stops when it's the other one. Without a suitable profile, the build warns and omits the entitlement." },
     server: { type: "string", description: "Your own Web Push compatible push server for macOS, Windows and Linux. Takes precedence over APNs on macOS." },
   }}
 />
 
-`push.apns.environment` has type `'development' | 'production'` and defaults to the environment granted by the provisioning profile. When `push.apns` is absent or `false`, the build adds no APNs entitlement.
+`push.apns.environment` has type `'development' | 'production'` and must be the environment of the provisioning profile, which is the default. When `push.apns` is absent or `false`, the build adds no APNs entitlement.
 
 ## update
 

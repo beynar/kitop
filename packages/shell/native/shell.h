@@ -76,7 +76,8 @@ SHELL_API int shell_dialog(int request_id, const char *opts_json);
 
 #ifdef __APPLE__
 // Main thread, instead of shell_window_create and just before the process leaves: the URLs (file: for documents)
-// the system opens the app with, as a JSON array. Waits for them, at most `timeout_ms`. Free with shell_free.
+// the system opens the app with, as a JSON array. Waits for them, at most `timeout_ms`, longer once a Universal
+// Link is announced. Free with shell_free.
 SHELL_API char *shell_opened_with(int timeout_ms);
 #endif
 

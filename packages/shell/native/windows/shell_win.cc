@@ -828,10 +828,7 @@ static void setup_controller(View *v, ICoreWebView2Controller *ctl) {
         if (!sv) return S_OK;
         BOOL isNew = TRUE;
         args->get_IsNewDocument(&isNew);
-        if (!isNew) {
-          sv->load.sameDocument();
-          links::page_stays(id);
-        }
+        if (!isNew) sv->load.sameDocument();
         if (!sv->browserView.empty()) {
           LPWSTR source = nullptr;
           sender->get_Source(&source);
@@ -896,8 +893,7 @@ static void setup_controller(View *v, ICoreWebView2Controller *ctl) {
         UINT64 navId = 0;
         done->get_NavigationId(&navId);
         View *v = find_view(id);
-        if (v) v->load.finish(navId);
-        links::page_stays(id);
+        if (v && v->load.finish(navId)) links::page_stays(id);
         if (v && url_scheme(url) != "about") v->lastUrl = url;
         if (v && !v->browserView.empty()) {
           BOOL success = TRUE;
@@ -1248,6 +1244,7 @@ static void on_render_process_exit(int id) {
   View *v = find_view(id);
   if (!v) return;
   v->load.cancel();
+  page_unloaded(id);
   web_control_navigating(id); // the page its dialog belongs to is gone
   std::string recovery = web_control_recovery(id);
   bool manual = recovery == "manual";
@@ -1271,6 +1268,7 @@ static void on_render_process_exit(int id) {
 
 // The browser process runs every view of its environment: when it keeps dying, no page can say so.
 static void on_browser_process_exit(int id) {
+  page_unloaded(id);
   View *dead = find_view(id);
   std::string key = dead ? session_environment_key(dead->session) : "";
   struct Deaths {
@@ -1769,8 +1767,8 @@ static void init_main_thread(const json &o) {
   HINSTANCE inst = GetModuleHandleW(nullptr);
   HWND msgWnd = CreateWindowExW(0, L"KitopMessage", nullptr, 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, inst, nullptr);
   g_msg.store(msgWnd);
-  // Title = identifier: second instances find the holder with FindWindow (svc_app.cc).
-  g_hidden = CreateWindowExW(WS_EX_TOOLWINDOW, kHiddenClass, wide(app_identifier()).c_str(), WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
+  // No title yet: other instances find the holder's by it (svc_app.cc, acquire_single_instance).
+  g_hidden = CreateWindowExW(WS_EX_TOOLWINDOW, kHiddenClass, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
   // Register the service modules now so their system hooks (theme, power,
   // displays) are live before the first platform call.
   dispatch(json{{"service", ""}, {"op", ""}}, 0, [](const json &) {});

@@ -93,7 +93,7 @@ The same app is one with the same `identifier`. To be opened without being repla
 
 - **Whole or not at all.** The copy is made next to its destination, without the quarantine attribute, and its signature is checked. Then it takes its place in one step. If anything fails, the app runs from where it is and `app.log` says why.
 - **No loop.** An app that opened its copy twice, and twice found itself back at the wrong place within a minute, stops trying with that version. It runs from where it is.
-- **What it was opened with.** Command-line arguments are passed on. A link or a document isn't: macOS only gives it to an app once it has started, and this one leaves before. The app opens without it, so the user opens the link or the document again.
+- **What it was opened with.** Command-line arguments, links and documents are passed on.
 - **What stays behind.** The disk image stays mounted, and a downloaded copy stays where it was.
 - **Managed Macs.** A standard user can't change an app that an administrator put in `/Applications`. With the option on, opening it makes a copy in `~/Applications`, which can update itself. Leave the option off if you don't want that.
 

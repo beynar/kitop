@@ -183,7 +183,7 @@ void platform_page_unloaded(int native_id) {
 }
 
 int platform_target_window(int preferred) {
-  // A view's page too: what it showed comes back to it (bring_to_front raises its window).
+  // A view's page too: what it showed comes back to it (platform_bring_to_front raises its window).
   auto ready = [](int id) { return g_ready_pages.count(id) && g_webviews.count(id) && g_webviews[id] && (platform_window(id) || (platform_view_owner(id) && platform_view_at_app(id))); };
   if (preferred > 0 && ready(preferred)) return preferred;
   // A view gone since (its tab suspended): its window, whose page brings it back.
@@ -284,7 +284,8 @@ static BOOL origin_allowed(WKFrameInfo *frame) {
   if ([t isEqual:@"heard"] || [t isEqual:@"expect"]) {
     if (!message.frameInfo.isMainFrame || !origin_allowed(message.frameInfo)) return;
     if ([t isEqual:@"heard"] && [msg[@"seq"] isKindOfClass:NSNumber.class]) platform_links_heard(self.windowId, [msg[@"seq"] intValue]);
-    if ([t isEqual:@"expect"] && [msg[@"mark"] isKindOfClass:NSString.class]) platform_links_expect(self.windowId, msg[@"mark"], [msg[@"on"] boolValue]);
+    if ([t isEqual:@"expect"] && [msg[@"state"] isKindOfClass:NSString.class])
+      platform_links_expect(self.windowId, msg[@"state"], [msg[@"redirect"] isKindOfClass:NSString.class] ? msg[@"redirect"] : nil);
     return;
   }
   if ([t isEqual:@"painted"]) {
@@ -375,7 +376,7 @@ int shell_platform_call(const char *request_json) {
 void (^platform_on_reopen)(BOOL) = nil;
 NSMenu *_Nullable (^platform_dock_menu)(void) = nil;
 
-// The user opens a link or a document with the app: its main window comes in front, hidden, minimized or behind
+// The user opens a link or a document with the app: its main window comes to the front, hidden, minimized or behind
 // others, as on the other systems. NO when no page can hear of it yet: the app is starting, or that window is
 // made again.
 static BOOL show_for_what_opens(void) {
@@ -388,7 +389,7 @@ static BOOL show_for_what_opens(void) {
 }
 
 static void open_links(NSArray<NSString *> *urls) {
-  urls = platform_links_take_expected(urls); // that page brings its own window back
+  urls = platform_links_take_expected(urls); // these come with their own window
   if (!urls.count) return;
   show_for_what_opens();
   platform_links_open(urls);

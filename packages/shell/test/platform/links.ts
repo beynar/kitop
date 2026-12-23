@@ -19,13 +19,18 @@ export default async (t: Harness) => {
     await holder.exited;
   }
 
-  /** What the system does: an Apple event on macOS, a second instance on Linux. */
+  /** What the system does: an Apple event on macOS, a second instance on Linux, that the app says it took. */
+  let unanswered = 0;
   const open = async (...urls: string[]) => {
     if (!linux) return void (await t.call("webview", "_test", { action: "openFiles", urls }));
-    await new Promise<void>((resolve, reject) => {
-      const socket = connect(`${caches}/instance.sock`, () => socket.end(JSON.stringify({ argv: ["app", ...urls], cwd: "/tmp" }), resolve));
+    const answer = await new Promise<string>((resolve, reject) => {
+      let said = "";
+      const socket = connect({ path: `${caches}/instance.sock`, allowHalfOpen: true }, () => socket.end(JSON.stringify({ argv: ["app", ...urls], cwd: "/tmp" })));
+      socket.on("data", (data) => (said += data));
+      socket.on("end", () => resolve(said));
       socket.on("error", reject);
     });
+    if (answer !== "ok") unanswered++;
   };
   const js = async (windowId: number, code: string) => (await t.call("webview", "executeJavaScript", { windowId, code })).value;
   /** What a page's `openUrls` said since its document is there. null: no page. */
@@ -43,6 +48,7 @@ export default async (t: Harness) => {
     await act();
     return until(async () => (await js(windowId, "!window.old && !!window.links")) === true);
   };
+  const minimized = async (windowId = main) => (await t.call("window", "isMinimized", { windowId })).value?.minimized === true;
   const visible = async () => (await t.call("window", "isVisible", { windowId: main })).value === true;
 
   // -- the link that starts the app (HARNESS_WINDOW in run-platform-linux.sh)
@@ -106,9 +112,19 @@ export default async (t: Harness) => {
     t.check("another activity isn't taken", handoff?.will === false && handoff.continued === false, handoff);
   }
   await t.call("window", "minimize", { windowId: main });
-  await until(async () => (await t.call("window", "isMinimized", { windowId: main })).value?.minimized === true);
+  await until(minimized);
   await open("harness-test://minimized");
-  t.check("a link brings a minimized window back", await until(async () => (await t.call("window", "isMinimized", { windowId: main })).value?.minimized === false) && await has("harness-test://minimized"), await got());
+  t.check("a link brings a minimized window back", await until(async () => !(await minimized())) && await has("harness-test://minimized"), await got());
+
+  // -- the page's process dies before the page hears it
+  if (linux) {
+    const webProcess = () => Bun.spawnSync(["pgrep", "-P", String(process.pid), "WebKitWebProces"]).stdout.toString().trim().split("\n").filter(Boolean).map(Number);
+    await fresh(async () => {
+      for (const pid of webProcess()) process.kill(pid, "SIGKILL");
+      await open("harness-test://crash");
+    });
+    t.check("its process died: the page that comes back gets it", await has("harness-test://crash"), await got());
+  }
 
   // -- several windows: the main one's page
   const second = (await t.call("window", "create", { label: "links-second", width: 300, height: 200, path: "/?second" })).value?.windowId as number;
@@ -119,21 +135,34 @@ export default async (t: Harness) => {
   t.check("…and only it", (await got(second))?.length === 0, await got(second));
 
   // -- the end of a sign-in that the second window started
-  const state = "kJ3x_state-0123456789abcdef";
-  await js(second, `__shell.expect(${JSON.stringify(state)}, true); 1`);
+  const state = "kJ3x_state-0123456789abcdef", callback = `harness-test://callback?code=secret&state=${state}`;
+  const launches = () => (t.events.get("secondInstance") ?? []).map((e) => e.argv as string[]);
+  await js(second, `__shell.expect(${JSON.stringify(state)}, "harness-test://callback"); 1`);
+  await t.call("window", "minimize", { windowId: second });
+  await until(() => minimized(second));
   await t.call("window", "hide", { windowId: main });
   await until(async () => !(await visible()));
-  await open(`harness-test://callback?code=secret&state=${state}`);
-  t.check("a sign-in's link: the window that started it", await until(async () => (await got(second))?.some((url) => url.includes(state))), await got(second));
+  const launched = launches().length;
+  await open(callback);
+  t.check("a sign-in's link: the window that started it, in front", await until(async () => (await got(second))?.includes(callback)) && await until(async () => !(await minimized(second))), await got(second));
   await t.sleep(300);
-  t.check("…no other window, not the server code, and the main window stays hidden", !(await got())?.some((url) => url.includes(state)) && !told().some((url) => url.includes(state)) && !(await visible()), { page: await got(), told: told() });
-  await js(second, `__shell.expect(${JSON.stringify(state)}, false); 1`);
-  await open(`harness-test://callback?again&state=${state}`);
-  t.check("it's over: a link like any other", await until(async () => (await got())?.some((url) => url.includes("again"))), await got());
+  t.check("…no other window, not the server code, and the main window stays hidden", !(await got())?.includes(callback) && !told().includes(callback) && launches().length === launched && !(await visible()), { page: await got(), told: told(), launches: launches() });
+  await open(callback, "harness-test://with-it");
+  t.check("…nor with another link, that's for the main one", await has("harness-test://with-it") && !JSON.stringify([await got(), told(), launches()]).includes(state), { page: await got(), told: told(), launches: launches() });
+  if (linux) t.check("…secondInstance has the rest of what the launch was for", launches().at(-1)?.join() === "app,harness-test://with-it", launches().at(-1));
+  await t.call("window", "hide", { windowId: main });
+  const about = `harness-test://note?about=${state}`;
+  await open(about);
+  t.check("a link that only mentions that state is like any other", await has(about) && !(await got(second))?.includes(about), await got());
+  await js(main, `__shell.expect(${JSON.stringify(state)}); 1`);
+  await js(second, "1");
+  await open(`${callback}&n=2`);
+  t.check("a page can't end another one's", await has(`${callback}&n=2`, second), await got(second));
+  await js(second, `__shell.expect(${JSON.stringify(state)}); 1`);
+  await t.call("window", "hide", { windowId: main });
+  await open(`${callback}&n=3`);
+  t.check("it's over: a link like any other", await has(`${callback}&n=3`), await got());
   t.check("a link brings a hidden window back", await until(visible));
-  await js(second, "__shell.expect('short', true); 1");
-  await open("harness-test://a-short-one");
-  t.check("a mark too short to be one is ignored", await has("harness-test://a-short-one"), await got());
 
   // -- the main window goes: the next one is the main one
   await js(main, "sessionStorage.deaf = 1; 1");
@@ -141,4 +170,24 @@ export default async (t: Harness) => {
   await has("harness-test://inherited");
   await t.call("window", "close", { windowId: main });
   t.check("its page never heard a link: the next window's gets it", await has("harness-test://inherited", main), await got(main));
+
+  // -- a launch while the app is asked to quit
+  if (linux) {
+    t.check("each launch was answered", unanswered === 0, unanswered);
+    const link = "harness-test://late", identifier = "dev.kitop.takeover";
+    const run = (args: string[], env: Record<string, string>) =>
+      Bun.spawn([process.execPath, new URL("../harness.ts", import.meta.url).pathname, new URL("./_takeover.ts", import.meta.url).pathname, ...args], {
+        env: { ...process.env, HARNESS_WINDOW: JSON.stringify({ identifier, singleInstance: true, args }), ...env }, stdout: "pipe", stderr: "inherit",
+      });
+    for (const [decision, first, other] of [["cancel", [link], null], ["quit", null, [link]]] as const) {
+      const app = run([], { QUIT: decision }), out = app.stdout.getReader();
+      let said = new TextDecoder().decode((await out.read()).value);
+      while (!said.includes("QUITTING")) said += new TextDecoder().decode((await out.read()).value);
+      const late = run([link], {});
+      for (let next = await out.read(); !next.done; next = await out.read()) said += new TextDecoder().decode(next.value);
+      const saw = (text: string) => { const line = /OPENED (.*)/.exec(text)?.[1]; return line ? JSON.parse(line) : null; };
+      const result = { app: saw(said), late: saw(await new Response(late.stdout).text()) };
+      t.check(decision === "cancel" ? "it stays: the link is for it, and the launch ends" : "it goes: the launch takes its place, with the link", JSON.stringify(result) === JSON.stringify({ app: first, late: other }), result);
+    }
+  }
 };

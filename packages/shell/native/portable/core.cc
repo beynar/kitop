@@ -13,6 +13,7 @@
 #include "../include/kitop.h"
 #include "../shell.h"
 #include "launch.h"
+#include "redirect.hpp"
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -144,7 +145,11 @@ struct Link {
 };
 static std::vector<Link> g_links;
 static std::vector<json> g_untold;            // the server's thread isn't listening yet
-static std::map<std::string, int> g_expected; // a sign-in's `state` → the page that waits for its link
+struct SignIn {
+  int page; // it waits for the link to `redirect` with its `state`, the key
+  std::string redirect;
+};
+static std::map<std::string, SignIn> g_expected;
 static std::set<int> g_leaving;               // another document is on its way there
 
 static void tell_server() {
@@ -171,22 +176,26 @@ void open(const json &urls) {
   flush();
 }
 
-json take_expected(const json &urls) {
+json take_expected(const json &urls, const std::function<void(int page)> &show) {
   json others = json::array();
   for (auto &url : urls) {
     int page = 0;
-    for (auto &[mark, waiting] : g_expected)
-      if (url.get<std::string>().find(mark) != std::string::npos) page = waiting;
-    if (page) backend_eval_in_page(page, deliver_js("openUrls", json{{"urls", json::array({url})}}));
-    else others.push_back(url);
+    for (auto &[state, waiting] : g_expected)
+      if (url.is_string() && redirect::ends_sign_in(url.get<std::string>(), waiting.redirect, state)) page = waiting.page;
+    if (page) {
+      backend_eval_in_page(page, deliver_js("openUrls", json{{"urls", json::array({url})}}));
+      show(page);
+    } else {
+      others.push_back(url);
+    }
   }
   return others;
 }
 
-static void expect(int page, const std::string &mark, bool on) {
-  if (mark.size() < 16) return; // it would match by accident
-  if (on) g_expected[mark] = page;
-  else g_expected.erase(mark);
+/// No redirect: it's over. A page only ends its own.
+static void expect(int page, const std::string &state, const std::string &redirect) {
+  if (!redirect.empty()) g_expected[state] = {page, redirect};
+  else if (auto it = g_expected.find(state); it != g_expected.end() && it->second.page == page) g_expected.erase(it);
 }
 
 static void heard(int page, int seq) {
@@ -197,7 +206,7 @@ static void page_gone(int page) {
   g_leaving.erase(page);
   for (auto &l : g_links)
     if (l.page == page) l.page = 0;
-  for (auto it = g_expected.begin(); it != g_expected.end();) it = it->second == page ? g_expected.erase(it) : std::next(it);
+  for (auto it = g_expected.begin(); it != g_expected.end();) it = it->second.page == page ? g_expected.erase(it) : std::next(it);
 }
 
 void page_leaving(int page) { g_leaving.insert(page); }
@@ -321,7 +330,7 @@ void on_bridge_message(int native_id, const std::string &body, const std::string
     std::string appOrigin = app_origin();
     if (!main_frame || appOrigin.empty() || origin != appOrigin) return;
     if (t == "heard" && msg.contains("seq") && msg["seq"].is_number_integer()) links::heard(native_id, msg["seq"].get<int>());
-    if (t == "expect" && msg.contains("mark") && msg["mark"].is_string()) links::expect(native_id, msg["mark"].get<std::string>(), msg.contains("on") && msg["on"] == true);
+    if (t == "expect" && msg.contains("state") && msg["state"].is_string()) links::expect(native_id, msg["state"].get<std::string>(), msg.contains("redirect") && msg["redirect"].is_string() ? msg["redirect"].get<std::string>() : "");
     return;
   }
   if (t == "painted") {

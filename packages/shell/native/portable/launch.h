@@ -2,10 +2,11 @@
 
 /// In each bridge script, `send` being its message sender. What a page says of the links it was given
 /// (`__shell.heard`, `__shell.expect`), and that it's there: loaded, or shown again as it was kept.
-#define SD_BRIDGE_LINKS(send) "heard:(seq)=>" send "({t:'heard',seq}),expect:(mark,on)=>" send "({t:'expect',mark,on})"
+#define SD_BRIDGE_LINKS(send) "heard:(seq)=>" send "({t:'heard',seq}),expect:(state,redirect)=>" send "({t:'expect',state,redirect})"
 #define SD_BRIDGE_READY(send)                                              \
   "document.addEventListener('DOMContentLoaded',()=>" send "({t:'ready'}));" \
-  "addEventListener('pageshow',(e)=>{if(e.persisted)" send "({t:'ready'});});"
+  "addEventListener('pageshow',(e)=>{if(e.persisted)" send "({t:'ready'});});" \
+  "addEventListener('pagehide',()=>{for(let i=q.length;i--;)if(q[i][0]==='openUrls')q.splice(i,1);});" /* another page gets them */
 
 // Only a window with a launch layer asks for a frame. Keep DOMContentLoaded / ready
 // independent: the bridge must already work while the app restores its first pane.

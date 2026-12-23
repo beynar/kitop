@@ -37,6 +37,8 @@ interface PlatformCapable {
 // One bus per process, whatever the number of module copies: Vite inlines this
 // package into the app's server bundle (it ships .svelte files) while the shell
 // runtime imports it directly, and both must share the transport + pending calls.
+type LinkClaim = { take: (url: string) => boolean; announce: () => void };
+
 interface BusState {
 	backend: PlatformCapable | null;
 	nextCallId: number;
@@ -51,9 +53,9 @@ interface BusState {
 	links: {
 		waiting: { urls: string[]; seq?: number }[];
 		past: string[];
-		read: boolean;
 		draining: boolean;
-		claims: Set<(url: string) => boolean>;
+		kept: boolean;
+		claims: Set<LinkClaim>;
 		observers: Set<(urls: string[]) => void>;
 	};
 }
@@ -69,7 +71,7 @@ const S: BusState = (globalThis as Shared)[Symbol.for('kitop.bus')] ?? ((globalT
 	channels: new Map(),
 	nextChannelId: 1,
 	watched: new Set(),
-	links: { waiting: [], past: [], read: false, draining: false, claims: new Set(), observers: new Set() },
+	links: { waiting: [], past: [], draining: false, kept: false, claims: new Set(), observers: new Set() },
 });
 /** Op S.allowlist from initPlatform's opts — null means everything passes. */
 const { pending, listeners, anyListeners, readyCallbacks } = S;
@@ -282,20 +284,20 @@ export function onPlatform<T = unknown>(event: string, cb: (data: T) => void): (
 // it until that page says it was heard: if the page goes away first, the next one gets it.
 
 const LINKS = 'openUrls';
-const nativeLinks = () => (globalThis as { __shell?: { heard?(seq: number): void; expect?(mark: string, on: boolean): void } }).__shell;
+const nativeLinks = () => (globalThis as { __shell?: { heard?(seq: number): void; expect?(state: string, redirect?: string): void } }).__shell;
 
 function heard(seq: number | undefined) {
 	if (seq !== undefined) nativeLinks()?.heard?.(seq);
 }
 
 function receiveLinks({ urls: all, seq }: { urls: string[]; seq?: number }) {
-	const urls = all.filter((url) => ![...S.links.claims].some((claim) => claim(url)));
+	const urls = all.filter((url) => ![...S.links.claims].some((claim) => claim.take(url)));
 	if (!urls.length) return heard(seq);
+	watchPageCache();
+	S.links.waiting.push({ urls, seq });
 	S.links.past = [...S.links.past, ...urls].slice(-100);
 	for (const cb of S.links.observers) isolated(() => cb([...urls]));
 	for (const cb of anyListeners) isolated(() => cb(LINKS, { urls: [...urls] }));
-	S.links.waiting.push({ urls, seq });
-	if (S.links.read) heard(seq);
 	if (!S.links.draining) drainLinks(); // or they'd come before those that wait
 }
 
@@ -309,27 +311,42 @@ function drainLinks() {
 	}
 }
 
+/** The engine can keep a page the user leaves, and show it again as it was. Meanwhile the next page was given
+ *  the links this one hadn't heard, and the native side forgot what this one expects. */
+function watchPageCache() {
+	if (S.links.kept || typeof document === 'undefined') return;
+	S.links.kept = true;
+	addEventListener('pagehide', () => (S.links.waiting = S.links.waiting.filter(({ seq }) => seq === undefined)));
+	addEventListener('pageshow', ({ persisted }) => {
+		if (persisted) for (const claim of S.links.claims) claim.announce();
+	});
+}
+
 /** The links this page received, the 100 most recent, for `host.deepLink`: `cb` gets the next ones. */
 export function observeLinks(cb: (urls: string[]) => void): { past: string[]; off: () => void } {
 	S.links.observers.add(cb);
 	return { past: [...S.links.past], off: () => void S.links.observers.delete(cb) };
 }
 
-/** The app reads `host.deepLink.urls`: it's a way to hear them, and the next page isn't given them again. */
+/** The app reads `host.deepLink.urls`: it's a way to hear the links in it, and the next page isn't given them
+ *  again. Those that come later aren't read yet. */
 export function linksRead() {
-	if (S.links.read) return;
-	S.links.read = true;
-	for (const { seq } of S.links.waiting) heard(seq);
+	for (const link of S.links.waiting) {
+		heard(link.seq);
+		link.seq = undefined;
+	}
 }
 
-/** The link that ends a sign-in is for who started it, in whatever window, and for no listener. `mark` is in
- *  that link and in no other. `claim` says that it took it. */
-export function claimLink(mark: string, claim: (url: string) => boolean): () => void {
+/** The link that ends a sign-in is for the page that started it, in whatever window, and for no listener:
+ *  the one to `redirect` with its `state`. `take` says that it took it. */
+export function claimLink(state: string, redirect: string, take: (url: string) => boolean): () => void {
+	const claim: LinkClaim = { take, announce: () => nativeLinks()?.expect?.(state, redirect) };
+	watchPageCache();
 	S.links.claims.add(claim);
-	nativeLinks()?.expect?.(mark, true);
+	claim.announce();
 	return () => {
 		S.links.claims.delete(claim);
-		nativeLinks()?.expect?.(mark, false);
+		nativeLinks()?.expect?.(state);
 	};
 }
 

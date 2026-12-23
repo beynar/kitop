@@ -204,7 +204,7 @@ Resolves the current `ActivationPolicy`.
 
 ### `requestSingleInstanceLock()`
 
-Acquire the app's single-instance lock. Resolves `{ acquired: boolean }`. A later instance forwards its arguments and working directory to the holder as `secondInstance`; it should quit when `acquired` is `false`. Calling again in the holder returns `true`. Lock-creation failures on macOS and Linux reject with `internal`; Windows reports `acquired: false` if it cannot acquire the mutex.
+Acquire the app's single-instance lock. Resolves `{ acquired: boolean }`. A later instance forwards its arguments and working directory to the holder as `secondInstance`; it should quit when `acquired` is `false`. While the holder is quitting, the call waits: it resolves `true` once the holder is gone, and the arguments are only forwarded if a guard cancels the quit. Calling again in the holder returns `true`. Lock-creation failures on macOS and Linux reject with `internal`; Windows reports `acquired: false` if it cannot acquire the mutex.
 
 ### `getBundleType()` and `defaultWindowIcon()`
 

@@ -11,9 +11,9 @@ const page = globalThis as { __shell?: object };
 beforeEach(() => {
 	mockPlatform();
 	native.length = 0;
-	page.__shell = { heard: (seq: number) => native.push(seq), expect: (mark: string, on: boolean) => native.push([mark, on]) };
+	page.__shell = { heard: (seq: number) => native.push(seq), expect: (...of: string[]) => native.push(of) };
 	const links = (globalThis as Record<symbol, any>)[Symbol.for('kitop.bus')].links;
-	Object.assign(links, { waiting: [], past: [], read: false, draining: false });
+	Object.assign(links, { waiting: [], past: [], draining: false });
 	links.claims.clear();
 	links.observers.clear();
 });
@@ -79,8 +79,8 @@ test('a listener added by another hears the next link only; each has its own arr
 
 test("a sign-in's link is for who waits for it: no listener, no history, and the others of the batch go on", async () => {
 	const taken: string[] = [];
-	const off = claimLink('the-state-of-this-sign-in', (url) => url.includes('state=mine') && !!taken.push(url));
-	expect(native).toEqual([['the-state-of-this-sign-in', true]]);
+	const off = claimLink('mine', 'app:/cb', (url) => url.includes('state=mine') && !!taken.push(url));
+	expect(native).toEqual([['mine', 'app:/cb']]);
 	deliverPlatformEvent('openUrls', { urls: ['app://note', 'app:/cb?state=mine'], seq: 7 });
 	link('app:/cb?state=mine', 8);
 	expect(taken).toEqual(['app:/cb?state=mine', 'app:/cb?state=mine']);
@@ -90,24 +90,59 @@ test("a sign-in's link is for who waits for it: no listener, no history, and the
 	expect(heard).toEqual([{ urls: ['app://note'] }]);
 	expect(observeLinks(() => {}).past).toEqual(['app://note']);
 	off();
-	expect(native).toEqual([['the-state-of-this-sign-in', true], 8, 7, ['the-state-of-this-sign-in', false]]);
+	expect(native).toEqual([['mine', 'app:/cb'], 8, 7, ['mine']]);
 	stop();
 });
 
-test('reading host.deepLink.urls is a way to hear them, and leaves them to the first listener of this page', async () => {
+test('reading host.deepLink.urls hears the links in it, not the next ones, and leaves them to the first listener', async () => {
 	const seen: string[] = [];
-	observeLinks((urls) => seen.push(...urls));
+	observeLinks((urls) => {
+		seen.push(...urls);
+		if (urls[0] === 'app://c') linksRead(); // read as soon as it changes
+	});
+	linksRead(); // nothing yet
 	link('app://a', 1);
 	expect(native).toEqual([]);
 	linksRead();
+	linksRead();
 	link('app://b', 2);
-	expect(native).toEqual([1, 2]);
-	expect(seen).toEqual(['app://a', 'app://b']);
+	expect(native).toEqual([1]);
+	link('app://c', 3);
+	expect(native).toEqual([1, 2, 3]);
 	const heard: string[] = [];
 	const off = onPlatform<Links>('openUrls', ({ urls }) => heard.push(...urls));
 	await tick();
 	expect(heard).toEqual(seen);
+	expect(native).toEqual([1, 2, 3]);
 	off();
+});
+
+test('a page that is kept and shown again leaves the next one what it had not heard, and says again what it expects', async () => {
+	const of = globalThis as { document?: object; addEventListener: unknown };
+	const { addEventListener } = of, on: Record<string, (e: { persisted: boolean }) => void> = {};
+	of.document = {};
+	of.addEventListener = (name: string, cb: (typeof on)[string]) => (on[name] = cb);
+	(globalThis as Record<symbol, any>)[Symbol.for('kitop.bus')].links.kept = false;
+	try {
+		link('app://read', 1);
+		linksRead();
+		link('app://unheard', 2);
+		const off = claimLink('mine', 'app:/cb', () => false);
+		on.pagehide!({ persisted: true });
+		on.pageshow!({ persisted: false });
+		expect(native).toEqual([1, ['mine', 'app:/cb']]);
+		on.pageshow!({ persisted: true });
+		expect(native).toEqual([1, ['mine', 'app:/cb'], ['mine', 'app:/cb']]);
+		const heard: Links[] = [];
+		const stop = onPlatform<Links>('openUrls', (e) => heard.push(e));
+		await tick();
+		expect(heard).toEqual([{ urls: ['app://read'] }]);
+		stop();
+		off();
+	} finally {
+		delete of.document;
+		of.addEventListener = addEventListener;
+	}
 });
 
 test('other events are not kept', async () => {

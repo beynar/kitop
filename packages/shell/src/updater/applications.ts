@@ -4,11 +4,12 @@
 import { dlopen, FFIType, ptr, read } from "bun:ffi";
 import { accessSync, constants, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { cstr } from "../ffi.ts";
 import { appDirs } from "../os.ts";
 import type { UpdateConfig } from "../types.ts";
+import { shQuote } from "./helper.ts";
 import { createUpdater } from "./index.ts";
 import { isSemver } from "./manifest.ts";
 import { locateInstall } from "./platform.ts";
@@ -22,7 +23,7 @@ export interface MovingApp {
 	update: UpdateConfig;
 	/** What this launch was given, for the next one. */
 	args: string[];
-	/** The links and documents the system opens it with, for the next one too. Asked for once it's sure to leave. */
+	/** The links and documents the system opens it with, for the next one too. Asked for as the last thing before it leaves. */
 	opened?: () => string[];
 }
 
@@ -197,19 +198,32 @@ export async function moveToApplications(app: MovingApp, seams: MoveSeams = {}):
 
 		/** `again`: a process of its own. Otherwise the one that's there comes forward. */
 		const reopen = async (path: string, again: boolean) => {
-			const opened = app.opened?.() ?? [];
-			const args = [...(again ? ["-n"] : []), ...(opened.length ? ["-a"] : []), path, ...opened, ...(again && app.args.length ? ["--args", ...app.args] : [])];
+			const folder = await mkdtemp(join(tmpdir(), "kitop-open-"));
+			const script = join(folder, "open.sh");
+			const openWith = (links: string[]) => {
+				const args = [...(again ? ["-n"] : []), ...(links.length ? ["-a"] : []), path, ...links, ...(again && app.args.length ? ["--args", ...app.args] : [])];
+				writeFileSync(script, `rm -rf ${shQuote(folder)}\nexec ${[seams.open ?? "/usr/bin/open", ...args].map(shQuote).join(" ")}\n`);
+			};
+			openWith([]);
 			const updater = createUpdater({
 				manifestUrl: app.update.manifestUrl,
 				publicKey: app.update.publicKey,
 				currentVersion: app.version,
 				appName: app.identifier,
 				installPath: path,
-				relaunchCommand: [seams.open ?? "/usr/bin/open", ...args],
-				...(seams.quit && { quit: seams.quit }),
+				relaunchCommand: ["/bin/sh", script],
+				quit() {
+					// Last: taken, a link is for the other one, and this process can't be the one that stays any more.
+					const links = app.opened?.() ?? [];
+					if (links.length) openWith(links);
+					return seams.quit ? seams.quit() : process.exit(0);
+				},
 			});
 			// Once this process is gone: they share their data, and maybe a single-instance lock.
-			await updater.restart({ waitForPid: seams.waitForPid });
+			await updater.restart({ waitForPid: seams.waitForPid }).catch(async (error) => {
+				await rm(folder, { recursive: true, force: true });
+				throw error;
+			});
 			return true;
 		};
 

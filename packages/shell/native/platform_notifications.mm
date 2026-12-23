@@ -75,7 +75,7 @@ static NSString *payload_of(NSDictionary *userInfo) {
   return json_text(userInfo[@"sd"]);
 }
 
-static void bring_to_front(int wid) {
+void platform_bring_to_front(int wid) {
   int owner = platform_view_owner(wid);
   NSWindow *w = platform_window(owner ?: wid);
   if (!w) return;
@@ -102,9 +102,9 @@ static void deliver_response(NSDictionary *base, int origin, BOOL activates, BOO
   int target = cold ? 0 : platform_target_window(origin);
   if (!target) [g_unclaimed addObject:r];
   // No loaded window (quitOnLastWindowClosed: false and the main one was closed): open it; its page
-  // claims the click. A hidden one is a target already (bring_to_front shows it).
+  // claims the click. A hidden one is a target already (platform_bring_to_front shows it).
   if (!target && activates) platform_show_main_window();
-  else if (activates) bring_to_front(target);
+  else if (activates) platform_bring_to_front(target);
   platform_emit_targeted(@"notificationResponse", r, target);
 }
 
@@ -546,7 +546,7 @@ void platform_register_notifications(void) {
     if (call.callerWindow && !platform_window(call.callerWindow)) return [call ok:@[]];
     NSArray *out = [g_unclaimed copy];
     [g_unclaimed removeAllObjects];
-    if (out.count && call.callerWindow) bring_to_front(call.callerWindow);
+    if (out.count && call.callerWindow) platform_bring_to_front(call.callerWindow);
     [call ok:out];
   });
   platform_register(@"notifications", @"responses", ^(PlatformCall *call) { [call ok:[g_ring copy]]; });

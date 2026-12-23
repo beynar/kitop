@@ -13,7 +13,7 @@ import { buildLanguagePlugins } from "./native-langs.ts";
 import { typeNativePlugins } from "./native-types.ts";
 import { bundlePython, machOFiles } from "./python.ts";
 import { buildAddons, buildNativePlugin } from "./native.ts";
-import { APPLICATION_IDENTIFIER, APS_ENVIRONMENT, ASSOCIATED_DOMAINS, applicationIdentifier, isRestricted, profileProblem, readProfile } from "./provisioning-profile.ts";
+import { APPLICATION_IDENTIFIER, APS_ENVIRONMENT, ASSOCIATED_DOMAINS, applicationIdentifier, isRestricted, NEEDS_PROFILE, profileProblem, readProfile } from "./provisioning-profile.ts";
 
 const shellRoot = resolve(import.meta.dir, "../..");
 const log = (s: string) => console.log(`  \x1b[36m▸\x1b[0m ${s}`);
@@ -186,10 +186,12 @@ export function associatedDomains(c: ResolvedConfig): string[] {
   return [...new Set([...(Array.isArray(own) ? own : []), ...(c.universalLinks ?? []).map((domain) => `applinks:${domain}`)])];
 }
 
-/** push.apns environment: explicit, else what the profile grants. */
+/** push.apns environment: what the profile grants. */
 function apsEnvironment(c: ResolvedConfig, granted: string): string {
-  const apns = c.push?.apns;
-  return (typeof apns === "object" && apns.environment) || granted;
+  const wanted = typeof c.push?.apns === "object" && c.push.apns.environment;
+  if (wanted && wanted !== granted)
+    throw new Error(`push.apns.environment is "${wanted}" and the provisioning profile's is "${granted}": macOS wouldn't open the app. Leave it out, or use a profile for ${wanted}`);
+  return granted;
 }
 
 function signIdentity(c: ResolvedConfig): string {
@@ -230,10 +232,16 @@ export async function restrictedEntitlements(
     if (others.length) sign.warn(`sign.entitlements: ${others.join(", ")} left out. It needs a signed build and a provisioning profile`);
     return;
   }
+  const refuse = (keys: string[], why: string) => {
+    if (!keys.length) return;
+    const message = `sign.entitlements: ${keys.join(", ")} ${why}`;
+    if (keys.some((key) => NEEDS_PROFILE.includes(key))) throw new Error(message);
+    sign.warn(message);
+  };
   if (!file) {
     if (links) throw new Error("universalLinks needs sign.provisioningProfile, a profile with Associated Domains");
     if (apns) sign.warn("push.apns: needs sign.provisioningProfile (a Developer ID or Mac App Store profile with Push Notifications) — host.push.register() will be unavailable");
-    if (wanted.length) sign.warn(`sign.entitlements: ${wanted.join(", ")} needs sign.provisioningProfile, or macOS won't open the app`);
+    refuse(wanted, "needs sign.provisioningProfile, or macOS won't open the app");
     return;
   }
   const profile = await (sign.read ?? readProfile)(file, sign.work);
@@ -252,8 +260,7 @@ export async function restrictedEntitlements(
       throw new Error(`universalLinks: the provisioning profile has no Associated Domains. Turn the capability on for ${c.identifier} in your Apple developer account, then generate the profile again`);
     ent[ASSOCIATED_DOMAINS] = associatedDomains(c);
   }
-  const refused = wanted.filter((key) => granted[key] === undefined);
-  if (refused.length) sign.warn(`sign.entitlements: the provisioning profile has no ${refused.join(", ")}: macOS won't open the app`);
+  refuse(wanted.filter((key) => granted[key] === undefined), "isn't in the provisioning profile: macOS won't open the app");
   return file;
 }
 

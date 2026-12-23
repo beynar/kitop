@@ -211,7 +211,7 @@ export interface NotificationsConfig {
 export interface PushConfig {
   /** APNs (macOS): adds the `aps-environment` entitlement. Needs a provisioning profile that
    *  enables Push Notifications (`sign.provisioningProfile`).
-   *  The entitlement's environment is `environment` when set, else the one the provisioning profile grants. */
+   *  The environment is the profile's. With `environment`, the build stops when the profile's is the other one. */
   apns?: boolean | { environment?: "development" | "production" };
   /** Your own push server (`kitop/push-server`, Web Push compatible) for macOS, Windows
    *  and Linux: the app holds one connection to it while it runs (window closed included) — no Apple or

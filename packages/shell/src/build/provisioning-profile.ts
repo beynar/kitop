@@ -7,7 +7,11 @@ export const ASSOCIATED_DOMAINS = "com.apple.developer.associated-domains";
 export const APS_ENVIRONMENT = "com.apple.developer.aps-environment";
 export const APPLICATION_IDENTIFIER = "com.apple.application-identifier";
 
-export const isRestricted = (entitlement: string) => entitlement.startsWith("com.apple.developer.") || entitlement === APPLICATION_IDENTIFIER;
+export const isRestricted = (entitlement: string) =>
+  entitlement.startsWith("com.apple.developer.") || entitlement === APPLICATION_IDENTIFIER || entitlement === "keychain-access-groups";
+
+/** Known for sure to keep an app from starting without a profile that allows them. The build only warns of the others. */
+export const NEEDS_PROFILE = [ASSOCIATED_DOMAINS, APS_ENVIRONMENT, APPLICATION_IDENTIFIER];
 
 export interface ProvisioningProfile {
   name: string;

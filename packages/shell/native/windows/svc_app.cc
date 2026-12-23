@@ -123,11 +123,7 @@ static void show_app() {
 void handle_open_args(const std::vector<std::wstring> &args, bool running) {
   json urls = json::array(), files = json::array();
   split_open_args(args, urls, files);
-  if (running) {
-    json others = links::take_expected(urls); // a sign-in's page brings its own window back
-    if (!others.empty() || urls.empty()) show_app();
-    urls = others;
-  }
+  if (running) show_app();
   links::open(urls);
   for (auto &f : files) g_opened_files.push_back(f.get<std::string>());
   if (!g_page_ready) {
@@ -190,6 +186,7 @@ static void quit_finish(bool allow) {
   g_session_vote = false;
   if (allow) {
     g_quit_done = true;
+    SetWindowTextW(hidden_window(), L""); // no longer the one to give a launch to (acquire_single_instance)
     return request_quit();
   }
   emit("quitCancelled", json{{"requestId", g_quit_id}, {"reason", g_quit_reason}});
@@ -372,11 +369,13 @@ void app_show_hidden_windows() {
 }
 
 // ---------------------------------------------------------------------------
-// Single instance: a named mutex; later instances WM_COPYDATA their argv/cwd to
-// the holder's hidden window (found by class + identifier title).
+// Single instance: a named mutex; later instances WM_COPYDATA their argv/cwd to the holder's hidden window (found
+// by its class, and its title: the identifier, that only the holder's has). On its way out it says no: the one
+// that asked takes its place, and starts with what it was given.
 
 static HANDLE g_instance_mutex = nullptr;
 static const ULONG_PTR kCopyDataTag = 0x53445349; // 'SDSI'
+static const ULONGLONG kHandOver = 15000;
 
 /// Take the single-instance mutex, or hand this process's arguments to the holder.
 static bool acquire_single_instance() {
@@ -384,8 +383,11 @@ static bool acquire_single_instance() {
   std::wstring name = L"Local\\" + wide(app_identifier()) + L".singleInstance";
   auto take = [&] {
     HANDLE m = CreateMutexW(nullptr, TRUE, name.c_str());
-    if (m && GetLastError() != ERROR_ALREADY_EXISTS) g_instance_mutex = m;
-    else if (m) CloseHandle(m);
+    if (m && GetLastError() == ERROR_ALREADY_EXISTS) CloseHandle(m);
+    else if (m) {
+      g_instance_mutex = m;
+      SetWindowTextW(hidden_window(), wide(app_identifier()).c_str());
+    }
     return g_instance_mutex != nullptr;
   };
   if (take()) return true;
@@ -403,30 +405,23 @@ static bool acquire_single_instance() {
     if (t.is_object()) msg["toast"] = t;
   }
   std::string payload = msg.dump();
-  // The holder's hidden window (this process has one with the same class + title: skip it).
-  HWND holder = nullptr;
-  DWORD pid = 0;
   std::wstring title = wide(app_identifier());
-  // It may have just started, with no window yet, or be on its way out: up to 5 seconds.
-  for (int i = 0; i < 100 && !holder; i++) {
-    if (i) {
-      Sleep(50);
-      if (take()) return true;
-    }
-    for (HWND h = FindWindowExW(nullptr, nullptr, kHiddenClass, title.c_str()); h; h = FindWindowExW(nullptr, h, kHiddenClass, title.c_str())) {
-      GetWindowThreadProcessId(h, &pid);
-      if (pid != GetCurrentProcessId()) {
-        holder = h;
-        break;
-      }
-    }
-  }
-  if (holder) {
+  DWORD told = 0; // a message that timed out can still be read: the same process doesn't get it twice
+  // The holder may have just started, with no window yet, or be on its way out.
+  for (ULONGLONG until = GetTickCount64() + kHandOver; GetTickCount64() < until; Sleep(50)) {
+    if (take()) return true;
+    HWND holder = FindWindowExW(nullptr, nullptr, kHiddenClass, title.c_str());
+    DWORD pid = 0;
+    if (holder) GetWindowThreadProcessId(holder, &pid);
+    if (!pid || pid == told) continue;
     AllowSetForegroundWindow(pid); // let the holder bring its window forward
     COPYDATASTRUCT cds{kCopyDataTag, (DWORD)payload.size(), payload.data()};
-    DWORD_PTR result = 0;
-    SendMessageTimeoutW(holder, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cds), SMTO_ABORTIFHUNG, 10000, &result);
+    DWORD_PTR taken = 0;
+    if (!SendMessageTimeoutW(holder, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cds), SMTO_ABORTIFHUNG, 10000, &taken)) told = pid;
+    else if (taken) return false;
+    until = GetTickCount64() + kHandOver; // it may be asking the user about unsaved work
   }
+  if (!told) fprintf(stderr, "[shell] single instance: the running app doesn't answer, and didn't get what this launch was for\n");
   return false;
 }
 
@@ -686,13 +681,24 @@ void register_app() {
     if (msg != WM_COPYDATA) return false;
     auto *cds = reinterpret_cast<COPYDATASTRUCT *>(lp);
     if (!cds || cds->dwData != kCopyDataTag) return false;
+    *result = FALSE;
+    if (g_quit_active || g_quit_done) return true;
+    *result = TRUE;
     json d = json::parse(std::string(static_cast<const char *>(cds->lpData), cds->cbData), nullptr, false);
     if (d.is_object()) {
-      json argv = d.contains("argv") && d["argv"].is_array() ? d["argv"] : json::array();
+      json all = d.contains("argv") && d["argv"].is_array() ? d["argv"] : json::array(), given = json::array();
+      for (size_t i = 1; i < all.size(); i++)
+        if (all[i].is_string()) given.push_back(all[i]);
+      // A sign-in's link goes to the page that waits for it, and nowhere else: it has the code that signs in.
+      json others = links::take_expected(given, notif::bring_to_front);
+      if (others.empty() && !given.empty()) return true;
+      json argv = json::array();
+      if (!all.empty()) argv.push_back(all[0]);
       std::vector<std::wstring> args;
-      for (size_t i = 1; i < argv.size(); i++)
-        if (argv[i].is_string()) args.push_back(wide(argv[i].get<std::string>()));
-      *result = TRUE;
+      for (auto &a : others) {
+        argv.push_back(a);
+        args.push_back(wide(a.get<std::string>()));
+      }
       if (jump_task_args(args)) return true; // a click in the jump list, not a second launch
       emit("secondInstance", json{{"argv", argv}, {"cwd", jstr(d, "cwd")}});
       std::wstring cwd = wide(jstr(d, "cwd")), prev = current_dir();
@@ -701,7 +707,6 @@ void register_app() {
       else handle_open_args(args, true);
       SetCurrentDirectoryW(prev.c_str());
     }
-    *result = TRUE;
     return true;
   });
 }
