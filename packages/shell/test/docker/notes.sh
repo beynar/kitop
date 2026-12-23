@@ -9,6 +9,7 @@ cd /src
 tar -cf - --exclude=node_modules --exclude=.desktop --exclude=.svelte-kit --exclude=native/build --exclude=test/docker/results \
   packages/shell examples/notes | tar -xf - -C /work
 cd /work/examples/notes
+rm -rf native/go native/rust native/zig native/python native/*.swift icon.svg # they need tools the image doesn't have
 echo "── bun install (linux-$(uname -m))"
 (cd /work/packages/shell && bun install >/dev/null 2>&1)
 bun install 2>&1 | tail -3
