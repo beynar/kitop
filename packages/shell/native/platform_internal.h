@@ -54,7 +54,8 @@ int platform_target_window(int preferred);
 void platform_page_unloaded(int native_id);
 /// …it never came: the page is still the one there.
 void platform_page_stays(int native_id);
-/// …it's there, or the page is gone for good: what it was given and didn't hear goes to another.
+/// …it's there, or the page is gone for good: what it was given and didn't hear goes to another, and
+/// what it asked for (quit guards, cookie changes) ends.
 void platform_page_replaced(int native_id);
 /// Scroll over a transparent title bar: swallow it (the gesture began there)? shell_macos.mm.
 bool platform_title_bar_scroll_filter(NSWindow *w, NSPoint locationInWindow, NSEventPhase phase, NSEventPhase momentum);

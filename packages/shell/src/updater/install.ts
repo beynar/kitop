@@ -5,7 +5,7 @@ import type { InstallOptions, UpdateEvent, UpdatePhase, UpdateProgress, UpdateSt
 import type { UpdateInfo, Updater } from "./index.ts";
 
 export interface InstallerDeps {
-	updater: Pick<Updater, "check" | "download" | "apply" | "confirm" | "failure" | "dismissFailure">;
+	updater: Pick<Updater, "check" | "download" | "apply" | "confirm" | "status" | "failure" | "dismissFailure">;
 	/** To every page and to server code, on UPDATE_CHANNEL. */
 	publish(event: UpdateEvent): void;
 	/** Asks the app to quit again, when a quit guard refused the first time. */
@@ -24,7 +24,6 @@ interface Run {
 	progress: UpdateProgress | null;
 	/** The helper is started: what's left is for the app to quit. */
 	quitting: boolean;
-	since: number;
 	done: Promise<void>;
 }
 
@@ -97,10 +96,11 @@ export function createInstaller({ updater, publish, quit, helperGoneMs, everyMs 
 		publish({ progress: null, failure: await updater.failure().catch(() => null) });
 	}
 
-	/** Whether the helper has given up already. A failure from before is another helper's. */
-	async function gaveUp({ since }: Run): Promise<boolean> {
-		const failure = await updater.failure().catch(() => null);
-		return !!failure && Date.parse(failure.date) >= since;
+	/** Whether the helper waits for the app no more. By its own word: the failure can have been dismissed. */
+	const gaveUp = async () => (await updater.status().catch(() => undefined))?.phase !== "applying";
+
+	function stopIfAborted(signal?: AbortSignal) {
+		if (signal?.aborted) throw new UpdateError("aborted", "the install was canceled");
 	}
 
 	return {
@@ -110,13 +110,14 @@ export function createInstaller({ updater, publish, quit, helperGoneMs, everyMs 
 		},
 		/** One at a time: a second call joins the first. Resolves once the app has been asked to quit. */
 		async install({ onProgress, signal }: InstallOptions = {}): Promise<void> {
-			if (signal?.aborted) throw new UpdateError("aborted", "the install was canceled");
+			stopIfAborted(signal);
 			const last = run;
-			if (last?.quitting && (await gaveUp(last))) await over(last); // quitting now would install nothing
+			if (last?.quitting && (await gaveUp())) await over(last); // quitting now would install nothing
+			stopIfAborted(signal); // meanwhile
 			const joined = run;
 			let mine = joined;
 			if (!mine) {
-				mine = run = { stop: new AbortController(), listeners: new Set(), progress: null, quitting: false, since: Date.now(), done: Promise.resolve() };
+				mine = run = { stop: new AbortController(), listeners: new Set(), progress: null, quitting: false, done: Promise.resolve() };
 				mine.done = mine.done.then(() => go(mine!));
 			}
 			const abort = () => mine.stop.abort();

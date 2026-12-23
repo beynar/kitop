@@ -18,7 +18,7 @@ function applied() {
 	mkdirSync(root, { recursive: true });
 	mkdirSync(dataDir, { recursive: true });
 	writeFileSync(`${root}/installed`, 'new');
-	writeFileSync(`${root}/installed.old`, 'old');
+	writeFileSync(`${root}/installed.kitop-old`, 'old');
 	writeFileSync(
 		statePath,
 		JSON.stringify({
@@ -27,7 +27,7 @@ function applied() {
 			attempts: 0,
 			platform: 'linux',
 			phase: 'applied',
-			moves: [{ src: `${root}/src`, dest: `${root}/installed`, backup: `${root}/installed.old`, existed: true }],
+			moves: [{ src: `${root}/src`, dest: `${root}/installed`, backup: `${root}/installed.kitop-old`, existed: true }],
 			stagingDir: `${root}/staging`,
 			updatedAt: new Date().toISOString()
 		})
@@ -60,7 +60,7 @@ test('healthy: counted at launch, not confirmed at once, confirmed once a page h
 	expect(state()?.phase).toBe('applied');
 	for (let i = 0; i < 100 && state(); i++) await Bun.sleep(100);
 	expect(state()).toBeNull();
-	expect(existsSync(`${root}/installed.old`)).toBe(false);
+	expect(existsSync(`${root}/installed.kitop-old`)).toBe(false);
 	await app.close();
 }, 60_000);
 

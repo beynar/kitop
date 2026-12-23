@@ -35,6 +35,10 @@ const cases: [url: string, redirect: string, state: string, its: boolean][] = [
   [`app:/cb?state=${state}&state=${state}`, "app:/cb", state, false],
   [`app:/x/../cb?state=${state}`, "app:/cb", state, false],
   [`app:/café?state=${state}`, "app:/caf%C3%A9", state, false],
+  // One `?` starts the query, the next is in the first name.
+  [`app:/cb??state=${state}&code=1`, "app:/cb", state, false],
+  [`app:/cb??state=other&state=${state}`, "app:/cb", state, true],
+  [`app:/cb?&state=${state}`, "app:/cb", state, true],
   // Another link of the app that has the state somewhere in it, or another sign-in's.
   [`app:/note?back=${state}`, "app:/cb", state, false],
   [`app:/cb/more?state=${state}`, "app:/cb", state, false],

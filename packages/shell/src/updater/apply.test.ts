@@ -5,7 +5,7 @@
  * short-lived `sleep`.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmod, cp, mkdir, readdir, rm, symlink } from "node:fs/promises";
+import { chmod, cp, mkdir, readdir, rename, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { createUpdater, type Staged, type UpdaterOptions } from "./index.ts";
 import { renderPs1Helper, renderShHelper, windowsLauncher, type HelperPlan } from "./helper.ts";
@@ -480,6 +480,69 @@ describe.if(sh)("a helper that stops half way", () => {
 			throw new Error("it never stopped there");
 		});
 	}
+
+	// On Windows a file takes two renames, and the executable can come before the others.
+	const LEFT = ["a new file", "a missing file", "a file of the previous version"] as const;
+	/** 2.0.0's executable is in place, and this is what the helper hadn't come to. */
+	async function* executableOnly() {
+		for (const left of LEFT)
+			for await (const s of stops("exe")) {
+				const at = (name: string) => join(s.installDir, name);
+				if ((await versionOf(s.installPath)) !== "2.0.0" || !(await exists(at("resources.dat.kitop-new")))) continue;
+				if (left !== LEFT[0]) await rename(at("libnative.so"), at("libnative.so.kitop-new"));
+				if (left === LEFT[2]) await rename(at("libnative.so.kitop-old"), at("libnative.so"));
+				const next = join(s.dir, "data/state.json.next");
+				/** As before the helper. */
+				const started = async (updatedAt: string) => {
+					const state = JSON.stringify({ ...JSON.parse(await read(next)), updatedAt });
+					await Bun.write(next, state);
+					await Bun.write(join(s.dir, "data/state.json"), JSON.stringify({ ...JSON.parse(state), phase: "applying" }));
+				};
+				yield { ...s, left, next, at, started, names: async () => (await readdir(s.installDir)).sort() };
+				break;
+			}
+	}
+
+	test("stopped between two files, with the new executable in place: its first start does the rest, and confirms it whole", async () => {
+		const seen: string[] = [];
+		for await (const s of executableOnly()) {
+			seen.push(s.left);
+			const names = await s.names();
+			await s.started(new Date().toISOString()); // the helper can still be at it
+			expect(await s.v2.rollbackIfNeeded()).toBe(false);
+			await s.v2.confirm();
+			expect(await s.names()).toEqual(names);
+			await s.started("2026-01-01T00:00:00.000Z");
+			expect(await s.v2.rollbackIfNeeded()).toBe(false);
+			expect(await s.v2.status()).toMatchObject({ phase: "applied", to: "2.0.0", attempts: 1 });
+			await s.v2.confirm();
+			expect(await s.names()).toEqual(["libnative.so", "myapp", "resources.dat"]);
+			expect(await read(s.at("libnative.so"))).toBe("native-2");
+			expect(await read(s.at("resources.dat"))).toBe("added-in-2");
+			expect(await s.v2.failure()).toBeNull();
+		}
+		expect(seen).toEqual([...LEFT]);
+	});
+
+	test("…and when it doesn't start healthily, the whole previous version is back", async () => {
+		for await (const s of executableOnly()) {
+			await s.started("2026-01-01T00:00:00.000Z");
+			expect(await s.v2.rollbackIfNeeded()).toBe(false);
+			expect(await s.v2.rollbackIfNeeded()).toBe(true);
+			expect([await versionOf(s.installPath), await read(s.at("libnative.so"))]).toEqual(["1.0.0", "native-1"]);
+		}
+	});
+
+	test("…without the helper's word that its files are whole: what's missing is put back, and it's a failure", async () => {
+		for await (const s of executableOnly()) {
+			await s.started("2026-01-01T00:00:00.000Z");
+			await rm(s.next);
+			expect(await s.v2.rollbackIfNeeded()).toBe(false);
+			expect(await s.v2.status()).toMatchObject({ phase: "failed", code: "helper_stopped" });
+			await s.v2.confirm();
+			expect(await read(s.at("libnative.so"))).toBe(s.left === LEFT[0] ? "native-2" : "native-1");
+		}
+	});
 });
 
 describe.if(sh)("the state can't be written", () => {

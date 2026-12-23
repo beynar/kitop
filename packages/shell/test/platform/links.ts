@@ -93,10 +93,28 @@ export default async (t: Harness) => {
     t.check("a page is on its way: the one that leaves isn't given the link", !(await got())?.includes("harness-test://between"), await got());
   });
   t.check("…the one that comes is", await has("harness-test://between"), await got());
+  // Its quit guard too. The server code has its own, that keeps the app here whatever this finds.
+  const guards = async () => {
+    const asked = t.waitEvent("quitRequested", 4000), over = t.waitEvent("quitCancelled", 4000);
+    await t.call("app", "quit");
+    const request = await asked;
+    await t.call("app", "replyQuit", { token: "server", phase: "quitRequested", requestId: request?.requestId, decision: "cancel" });
+    await over;
+    return ((request?.tokens ?? []) as string[]).sort().join();
+  };
+  await t.call("app", "subscribeQuit", { token: "server", phase: "quitRequested" });
+  await js(main, `__shell.post({ id: "guard", service: "app", op: "subscribeQuit", args: { token: "page", phase: "quitRequested" } }); 1`);
+  await js(main, "1");
   await go("/nothing?ms=700"); // 204: no document comes
   await t.sleep(250);
   await open("harness-test://stays");
   t.check("the page stays after all: it gets it", await has("harness-test://stays"), await got());
+  let asked = await guards();
+  t.check("…and is still asked before the app quits", asked === "page,server", asked);
+  await fresh(() => t.call("webview", "reload"));
+  asked = await guards();
+  t.check("…no more once another document took its place", asked === "server", asked);
+  await t.call("app", "unsubscribeQuit", { token: "server" });
   await go("#section");
   await open("harness-test://hash");
   t.check("a link right after a #fragment", await has("harness-test://hash"), await got());

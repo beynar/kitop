@@ -171,15 +171,16 @@ void platform_page_stays(int native_id) {
   });
 }
 
+// Only now does what it asked for go with it, its quit guards first: until then it can still stay.
 void platform_page_replaced(int native_id) {
   g_leaving.erase(native_id);
+  platform_app_page_unloaded(native_id);
+  platform_sessions_page_unloaded(native_id);
   platform_links_page_gone(native_id);
 }
 
 void platform_page_unloaded(int native_id) {
   if (g_ready_pages.erase(native_id)) g_leaving.insert(native_id);
-  platform_app_page_unloaded(native_id);
-  platform_sessions_page_unloaded(native_id);
 }
 
 int platform_target_window(int preferred) {
@@ -338,7 +339,6 @@ BOOL platform_webview_is_attached(WKWebView *view) {
 }
 
 void platform_detach_webview(int native_id) {
-  platform_app_page_unloaded(native_id);
   platform_session_detach(native_id);
   auto it = g_webviews.find(native_id);
   if (it == g_webviews.end()) return;

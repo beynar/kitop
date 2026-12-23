@@ -24,6 +24,7 @@ function fake({ everyMs = 0, helperGoneMs = 60_000 } = {}) {
 	const events: UpdateEvent[] = [];
 	const count = { check: 0, download: 0, apply: 0, quit: 0 };
 	let failure: UpdateFailure | null = null;
+	let phase: string | null = null; // of state.json, that dismissing a failure leaves alone
 	let current!: DownloadOptions & { finish: () => void; fail: (err: unknown) => void };
 	const info = (version: string) => ({ version, currentVersion: "1.0.0", releasedAt: "2026-10-30T12:00:00.000Z", mandatory: false, artifact: { url: "https://x/a", format: "tar.zst", size: ARCHIVE } }) as unknown as UpdateInfo;
 	let offered: string | null = "2.0.0";
@@ -36,7 +37,8 @@ function fake({ everyMs = 0, helperGoneMs = 60_000 } = {}) {
 					current = { ...options, finish: () => resolve({ info: what } as Staged), fail: reject };
 					options.signal?.addEventListener("abort", () => reject(new UpdateError("aborted", "download aborted")));
 				}),
-			apply: async () => (count.apply++, {}) as never,
+			apply: async () => (count.apply++, (phase = "applying"), {}) as never,
+			status: async () => (phase && { phase }) as never,
 			confirm: async () => void (failure = failure?.version === "1.0.0" ? null : failure),
 			failure: async () => failure,
 			dismissFailure: async () => void (failure = null),
@@ -52,7 +54,7 @@ function fake({ everyMs = 0, helperGoneMs = 60_000 } = {}) {
 		expect(count.download).toBe(before + 1);
 		return current;
 	};
-	return { installer, events, count, downloading, offer: (v: string | null) => (offered = v), fails: (f: UpdateFailure) => (failure = f), now: () => current };
+	return { installer, events, count, downloading, offer: (v: string | null) => (offered = v), fails: (f: UpdateFailure) => ((failure = f), (phase = "failed")), now: () => current };
 }
 
 describe("one install for the whole app", () => {
@@ -226,6 +228,26 @@ describe("one install for the whole app", () => {
 		await again;
 		expect(f.count).toMatchObject({ apply: 2, quit: 1 });
 	});
+
+	for (const said of ["shown", "dismissed"]) {
+		test(`…its failure ${said}, and canceling while that's looked up starts nothing`, async () => {
+			const f = fake();
+			const done = f.installer.install();
+			(await f.downloading()).finish();
+			await done;
+			f.fails({ version: "2.0.0", code: "quit_timeout", message: "timed out", date: "2026-12-23T00:00:00.000Z" });
+			if (said === "dismissed") await f.installer.dismissFailure();
+			const stop = new AbortController();
+			const canceled = f.installer.install({ signal: stop.signal });
+			stop.abort();
+			await expect(canceled).rejects.toMatchObject({ code: "aborted" });
+			expect(f.count).toMatchObject({ download: 1, quit: 0 });
+			const again = f.installer.install();
+			(await f.downloading()).finish();
+			await again;
+			expect(f.count).toMatchObject({ download: 2, apply: 2, quit: 0 });
+		});
+	}
 
 	test("a version that runs well for want of a previous one: the windows that show the failure are told", async () => {
 		const f = fake();

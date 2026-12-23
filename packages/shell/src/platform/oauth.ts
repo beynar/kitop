@@ -82,7 +82,7 @@ function schemeRedirect(scheme: string, path = 'oauth/callback'): string {
  *  (native/portable/redirect.hpp). */
 export function signInAnswer(url: string, redirectUri: string, state: string): Record<string, string> | null {
 	if (!state || destination(url) !== destination(redirectUri)) return null;
-	const params = new URLSearchParams(/^[^?#]*\??([^#]*)/.exec(url)![1]);
+	const params = new URLSearchParams(/^[^?#]*([^#]*)/.exec(url)![1]); // it takes one `?` off, the native side too
 	const states = params.getAll('state');
 	return states.length === 1 && states[0] === state ? Object.fromEntries(params) : null;
 }

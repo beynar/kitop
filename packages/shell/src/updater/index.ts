@@ -532,20 +532,46 @@ export function createUpdater(options: UpdaterOptions): Updater {
 		}
 	}
 
+	async function allInPlace(moves: Move[]): Promise<boolean> {
+		for (const m of moves) if (!(await exists(m.dest)) || (m.via && (await exists(m.via)))) return false;
+		return true;
+	}
+
+	/** The renames a helper that stopped had left. False: it hadn't come to them, the new files may not be whole. */
+	async function finishSwap(moves: Move[], startedAt: string): Promise<boolean> {
+		if ((await readState(`${statePath}.next`))?.updatedAt !== startedAt) return false; // the last thing it writes before them
+		try {
+			for (const m of moves) {
+				if (!m.via || !(await exists(m.via))) continue;
+				if ((await exists(m.dest)) && !(await exists(m.backup))) await rename(m.dest, m.backup);
+				await rm(m.dest, { recursive: true, force: true });
+				await rename(m.via, m.dest);
+			}
+		} catch {
+			// Said by what's in place: a file of the previous version is better than none.
+		}
+		return allInPlace(moves);
+	}
+
 	async function rollbackIfNeeded(): Promise<boolean> {
 		let state = await readState(statePath);
 		if (!state) return false;
-		// The machine stopped once the new version was in place, right before the helper could say so: this is it.
-		if (state.phase === "applying" && state.to === currentVersion) state = { ...state, phase: "applied" };
 		if (state.phase === "applying") {
-			const age = Date.now() - Date.parse(state.updatedAt);
-			if (!(age > (waitTimeoutSec + 60) * 1000)) return false; // helper may still be running
-			// Helper died mid-swap: put back anything that went missing.
-			for (const m of state.moves) {
-				if (!(await exists(m.dest)) && (await exists(m.backup))) await rename(m.backup, m.dest);
+			const { moves, to, updatedAt } = state;
+			const running = !(Date.now() - Date.parse(updatedAt) > (waitTimeoutSec + 60) * 1000); // the helper may be
+			// The machine stopped once this version was started on, before the helper could say so. With several
+			// files, some can still be the previous version's, or be missing: what the helper had left to do.
+			const ours = to === currentVersion && ((await allInPlace(moves)) || (!running && (await finishSwap(moves, updatedAt))));
+			if (!ours) {
+				if (running) return false;
+				// Helper died mid-swap: put back anything that went missing.
+				for (const m of moves) {
+					if (!(await exists(m.dest)) && (await exists(m.backup))) await rename(m.backup, m.dest);
+				}
+				await writeState(statePath, { ...state, phase: "failed", code: "helper_stopped", error: "update helper did not finish", updatedAt: new Date().toISOString() });
+				return false;
 			}
-			await writeState(statePath, { ...state, phase: "failed", code: "helper_stopped", error: "update helper did not finish", updatedAt: new Date().toISOString() });
-			return false;
+			state = { ...state, phase: "applied" };
 		}
 		if (state.phase === "failed" || state.phase === "rolled-back") {
 			await cleanupLeftovers(state.moves, false);

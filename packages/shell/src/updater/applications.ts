@@ -200,8 +200,9 @@ async function putInPlace(from: string, path: string, identifier: string, replac
 		const left = join(folder, name);
 		if (!name.startsWith(prefix) || Date.now() - (statSync(left, { throwIfNoEntry: false })?.mtimeMs ?? Infinity) <= STALE_COPY_MS) continue;
 		// A copy that was stopped. Stopped right after the swap, it can have an app that came there meanwhile.
-		const app = await bundleAt(join(left, "copy.app"), exec);
-		if (!app || app.identifier === identifier) await rm(left, { recursive: true, force: true }).catch(() => {});
+		// Its identifier alone is asked for: another app's version can be anything, and plutil's JSON takes no date.
+		const { code, out } = await exec(["/usr/libexec/PlistBuddy", "-c", "Print :CFBundleIdentifier", join(left, "copy.app/Contents/Info.plist")]);
+		if (code !== 0 || out.trim() === identifier) await rm(left, { recursive: true, force: true }).catch(() => {});
 	}
 }
 

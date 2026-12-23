@@ -139,7 +139,7 @@ for (const [name, kind] of Object.entries(kinds)) {
 			// Before its page has stayed up 5 s, which deletes the backup: hard links, to compare it after.
 			const stateThen = state();
 			const backup = `${APPS}/backup-then`;
-			expect(Bun.spawnSync(['cp', '-al', `${kind.target}.old`, backup]).exitCode).toBe(0);
+			expect(Bun.spawnSync(['cp', '-al', `${kind.target}.kitop-old`, backup]).exitCode).toBe(0);
 			expect(stateThen).toMatchObject({ phase: 'applied', from: '0.1.0', to: '0.2.0', attempts: 1 });
 			await until('0.2.0 to find itself current', () => probe().includes('check none'));
 			expect(running()).toBe(true);
@@ -156,8 +156,8 @@ for (const [name, kind] of Object.entries(kinds)) {
 
 			// A page stays up: healthy, and the backup goes.
 			await until('the update to be confirmed', () => !state());
-			expect(existsSync(`${kind.target}.old`)).toBe(false);
-			expect(existsSync(`${kind.target}.new`)).toBe(false);
+			expect(existsSync(`${kind.target}.kitop-old`)).toBe(false);
+			expect(existsSync(`${kind.target}.kitop-new`)).toBe(false);
 			expect(readFileSync(other, 'utf8')).toBe('not ours');
 			if (name === 'appimage' && !appImageEnv.APPIMAGE_EXTRACT_AND_RUN) expect(Bun.spawnSync(['sh', '-c', 'grep -c "^[^ ]* /tmp/.mount_" /proc/mounts']).stdout.toString().trim()).not.toBe('0');
 			expect(helperLog()).toContain('applied');
@@ -172,7 +172,7 @@ for (const [name, kind] of Object.entries(kinds)) {
 			await until('0.3.0 to count its first start', () => state()?.phase === 'applied' && state()?.attempts === 1);
 			await until('0.3.0 to crash', () => !running());
 			expect(digest(kind.target)).toBe(digest(kind.built('c')));
-			expect(digest(`${kind.target}.old`)).toBe(digest(kind.built('a')));
+			expect(digest(`${kind.target}.kitop-old`)).toBe(digest(kind.built('a')));
 			expect(probe()).toBe('started 0.1.0\ncheck 0.3.0\n');
 
 			// The user starts it again: that second start restores 0.1.0 and hands over to it.
@@ -182,8 +182,8 @@ for (const [name, kind] of Object.entries(kinds)) {
 			expect(running()).toBe(true);
 			expect(state()).toMatchObject({ phase: 'rolled-back', from: '0.1.0', to: '0.3.0', attempts: 2 });
 			expect(digest(kind.target)).toBe(digest(kind.built('a')));
-			expect(existsSync(`${kind.target}.old`)).toBe(false);
-			expect(existsSync(`${kind.target}.bad`)).toBe(false);
+			expect(existsSync(`${kind.target}.kitop-old`)).toBe(false);
+			expect(existsSync(`${kind.target}.kitop-bad`)).toBe(false);
 
 			// It can say what happened, at each launch until it's told that the user knows.
 			await killApp();
@@ -251,7 +251,7 @@ for (const [name, kind] of Object.entries(kinds)) {
 		test('a swap that fails: the version that comes back says so until it is told, and 0.2.0 is offered again', async () => {
 			install(kind);
 			// An old backup that can't be deleted stops the helper before it moves anything.
-			const stuck = `${kind.target}.old/stuck`;
+			const stuck = `${kind.target}.kitop-old/stuck`;
 			mkdirSync(stuck, { recursive: true });
 			writeFileSync(join(stuck, 'file'), '');
 			chmodSync(stuck, 0o555);
@@ -328,7 +328,7 @@ for (const [name, kind] of Object.entries(kinds)) {
 				await app.close();
 			}
 			expect(digest(kind.system)).toBe(before);
-			expect(existsSync(`${kind.system}.old`)).toBe(false);
+			expect(existsSync(`${kind.system}.kitop-old`)).toBe(false);
 			expect(state()).toBeNull();
 			expect(feed.hits.some((h) => h.endsWith('.tar.zst') || h.endsWith('.sdpatch'))).toBe(false);
 		});

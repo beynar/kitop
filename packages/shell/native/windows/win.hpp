@@ -406,7 +406,7 @@ void clear_site_cookies(std::function<bool(const std::string &host)> keep, std::
 /// Downloads (svc_downloads.cc).
 void downloads_attach(View *v);
 void downloads_detach(View *v);
-/// Cookie watchers of a page leaving (svc_cookies.cc).
+/// Cookie watchers of a page that's gone (svc_cookies.cc).
 void sessions_page_unloaded(int native_id);
 
 // Sessions (svc_web_sessions.cc). A named one is a WebView2 profile with a hidden web view holding it

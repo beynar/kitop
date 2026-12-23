@@ -45,6 +45,7 @@ const makeInstaller = () =>
 					download = { ...options, finish: () => resolve({ info } as Staged), fail: reject };
 				}),
 			apply: async () => (applied++, {}) as never,
+			status: async () => ({ phase: "applying" }) as never,
 			failure: async () => failure,
 			dismissFailure: async () => void (failure = null),
 		},

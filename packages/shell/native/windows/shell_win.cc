@@ -791,7 +791,6 @@ static void setup_controller(View *v, ICoreWebView2Controller *ctl) {
         BOOL redirected = FALSE;
         args->get_NavigationId(&navId);
         args->get_IsRedirected(&redirected);
-        sessions_page_unloaded(id);
         web_control_navigating(id);
         web_site_seen(url);
         if (View *nv = find_view(id)) {
@@ -857,6 +856,7 @@ static void setup_controller(View *v, ICoreWebView2Controller *ctl) {
   auto *onContent = new Cb<ICoreWebView2ContentLoadingEventHandler, ICoreWebView2 *, ICoreWebView2ContentLoadingEventArgs *>(
       IID_ICoreWebView2ContentLoadingEventHandler, [id](ICoreWebView2 *wv, ICoreWebView2ContentLoadingEventArgs *args) -> HRESULT {
         quit_page_unloaded(id); // its document is gone, and with it the guards it set
+        sessions_page_unloaded(id);
         page_unloaded(id);      // until the new one's bridge reports ready
         View *bv = find_view(id);
         if (bv) {
