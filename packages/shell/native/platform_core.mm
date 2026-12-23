@@ -379,7 +379,7 @@ NSMenu *_Nullable (^platform_dock_menu)(void) = nil;
 // The user opens a link or a document with the app: its main window comes to the front, hidden, minimized or behind
 // others, as on the other systems. NO when no page can hear of it yet: the app is starting, or that window is
 // made again.
-static BOOL show_for_what_opens(void) {
+BOOL platform_show_for_what_opens(void) {
   if (!platform_webview_page_ready()) return NO;
   if (platform_windowless()) return YES;
   BOOL there = platform_window_ids().count > 0;
@@ -391,7 +391,7 @@ static BOOL show_for_what_opens(void) {
 static void open_links(NSArray<NSString *> *urls) {
   urls = platform_links_take_expected(urls); // these come with their own window
   if (!urls.count) return;
-  show_for_what_opens();
+  platform_show_for_what_opens();
   platform_links_open(urls);
 }
 
@@ -402,7 +402,7 @@ extern "C" void webview_sd_configure_app_delegate(void *cls) {
   class_addMethod((__bridge Class)cls, @selector(application:openURLs:), imp_implementationWithBlock(^(id, NSApplication *, NSArray<NSURL *> *urls) {
                     NSMutableArray *list = [NSMutableArray array], *files = [NSMutableArray array];
                     for (NSURL *u in urls) u.isFileURL ? [files addObject:u] : [list addObject:u.absoluteString];
-                    if (files.count) platform_webview_open_files(files, show_for_what_opens()); // documents → openFiles
+                    if (files.count) platform_webview_open_files(files, platform_show_for_what_opens()); // documents → openFiles
                     open_links(list);
                   }),
                   "v@:@@");

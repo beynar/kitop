@@ -227,12 +227,15 @@ BOOL platform_webview_page_ready(void);
 void platform_webview_wait_for_page(void);
 /// Links → `openUrls` (platform_deep_link.mm). Main thread.
 void platform_links_open(NSArray<NSString *> *urls);
-/// Those a sign-in waits for go to its page, whose window comes to the front, and are done with. Returns the others.
+/// Those of a sign-in go to the page that waits for it, whose window comes to the front, or to nobody when it's over.
+/// Returns the others.
 NSArray<NSString *> *platform_links_take_expected(NSArray<NSString *> *urls);
 /// No redirect: that sign-in is over.
 void platform_links_expect(int page, NSString *state, NSString *_Nullable redirect);
 void platform_links_heard(int page, int seq);
 void platform_links_page_gone(int page);
+/// The main window in front. NO when no page can hear yet of what was opened (platform_core.mm).
+BOOL platform_show_for_what_opens(void);
 /// To the page, and to the server code: what waits for them.
 void platform_links_flush(void);
 void platform_links_tell_server(void);

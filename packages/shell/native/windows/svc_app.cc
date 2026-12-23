@@ -378,7 +378,7 @@ static void relaunched(const json &launch) {
   json all = launch.contains("argv") && launch["argv"].is_array() ? launch["argv"] : json::array(), given = json::array();
   for (size_t i = 1; i < all.size(); i++)
     if (all[i].is_string()) given.push_back(all[i]);
-  json others = links::take_expected(given, notif::bring_to_front);
+  json others = links::take_expected(given, [](int page) { page ? notif::bring_to_front(page) : show_app(); });
   if (others.empty() && !given.empty()) return;
   json argv = json::array();
   if (!all.empty()) argv.push_back(all[0]);
@@ -456,7 +456,9 @@ static bool acquire_single_instance() {
     COPYDATASTRUCT cds{kCopyDataTag, (DWORD)payload.size(), payload.data()};
     DWORD_PTR taken = 0;
     bool answered = SendMessageTimeoutW(holder, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cds), SMTO_ABORTIFHUNG, 10000, &taken) != 0;
-    if (taken || !answers) return false;
+    if (taken) return false;
+    if (!answered && !IsWindow(holder)) continue; // gone meanwhile
+    if (!answers) return false;
     if (answered) until = GetTickCount64() + kHandOver; // it may be asking the user about unsaved work
   }
   fprintf(stderr, "[shell] single instance: the running app doesn't answer, and didn't get what this launch was for\n");
@@ -753,6 +755,11 @@ void register_deep_link() {
     c->ok(json{{"scheme", scheme}, {"registered", true}});
   });
   // The links the app was started with: `openUrls` says them once, to the first page.
+  reg("deepLink", "expect", [](CallPtr c) { // a page says it through its bridge
+    if (c->str("state").empty()) return c->fail("invalid_args", "deepLink.expect: `state` is required");
+    links::expect(c->caller ? c->caller : links::kServer, c->str("state"), c->str("redirect"));
+    c->ok();
+  });
   reg("deepLink", "getInitialUrls", [](CallPtr c) {
     json urls = json::array(), files = json::array();
     if (packaged()) {

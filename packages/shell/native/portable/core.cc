@@ -146,8 +146,9 @@ struct Link {
 static std::vector<Link> g_links;
 static std::vector<json> g_untold;            // the server's thread isn't listening yet
 struct SignIn {
-  int page; // it waits for the link to `redirect` with its `state`, the key
+  int page; // it waits for the link to `redirect` with its `state`, the key. kServer: the server's code does
   std::string redirect;
+  bool over; // nobody waits for it any more. It isn't for anyone else: it has the code that signs in
 };
 static std::map<std::string, SignIn> g_expected;
 static std::set<int> g_leaving;               // another document is on its way there
@@ -179,23 +180,26 @@ void open(const json &urls) {
 json take_expected(const json &urls, const std::function<void(int page)> &show) {
   json others = json::array();
   for (auto &url : urls) {
-    int page = 0;
+    const SignIn *its = nullptr;
     for (auto &[state, waiting] : g_expected)
-      if (url.is_string() && redirect::ends_sign_in(url.get<std::string>(), waiting.redirect, state)) page = waiting.page;
-    if (page) {
-      backend_eval_in_page(page, deliver_js("openUrls", json{{"urls", json::array({url})}, {"signIn", true}}));
-      show(page);
-    } else {
+      if (url.is_string() && redirect::ends_sign_in(url.get<std::string>(), waiting.redirect, state)) its = &waiting;
+    if (!its) {
       others.push_back(url);
+      continue;
     }
+    json answer{{"urls", json::array({url})}, {"signIn", true}};
+    if (its->over) {}
+    else if (its->page == kServer) emit_raw(json{{"type", "platform"}, {"name", "openUrls"}, {"data", answer}});
+    else backend_eval_in_page(its->page, deliver_js("openUrls", answer));
+    show(its->page == kServer ? 0 : its->page);
   }
   return others;
 }
 
 /// No redirect: it's over. A page only ends its own.
-static void expect(int page, const std::string &state, const std::string &redirect) {
-  if (!redirect.empty()) g_expected[state] = {page, redirect};
-  else if (auto it = g_expected.find(state); it != g_expected.end() && it->second.page == page) g_expected.erase(it);
+void expect(int page, const std::string &state, const std::string &redirect) {
+  if (!redirect.empty()) g_expected[state] = {page, redirect, false};
+  else if (auto it = g_expected.find(state); it != g_expected.end() && it->second.page == page) it->second.over = true;
 }
 
 static void heard(int page, int seq) {
@@ -206,7 +210,8 @@ static void page_gone(int page) {
   g_leaving.erase(page);
   for (auto &l : g_links)
     if (l.page == page) l.page = 0;
-  for (auto it = g_expected.begin(); it != g_expected.end();) it = it->second.page == page ? g_expected.erase(it) : std::next(it);
+  for (auto &[state, waiting] : g_expected)
+    if (waiting.page == page) waiting.page = 0, waiting.over = true;
 }
 
 void page_leaving(int page) { g_leaving.insert(page); }

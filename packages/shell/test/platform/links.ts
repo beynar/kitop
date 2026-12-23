@@ -159,11 +159,33 @@ export default async (t: Harness) => {
   await js(second, "1");
   await open(`${callback}&n=2`);
   t.check("a page can't end another one's", await has(`${callback}&n=2`, second), await got(second));
+  /** A link of the sign-in that nobody is told of. One that comes after it says that it had time to. */
+  const dropped = async (n: number) => {
+    const before = launches().length;
+    await open(`${callback}&n=${n}`);
+    await open(`harness-test://after-${n}`);
+    return await has(`harness-test://after-${n}`) && launches().length === before + (linux ? 1 : 0) && !JSON.stringify([await got(), await got(second), told(), launches()]).includes(`&n=${n}`);
+  };
   await js(second, `__shell.expect(${JSON.stringify(state)}); 1`);
+  await js(second, "1");
+  t.check("it's over: nobody gets a link that comes late", await dropped(3), { page: await got(), second: await got(second), told: told() });
+  await js(second, `__shell.expect(${JSON.stringify(state)}, "harness-test://callback"); 1`);
+  await fresh(() => t.call("webview", "reload", { windowId: second }), second);
+  t.check("…nor when the page that waited for it is gone", await dropped(4), { page: await got(), second: await got(second), told: told() });
   await t.call("window", "hide", { windowId: main });
-  await open(`${callback}&n=3`);
-  t.check("it's over: a link like any other", await has(`${callback}&n=3`), await got());
-  t.check("a link brings a hidden window back", await until(visible));
+  await open("harness-test://hidden");
+  t.check("a link brings a hidden window back", await until(visible) && await has("harness-test://hidden"), await got());
+
+  // -- a sign-in that server code started
+  const server = `harness-test://server?code=secret&state=${state}-2`, before = launches().length;
+  await t.call("deepLink", "expect", { state: `${state}-2`, redirect: "harness-test://server" });
+  await t.call("window", "hide", { windowId: main });
+  await open(server);
+  const last = await until(() => told().includes(server)) && t.events.get("openUrls")!.at(-1)!;
+  t.check("the link of a sign-in that server code started: only it, and the main window comes back", last && last.signIn === true && await until(visible) && ![...(await got())!, ...(await got(second))!].includes(server) && launches().length === before, { last, page: await got(), launches: launches() });
+  await t.call("deepLink", "expect", { state: `${state}-2` });
+  await open(`${server}&n=2`, "harness-test://after-server");
+  t.check("…and nobody once it's over", await has("harness-test://after-server") && !JSON.stringify([await got(), told()]).includes(`${server}&n=2`), { page: await got(), told: told() });
 
   // -- the main window goes: the next one is the main one
   await js(main, "sessionStorage.deaf = 1; 1");

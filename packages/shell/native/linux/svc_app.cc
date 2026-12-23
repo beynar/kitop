@@ -117,12 +117,16 @@ void set_launch_args(const json &args, const std::string &cwd) {
   for (const auto &f : g_opened_files) g_pending_files.push_back(f);
 }
 
+/// Launched again, by the user or for a link: the main window in front, hidden, minimized or behind others.
+/// While the app starts, its launch shows it.
+static void show_main() {
+  if (int w = primary_window(); w && g_page_ready && !g_windowless) sd::notif::bring_to_front(w);
+}
+
 void handle_open_args(const json &args, const std::string &cwd) {
   json urls = json::array(), files = json::array();
   split_args(args, cwd, urls, files);
-  // Launched again, by the user or for a link: the main window in front, hidden, minimized or behind others.
-  // While the app starts, its launch shows it.
-  if (int w = primary_window(); w && g_page_ready && !g_windowless) sd::notif::bring_to_front(w);
+  show_main();
   links::open(urls);
   for (const auto &f : files) g_opened_files.push_back(f);
   if (!g_page_ready) {
@@ -161,7 +165,7 @@ static bool closing();
 static void relaunched(const Launch &launch) {
   json args = json::array(); // argv[0] is the executable; the rest may be URLs (scheme handler) or documents
   for (size_t i = 1; i < launch.argv.size(); i++) args.push_back(launch.argv[i]);
-  json others = links::take_expected(args, sd::notif::bring_to_front);
+  json others = links::take_expected(args, [](int page) { page ? sd::notif::bring_to_front(page) : show_main(); });
   if (others.size() || args.empty()) {
     json argv = json::array();
     if (launch.argv.size()) argv.push_back(launch.argv[0]);
@@ -534,6 +538,11 @@ void register_app() {
   };
   reg("app", "getOpenedFiles", opened);
   reg("webview", "getOpenedFiles", opened);
+  reg("deepLink", "expect", [](CallPtr c) { // a page says it through its bridge
+    if (c->str("state").empty()) return c->fail("invalid_args", "deepLink.expect: `state` is required");
+    links::expect(c->caller ? c->caller : links::kServer, c->str("state"), c->str("redirect"));
+    c->ok();
+  });
   reg("deepLink", "getInitialUrls", [](CallPtr c) { c->ok(g_initial_urls); });
   reg_many("deepLink", {"register", "registerScheme"}, register_scheme);
   // Whether this app opens the scheme's URLs. Not an error in `vite dev`: it doesn't.

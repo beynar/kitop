@@ -986,8 +986,8 @@ export const power = new PowerNamespace();
 class DeepLinkNamespace extends PlatformNamespace {
 	#urls = $state<string[]>([]);
 	/** URLs delivered by the OS, most recent last. */
-	get urls() { linksRead(); return this.#urls; }
-	set urls(urls: string[]) { this.#urls = urls; setLinkHistory(urls); }
+	get urls() { if (this.#unsub) linksRead(); return this.#urls; } // disposed, it doesn't have those that came since
+	set urls(urls: string[]) { this.#urls = urls; if (this.#unsub) setLinkHistory(urls); }
 	get last() { return this.urls[this.urls.length - 1] ?? null; }
 	/** Whether this app opens each scheme it asked about (isDefault, register); read again when the
 	 *  app comes back, since the user or another app can take a scheme over. */

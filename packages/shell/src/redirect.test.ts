@@ -29,8 +29,12 @@ const cases: [url: string, redirect: string, state: string, its: boolean][] = [
   [`app:/caf%C3%A9?state=${state}`, "app:/caf%C3%A9", state, true],
   ["app:/cb?state=a%20b%2Bc", "app:/cb", "a b+c", true],
   ["app:/cb?state=a+b", "app:/cb", "a b", true],
-  [`app:/cb?state=other&state=${state}`, "app:/cb", state, true],
+  // Two answers in one, or another way to write the redirect: not what was asked for.
+  [`app:/cb?state=other&state=${state}`, "app:/cb", state, false],
   [`app:/cb?state=${state}&state=other`, "app:/cb", state, false],
+  [`app:/cb?state=${state}&state=${state}`, "app:/cb", state, false],
+  [`app:/x/../cb?state=${state}`, "app:/cb", state, false],
+  [`app:/café?state=${state}`, "app:/caf%C3%A9", state, false],
   // Another link of the app that has the state somewhere in it, or another sign-in's.
   [`app:/note?back=${state}`, "app:/cb", state, false],
   [`app:/cb/more?state=${state}`, "app:/cb", state, false],

@@ -22,32 +22,38 @@ static NSMutableArray<SDLink *> *g_links;
 static NSMutableArray<NSArray<NSString *> *> *g_untold; // the server's thread isn't listening yet
 static NSArray<NSString *> *g_initial_urls;
 struct SignIn {
-  int page; // it waits for the link to `redirect` with its `state`, the key
+  int page; // it waits for the link to `redirect` with its `state`, the key. kServer: the server's code does
   std::string redirect;
+  bool over; // nobody waits for it any more. It isn't for anyone else: it has the code that signs in
 };
+static const int kServer = -1;
 static std::map<std::string, SignIn> g_expected;
 static BOOL g_started = NO; // a page of the app has loaded, once
 
 NSArray<NSString *> *platform_links_take_expected(NSArray<NSString *> *urls) {
   NSMutableArray *others = [NSMutableArray array];
   for (NSString *url in urls) {
-    int page = 0;
+    const SignIn *its = nullptr;
     for (auto &[state, waiting] : g_expected)
-      if (sd::redirect::ends_sign_in(url.UTF8String, waiting.redirect, state)) page = waiting.page;
-    if (page) {
-      platform_deliver(page, @"openUrls", @{@"urls" : @[ url ], @"signIn" : @YES});
-      platform_bring_to_front(page);
-    } else {
+      if (sd::redirect::ends_sign_in(url.UTF8String, waiting.redirect, state)) its = &waiting;
+    if (!its) {
       [others addObject:url];
+      continue;
     }
+    int page = its->page == kServer ? 0 : its->page;
+    NSDictionary *answer = @{@"urls" : @[ url ], @"signIn" : @YES};
+    if (its->over) {}
+    else if (page) platform_deliver(page, @"openUrls", answer);
+    else shell_emit(@{@"type" : @"platform", @"name" : @"openUrls", @"data" : answer});
+    page ? platform_bring_to_front(page) : (void)platform_show_for_what_opens();
   }
   return others;
 }
 
 void platform_links_expect(int page, NSString *state, NSString *redirect) {
   std::string key = state.UTF8String;
-  if (redirect.length) g_expected[key] = {page, redirect.UTF8String};
-  else if (auto it = g_expected.find(key); it != g_expected.end() && it->second.page == page) g_expected.erase(it); // a page only ends its own
+  if (redirect.length) g_expected[key] = {page, redirect.UTF8String, false};
+  else if (auto it = g_expected.find(key); it != g_expected.end() && it->second.page == page) it->second.over = true; // a page only ends its own
 }
 
 void platform_links_open(NSArray<NSString *> *urls) {
@@ -92,7 +98,8 @@ void platform_links_heard(int page, int seq) {
 void platform_links_page_gone(int page) {
   for (SDLink *link in g_links)
     if (link.page == page) link.page = 0;
-  for (auto it = g_expected.begin(); it != g_expected.end();) it = it->second.page == page ? g_expected.erase(it) : std::next(it);
+  for (auto &[state, waiting] : g_expected)
+    if (waiting.page == page) waiting.page = 0, waiting.over = true;
 }
 
 static void on_main(dispatch_block_t block) {
@@ -155,6 +162,12 @@ static void register_scheme(PlatformCall *call) {
 
 void platform_register_deep_link(void) {
   platform_register_many(@"deepLink", @[ @"register", @"registerScheme" ], ^(PlatformCall *call) { register_scheme(call); });
+  platform_register(@"deepLink", @"expect", ^(PlatformCall *call) { // a page says it through its bridge
+    NSString *state = [call string:@"state"];
+    if (!state.length) return [call fail:@"invalid_args" message:@"deepLink.expect: `state` is required"];
+    platform_links_expect(call.callerWindow ?: kServer, state, [call string:@"redirect"]);
+    [call ok:nil];
+  });
   platform_register(@"deepLink", @"getInitialUrls", ^(PlatformCall *call) { [call ok:g_initial_urls ?: @[]]; });
   // Whether this app opens the scheme's URLs. Not an error from `bun` (`vite dev`): it doesn't.
   platform_register(@"deepLink", @"isDefault", ^(PlatformCall *call) {

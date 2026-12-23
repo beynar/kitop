@@ -47,15 +47,16 @@ inline bool ends_sign_in(const std::string &url, const std::string &redirect, co
   std::string s = url.substr(0, url.find('#'));
   size_t q = s.find('?');
   if (q == std::string::npos) return false;
-  std::string last; // of several, the last one, as the page does
+  std::string its;
+  int states = 0; // one, or it isn't what was asked for
   for (size_t at = q + 1; at <= s.size();) {
     size_t end = std::min(s.find('&', at), s.size());
     std::string pair = s.substr(at, end - at);
     size_t eq = pair.find('=');
-    if (decoded(pair.substr(0, eq)) == "state") last = eq == std::string::npos ? "" : decoded(pair.substr(eq + 1));
+    if (decoded(pair.substr(0, eq)) == "state") states++, its = eq == std::string::npos ? "" : decoded(pair.substr(eq + 1));
     at = end + 1;
   }
-  return last == state;
+  return states == 1 && its == state;
 }
 
 } // namespace sd::redirect

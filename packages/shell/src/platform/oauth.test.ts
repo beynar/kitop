@@ -158,6 +158,25 @@ test("one of the app's schemes: the native side is told the redirect URI as the 
   }
 });
 
+test("…from server code, which has no page's bridge: as any call to it, whatever `platform.allow` says", async () => {
+  const transport = mockPlatform(), native = () => transport.requests.filter((r) => r.op === "expect").map((r) => r.args);
+  const pending = authorize({ url: `${P()}/authorize`, redirect: { scheme: "com.example.app" } });
+  const state = (await opened(transport))!.searchParams.get("state")!, redirect = "com.example.app:/oauth/callback";
+  expect(transport.requests.map((r) => `${r.service}.${r.op}`)).toEqual(["deepLink.expect", "shell.openExternal"]);
+  deliverPlatformEvent("openUrls", { urls: [`${redirect}?code=1&state=${state}`], signIn: true });
+  expect((await pending).code).toBe("1");
+  expect(native()).toEqual([{ state, redirect }, { state }]);
+});
+
+test("a scheme's path is only a path", async () => {
+  const transport = mockPlatform();
+  for (const path of ["cb?kind=signup", "cb#x"]) {
+    const error = await authorize({ url: `${P()}/authorize`, redirect: { scheme: "com.example.app", path } }).catch((e) => e);
+    expect(error).toMatchObject({ name: "OAuthError", code: "invalid_request" });
+  }
+  expect(transport.requests).toEqual([]);
+});
+
 test("server: a callback before the wait is kept; an aborted wait leaves the sign-in open; limits", async () => {
   const state = () => crypto.randomUUID().replace(/-/g, "") + "abcdefgh";
   // Early callback, single read.

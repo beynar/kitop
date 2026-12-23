@@ -43,9 +43,9 @@ A scheme redirect uses these fields:
 | `redirect` field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `scheme` | `string` | Required | App URL scheme declared in `schemes`; normalized to lowercase. |
-| `path` | `string` | `'oauth/callback'` | Callback path, with leading slashes normalized. |
+| `path` | `string` | `'oauth/callback'` | Callback path, with leading slashes normalized. No query and no fragment. |
 
-For example, `{ scheme: 'com.example.app', path: 'oauth' }` produces `com.example.app:/oauth`. Only a matching redirect URI with the current state completes the flow, and that link goes to no `openUrls` listener. Other links reach [`host.deepLink`](/host/app/deep-link) as usual. Scheme redirects require the built app's OS registration and do not work in `vite dev`. See the [setup guide](/features/oauth#where-the-browser-comes-back).
+For example, `{ scheme: 'com.example.app', path: 'oauth' }` produces `com.example.app:/oauth`. Only a matching redirect URI with the current state completes the flow, and that link goes to no `openUrls` listener. Other links reach [`host.deepLink`](/host/app/deep-link) as usual. Scheme redirects require the built app's OS registration and do not work in `vite dev`. On Linux and Windows, they also need [`singleInstance`](/reference/config), on by default: without it, the link starts another copy of the app, which doesn't know of the sign-in. See the [setup guide](/features/oauth#where-the-browser-comes-back).
 
 `AuthorizeResult` contains:
 
@@ -100,7 +100,7 @@ Constructs the error class exposed as `host.oauth.OAuthError`. This constructor 
 | Provider error, such as `access_denied` | `authorize`, `exchange` | Provider returned `error`; its `error_description` becomes the message when present. |
 | `aborted` | `authorize` | Caller canceled through `signal`. |
 | `timeout` | `authorize` | Sign-in exceeded its deadline or the server's wait expired. |
-| `invalid_request` | `authorize` | Redirect scheme is not syntactically valid. |
+| `invalid_request` | `authorize` | Redirect scheme is not syntactically valid, or its `path` has a query or a fragment. |
 | `state_mismatch` | `authorize` | Callback state does not match. Callbacks with an unrelated state normally do not complete a pending flow. |
 | `issuer_mismatch` | `authorize` | Callback `iss` differs from `issuer`, or is missing when required. |
 | `no_code` | `authorize` | Callback contains neither a provider error nor a nonempty code. |

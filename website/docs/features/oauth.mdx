@@ -81,7 +81,7 @@ A callback with another `iss`, or without one, is refused. For a provider that d
 A sign-in that doesn't complete rejects with an `OAuthError`, whose `code` is one of:
 - the provider's error, such as `access_denied` when the user refuses;
 - `state_mismatch`;
-- `invalid_request` (the redirect scheme isn't valid);
+- `invalid_request` (the redirect's scheme or path isn't valid);
 - `no_code` (the callback carries neither an error nor a code);
 - `issuer_mismatch`;
 - `timeout`;

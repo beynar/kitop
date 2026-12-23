@@ -2,7 +2,7 @@
 // from its .dmg, or run by macOS at an App Translocation address, stands on a read-only disk: it can
 // never be replaced. At launch it goes to Applications instead, and opens again from there.
 import { dlopen, FFIType, ptr, read } from "bun:ffi";
-import { accessSync, closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rename, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -238,27 +238,29 @@ export async function moveToApplications(app: MovingApp, seams: MoveSeams = {}):
 
 		/** `again`: a process of its own. Otherwise the one that's there comes forward. */
 		const reopen = async (path: string, again: boolean) => {
-			const open = (links: string[]) => [seams.open ?? "/usr/bin/open", ...(again ? ["-n"] : []), ...(links.length ? ["-a"] : []), path, ...links, ...(again && app.args.length ? ["--args", ...app.args] : [])];
-			// Once this process is gone: they share their data, and maybe a single-instance lock.
-			const onceGone = (relaunchCommand: string[]) =>
-				createUpdater({ manifestUrl: app.update.manifestUrl, publicKey: app.update.publicKey, currentVersion: app.version, appName: app.identifier, installPath: path, relaunchCommand })
-					.restart({ waitForPid: seams.waitForPid, quit: false });
-			const folder = await mkdtemp(join(tmpdir(), "kitop-open-"));
+			const folder = await mkdtemp(join(tmpdir(), "kitop-open-")); // this account's only
+			const script = join(folder, "open.sh");
+			const opens = (links: string[]) => {
+				const command = [seams.open ?? "/usr/bin/open", ...(again ? ["-n"] : []), ...(links.length ? ["-a"] : []), path, ...links, ...(again && app.args.length ? ["--args", ...app.args] : [])];
+				writeFileSync(`${script}.new`, `rm -rf ${shQuote(folder)}\nexec ${command.map(shQuote).join(" ")}\n`);
+				renameSync(`${script}.new`, script);
+			};
 			try {
-				const plain = join(folder, "open.sh");
-				writeFileSync(plain, `rm -rf ${shQuote(folder)}\nexec ${open([]).map(shQuote).join(" ")}\n`);
-				await onceGone(["/bin/sh", plain]);
+				opens([]);
+				// Once this process is gone: they share their data, and maybe a single-instance lock.
+				await createUpdater({ manifestUrl: app.update.manifestUrl, publicKey: app.update.publicKey, currentVersion: app.version, appName: app.identifier, installPath: path, relaunchCommand: ["/bin/sh", script] })
+					.restart({ waitForPid: seams.waitForPid, quit: false });
 			} catch (error) {
 				await rm(folder, { recursive: true, force: true });
 				throw error;
 			}
 			// It leaves for sure, so the links are for the other one. Taken before, they'd be lost if it stayed.
 			const links = app.opened?.() ?? [];
-			if (links.length) {
-				await onceGone(open(links)).then(
-					() => rm(folder, { recursive: true, force: true }), // and the plain one opens nothing
-					(error) => console.error(`[shell] ${path} opens without ${links.join(" ")}: ${messageOf(error)}`),
-				);
+			try {
+				if (links.length) opens(links);
+			} catch (error) {
+				// Not which ones: one can have the code of a sign-in.
+				console.error(`[shell] ${path} opens without the ${links.length} link(s) this app was opened with: ${messageOf(error)}`);
 			}
 			if (seams.quit) seams.quit();
 			else process.exit(0);

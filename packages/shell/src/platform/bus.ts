@@ -306,6 +306,7 @@ function receiveLinks({ urls: all, seq, signIn }: Links & { signIn?: boolean }) 
 	watchPageCache();
 	S.links.waiting.push(links);
 	S.links.past.push(links);
+	// Those that came together go together: they're heard together too.
 	while (S.links.past.length > 1 && linkHistory().length > 100) S.links.past.shift();
 	tellHistory();
 	for (const cb of anyListeners) isolated(() => cb(LINKS, { urls: [...urls] }));
@@ -337,12 +338,13 @@ function watchPageCache() {
 		S.links.past = S.links.past.filter(({ seq }) => seq === undefined);
 		tellHistory();
 	});
-	addEventListener('pageshow', ({ persisted }) => {
-		if (persisted) for (const claim of S.links.claims) claim.announce();
+	addEventListener('pageshow', (event) => {
+		// Typed as an Event where an app's server is compiled: Bun's types come first there.
+		if ((event as PageTransitionEvent).persisted) for (const claim of S.links.claims) claim.announce();
 	});
 }
 
-/** The links this page received, the 100 most recent, for `host.deepLink`: now, and each time they change. */
+/** The links this page received, the most recent, for `host.deepLink`: now, and each time they change. */
 export function observeLinks(cb: (history: string[]) => void): () => void {
 	S.links.observers.add(cb);
 	cb(linkHistory());
@@ -363,14 +365,22 @@ export function linksRead() {
 /** The link that ends a sign-in is for the page that started it, in whatever window, and for no listener:
  *  the one to `redirect` with its `state`. `take` says that it took it. */
 export function claimLink(state: string, redirect: string, take: (url: string) => boolean): () => void {
-	const claim: LinkClaim = { take, announce: () => nativeLinks()?.expect?.(state, redirect) };
+	const claim: LinkClaim = { take, announce: () => expectLink(state, redirect) };
 	watchPageCache();
 	S.links.claims.add(claim);
 	claim.announce();
 	return () => {
 		S.links.claims.delete(claim);
-		nativeLinks()?.expect?.(state);
+		expectLink(state);
 	};
+}
+
+/** Says it to the native side: a page through its bridge, server code as any call. `platform.allow` is about what
+ *  the app calls, not this. No `redirect`: it's over. */
+function expectLink(state: string, redirect?: string) {
+	const page = nativeLinks();
+	if (page) page.expect?.(state, redirect);
+	else isolated(() => S.backend?.platformCall(JSON.stringify({ id: S.nextCallId++, service: 'deepLink', op: 'expect', args: { state, redirect } })));
 }
 
 function subscribe<T>(event: string, cb: (data: T) => void): () => void {

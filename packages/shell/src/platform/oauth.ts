@@ -74,25 +74,24 @@ function bringBack() {
 /** `scheme:/path` (RFC 8252 §7.1), the scheme lowercase, the path encoded: as the browser gives it back. */
 function schemeRedirect(scheme: string, path = 'oauth/callback'): string {
 	if (!/^[a-z][a-z0-9+.-]*$/i.test(scheme)) throw new OAuthError('invalid_request', `"${scheme}" isn't a URL scheme`);
+	if (/[?#]/.test(path)) throw new OAuthError('invalid_request', `"${path}" is more than a path: the provider's answer comes in the query`);
 	return new URL(`${scheme.toLowerCase()}:/${path.replace(/^\/+/, '')}`).href;
 }
 
 /** What the link that ends a sign-in says, null for any other link. The native side picks it out in the same way
  *  (native/portable/redirect.hpp). */
 export function signInAnswer(url: string, redirectUri: string, state: string): Record<string, string> | null {
-	if (!sameRedirect(url, redirectUri)) return null;
-	const params = Object.fromEntries(new URL(url).searchParams);
-	return params.state === state ? params : null;
+	if (!state || destination(url) !== destination(redirectUri)) return null;
+	const params = new URLSearchParams(/^[^?#]*\??([^#]*)/.exec(url)![1]);
+	const states = params.getAll('state');
+	return states.length === 1 && states[0] === state ? Object.fromEntries(params) : null;
 }
 
-/** The same redirect URI, the scheme compared without case (`com.Example.App:/x` is `com.example.app:/x`). */
-function sameRedirect(url: string, redirectUri: string): boolean {
-	try {
-		const a = new URL(url), b = new URL(redirectUri);
-		return a.protocol.toLowerCase() === b.protocol.toLowerCase() && a.host === b.host && a.pathname.replace(/^\/+/, '/') === b.pathname.replace(/^\/+/, '/');
-	} catch {
-		return false;
-	}
+/** Where a link goes, as it's written: the scheme without case (`com.Example.App:/x` is `com.example.app:/x`), one
+ *  slash before the path, however many there were. */
+function destination(url: string): string {
+	const [, scheme = '', authority = '', path = ''] = /^([^:?#]*):(?:\/\/([^/?#]*))?([^?#]*)/.exec(url) ?? [];
+	return JSON.stringify([scheme.replace(/[A-Z]/g, (c) => c.toLowerCase()), authority, path.replace(/^\/+/, '/')]);
 }
 
 /** Sign in with a provider in the system browser; resolves to the authorization code. */
