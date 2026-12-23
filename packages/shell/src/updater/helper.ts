@@ -12,6 +12,9 @@
  */
 import type { Move } from "./state.ts";
 
+/** How long the helper waits for the app to exit, by default. */
+export const HELPER_WAIT_SEC = 120;
+
 export interface HelperPlan {
 	waitPid: number;
 	waitTimeoutSec: number;

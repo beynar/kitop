@@ -3,7 +3,7 @@
 // asked for its version. Both for the app folder and the AppImage. Run as a normal user.
 import { afterEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { launch } from 'kitop/test';
@@ -38,14 +38,24 @@ function digest(path: string): string {
 
 async function until(what: string, fn: () => unknown, timeoutMs = 60_000) {
 	const end = Date.now() + timeoutMs;
-	while (!fn()) {
+	while (!(await fn())) {
 		if (Date.now() > end) throw new Error(`timed out waiting for ${what}\nprobe: ${probe()}\nstate: ${JSON.stringify(state())}\nhelper: ${helperLog()}`);
 		await Bun.sleep(100);
 	}
 }
 
-/** The static host: the directory a release was published to. */
-function serve(dir: string) {
+/** `file` in forty pieces, over two seconds or so. */
+async function* slowly(file: string) {
+	const bytes = await Bun.file(file).bytes();
+	const size = Math.ceil(bytes.length / 40);
+	for (let at = 0; at < bytes.length; at += size) {
+		yield bytes.subarray(at, at + size);
+		await Bun.sleep(50);
+	}
+}
+
+/** The static host: the directory a release was published to. `slow`: its archives take a while. `without`: what it lost. */
+function serve(dir: string, { slow = false, without }: { slow?: boolean; without?: RegExp } = {}) {
 	const hits: string[] = [];
 	const server = Bun.serve({
 		hostname: '127.0.0.1',
@@ -53,6 +63,8 @@ function serve(dir: string) {
 		fetch(req) {
 			const path = decodeURIComponent(new URL(req.url).pathname);
 			hits.push(path);
+			if (without?.test(path)) return new Response('gone', { status: 404 });
+			if (slow && path.endsWith('.tar.zst')) return new Response(slowly(join(W, dir, path)) as never);
 			return new Response(Bun.file(join(W, dir, path)));
 		}
 	});
@@ -89,14 +101,28 @@ function install(kind: (typeof kinds)[keyof typeof kinds]) {
 	cpSync(kind.built('a'), kind.target, { recursive: true, verbatimSymlinks: true });
 }
 
+// pkill returns before the process is gone. Until it is, its single-instance lock sends the next launch away.
+async function killApp() {
+	Bun.spawnSync(['pkill', '-9', '-x', 'svelte-notes']);
+	for (let i = 0; i < 200 && running(); i++) await Bun.sleep(25);
+}
+
 let feed: ReturnType<typeof serve> | undefined;
 afterEach(async () => {
 	feed?.stop();
 	feed = undefined;
-	// pkill returns before the process is gone. Until it is, its single-instance lock sends the next launch away.
-	Bun.spawnSync(['pkill', '-9', '-x', 'svelte-notes']);
-	for (let i = 0; i < 200 && running(); i++) await Bun.sleep(25);
+	await killApp();
 });
+
+/** In a page: installs, and keeps what it's told. The page goes with the app, so nothing waits for its end. */
+const startInstall = `(async () => {
+	const update = await host.update.check();
+	globalThis.stop = new AbortController();
+	globalThis.told = [];
+	globalThis.ended = undefined;
+	update.downloadAndInstall({ signal: stop.signal, onProgress: (p) => told.push(p) }).then(() => (ended = 'installed'), (e) => (ended = e.code));
+	return update.version;
+})()`;
 
 for (const [name, kind] of Object.entries(kinds)) {
 	describe.skipIf(name === 'appimage' && !hasAppImage)(name, () => {
@@ -158,6 +184,130 @@ for (const [name, kind] of Object.entries(kinds)) {
 			expect(digest(kind.target)).toBe(digest(kind.built('a')));
 			expect(existsSync(`${kind.target}.old`)).toBe(false);
 			expect(existsSync(`${kind.target}.bad`)).toBe(false);
+
+			// It can say what happened, at each launch until it's told that the user knows.
+			await killApp();
+			for (const failure of [{ version: '0.3.0', code: 'rolled_back', message: expect.stringContaining('restored 0.1.0') }, null]) {
+				const app = await launch({ app: kind.target, env: appImageEnv });
+				try {
+					const status = await app.eval<{ progress: unknown; failure: unknown }>('host.update.status()');
+					expect(status.progress).toBeNull();
+					failure ? expect(status.failure).toMatchObject(failure) : expect(status.failure).toBeNull();
+					expect(await app.eval('host.update.check()')).toBeNull();
+					if (failure) await app.eval('host.update.dismissFailure()');
+				} finally {
+					await app.close();
+				}
+			}
+			expect(state()).toMatchObject({ phase: 'rolled-back', to: '0.3.0' });
+		});
+
+		test('from a page: every window sees how far it is, a page that reloads stops nothing, and a cancel does', async () => {
+			install(kind);
+			// The folder's patch is gone from the host: the full archive takes over.
+			feed = serve('feed-b', { slow: true, without: /\.sdpatch$/ });
+			const app = await launch({ app: kind.target, env: appImageEnv });
+			try {
+				const { windowId } = await app.platform<{ windowId: number }>('window', 'create', { path: '/about', label: 'other', width: 400, height: 300 });
+				const inOther = <T>(code: string) => app.platform<T>('webview', 'executeJavaScript', { windowId, code });
+				await until('the other window', () => inOther(`document.documentElement.hasAttribute('data-desktop-hydrated')`).catch(() => false));
+				await inOther(`host.update.progress; globalThis.seen = []; host.update.onProgress((p, error) => seen.push(p ?? error.code)); 0`);
+
+				const started = Date.now();
+				expect(await app.eval<string>(startInstall)).toBe('0.2.0');
+				await until('the other window to follow', () => inOther<boolean>('host.update.progress?.fraction > 0.3'));
+				const size = JSON.parse(readFileSync(`${W}/feed-b/update.json`, 'utf8')).artifacts[feed.hits.find((h) => kind.archive.test(h))!.includes('appimage') ? `appimage-${process.arch}` : `linux-${process.arch}`].size;
+				expect(await inOther('({ ...host.update.progress })')).toMatchObject({ version: '0.2.0', phase: 'downloading', total: size, patch: false });
+				await app.eval('stop.abort()');
+				await until('it to be canceled', () => app.eval<boolean>('ended === "aborted"'));
+				const told = await app.eval<{ phase: string; received: number; fraction: number; patch: boolean }[]>('told');
+				if (name === 'folder') expect(told[0]).toMatchObject({ phase: 'downloading', received: 0, patch: true });
+				const archive = told.filter((p) => !p.patch);
+				expect(archive[0]).toMatchObject({ phase: 'downloading', received: 0, fraction: 0 });
+				expect(archive.at(-1)!.fraction).toBeWithin(0.3, 1);
+				expect(told.length).toBeLessThan((Date.now() - started) / 100 + 4); // ten a second at most
+				await until('the other window to hear it', () => inOther<boolean>('seen.at(-1) === "aborted"'));
+				expect(await inOther<unknown>('[host.update.progress, host.update.installError]')).toEqual([null, null]);
+				expect(readdirSync(join(dataDir, 'staging', '0.2.0'))).toEqual([]);
+
+				// Again, and the page that started it reloads.
+				expect(await app.eval<string>(startInstall)).toBe('0.2.0');
+				await until('the download to move', () => inOther<boolean>('host.update.progress?.fraction > 0.1'));
+				await app.eval('setTimeout(() => location.reload(), 0), 0');
+				await until('the page to be new', () => app.eval<boolean>(`typeof told === 'undefined' && document.documentElement.hasAttribute('data-desktop-hydrated')`).catch(() => false));
+				await until('the new page to follow', () => app.eval<boolean>(`host.update.progress?.phase === 'downloading'`));
+				// Any window can cancel it: a call that joins it, and its signal.
+				await inOther(startInstall);
+				await inOther('stop.abort(), 0');
+				await until('both to know', async () => (await inOther<string>('ended')) === 'aborted' && (await app.eval<boolean>('host.update.progress === null')));
+				expect(running()).toBe(true);
+				expect(state()).toBeNull();
+				expect(digest(kind.target)).toBe(digest(kind.built('a')));
+			} finally {
+				await app.close();
+			}
+		});
+
+		test('a swap that fails: the version that comes back says so until it is told, and 0.2.0 is offered again', async () => {
+			install(kind);
+			// An old backup that can't be deleted stops the helper before it moves anything.
+			const stuck = `${kind.target}.old/stuck`;
+			mkdirSync(stuck, { recursive: true });
+			writeFileSync(join(stuck, 'file'), '');
+			chmodSync(stuck, 0o555);
+			feed = serve('feed-b');
+			let app = await launch({ app: kind.target, env: appImageEnv });
+			try {
+				await app.eval(startInstall);
+				await until('the helper to fail', () => existsSync(join(dataDir, 'helper.log')) && helperLog().includes('cannot remove the old backup'));
+				// Relaunched by the helper, it connects to this test again.
+				const failure = { version: '0.2.0', code: 'swap_failed', message: expect.stringContaining('previous version restored') };
+				// A question asked while nothing is connected gets no answer: another one, a second later.
+				await until('0.1.0 to say it failed', () => Promise.race([app.eval<boolean>('host.update.failure !== null').catch(() => false), Bun.sleep(1000)]));
+				expect(await app.eval('({ ...host.update.failure })')).toMatchObject(failure);
+				// A page has stayed up 5 s: the updater is done with it, not the user.
+				await until('the launch to be confirmed', () => !state());
+				expect((await app.eval<{ failure: unknown }>('host.update.status()')).failure).toMatchObject(failure);
+				await app.close();
+				await until('it to quit', () => !running());
+
+				app = await launch({ app: kind.target, env: appImageEnv });
+				expect((await app.eval<{ failure: unknown }>('host.update.status()')).failure).toMatchObject(failure);
+				await app.eval('host.update.dismissFailure()');
+				await app.close();
+				await until('it to quit', () => !running());
+
+				app = await launch({ app: kind.target, env: appImageEnv });
+				expect((await app.eval<{ failure: unknown }>('host.update.status()')).failure).toBeNull();
+				expect((await app.eval<{ version: string }>('host.update.check()')).version).toBe('0.2.0');
+				expect(digest(kind.target)).toBe(digest(kind.built('a')));
+			} finally {
+				chmodSync(stuck, 0o755);
+				await app.close();
+			}
+		});
+
+		test('a quit guard says no: the install waits for the app to quit, and asking again quits it', async () => {
+			install(kind);
+			feed = serve('feed-b');
+			const app = await launch({ app: kind.target, env: appImageEnv });
+			try {
+				await app.eval(`globalThis.leave = false; globalThis.asked = 0; host.app.onQuitRequested(() => (asked++, leave ? 'quit' : 'cancel')); 0`);
+				await app.eval(startInstall);
+				await until('the guard to be asked', () => app.eval<boolean>('asked === 1'));
+				expect(await app.eval<string>('ended')).toBe('installed');
+				expect(await app.eval('[...new Set(told.map((p) => p.phase))]')).toEqual(['downloading', 'verifying', 'installing']);
+				expect((await app.eval<{ progress: unknown }>('host.update.status()')).progress).toMatchObject({ version: '0.2.0', phase: 'installing', fraction: 1, patch: name === 'folder' });
+				expect(state()).toMatchObject({ phase: 'applying' });
+				const downloads = feed.hits.length;
+				await app.eval('leave = true, host.update.available.downloadAndInstall(), 0');
+				await until('0.2.0 to run', () => Promise.race([app.eval<string>('host.app.getVersion()').catch(() => ''), Bun.sleep(1000)]).then((v) => v === '0.2.0'));
+				expect(feed.hits).toHaveLength(downloads);
+				expect(await app.eval('host.update.status()')).toEqual({ progress: null, failure: null });
+				expect(digest(kind.target)).toBe(digest(kind.built('b')));
+			} finally {
+				await app.close();
+			}
 		});
 
 		test('in a directory this user cannot write to: not_writable, nothing downloaded or moved, the app still up', async () => {

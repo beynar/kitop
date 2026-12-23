@@ -2,6 +2,17 @@
 
 Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.dev/reference/versioning) says what each kind of release may change.
 
+## 0.1.6
+
+- `downloadAndInstall({ onProgress, signal })` says how far an update is, and can be canceled, from a page or from server code. The phases are `downloading`, `verifying` and `installing`. With a delta patch, `total` is the patch's size. If the patch can't be used, the download starts again with the full archive. See [Progress](https://kitop.beynar.workers.dev/host/app/update#progress).
+- `host.update.progress` follows the install in every window, wherever it was started, and `host.update.onProgress()` does it in server code. `host.update.installError` says why it stopped.
+- There is one install for the whole app. A second `downloadAndInstall()` joins the one under way. It used to start another next to it, in the same folder. A page that closes or reloads doesn't stop it.
+- `host.update.failure` says that the last update failed or was rolled back: the version, a stable code and a message. Until now the previous version came back without a word. It stays until `host.update.dismissFailure()`, or until that version or a newer one runs. `check()` offers the same versions as before. `host.update.status()` reads it in server code. See [Failed and rolled-back updates](https://kitop.beynar.workers.dev/host/app/update#failed-and-rolled-back-updates).
+- `downloadAndInstall()` from a page no longer waits on one request for the whole download. WebKit gives up on a request that gets no answer for 60 seconds, so with a slow download the call could reject while the install went on.
+- Fix an update tried again just after a failed one: 5 seconds after the page was shown, its download was deleted.
+- `check()` from a page under `vite dev` rejects with `unavailable`, as documented. It rejected with a JSON parse error.
+- `createUpdater()` from `kitop/updater`: `failure()` and `dismissFailure()`, and `onStep` in the options of `download()`. A `signal` now also stops what follows the download, and an aborted patch no longer falls back on the full archive.
+
 ## 0.1.5
 
 - A navigation that stays on the same page no longer shows its route skeleton. When only the query or the hash changes (a filter, a tab, a refresh), the page stays on screen while its `load` runs again, instead of flashing and losing its focus, its open menu and its scroll. Use `navigating` to say it's loading: see [The page you're already on](https://kitop.beynar.workers.dev/ui/skeletons#the-page-youre-already-on). A change of route or params, and another tab, show the skeleton as before.

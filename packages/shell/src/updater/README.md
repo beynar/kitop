@@ -13,7 +13,10 @@ src/updater/
   archive.ts    tar.zst / tar.gz extraction & creation (system tar + Bun zstd)
   helper.ts     generated swap helper (sh on macOS/Linux, PowerShell on Windows)
   platform.ts   platform keys, data dirs, install location
-  state.ts      state.json
+  state.ts      state.json, failure.json
+  install.ts    the app's one install, shared by its server code and its pages: progress, cancel
+  routes.ts     the same for pages, over the app's server
+  events.ts     what the app is told: progress, failures
 scripts/updater-cli.ts   keygen / sign / verify / pack / make-manifest
 ```
 
@@ -121,7 +124,11 @@ await updater.confirm();
 // 3. Whenever you want to check.
 const info = await updater.check();      // null = up to date / no artifact for this platform
 if (info) {
-  const staged = await updater.download(info, { onProgress: (p) => ui.progress(p.fraction) });
+  const staged = await updater.download(info, {
+    onProgress: (p) => ui.progress(p.fraction),
+    onStep: ({ phase, patch }) => ui.phase(phase),   // "downloading", then "verifying"
+    signal,                                          // rejects with the code "aborted"
+  });
   await updater.apply(staged, { relaunch: true });  // spawns the helper, then quits the app
 }
 ```
@@ -129,7 +136,7 @@ if (info) {
 What happens:
 
 1. **`check()`** fetches `update.json`, verifies the signature, then checks name, channel, version (`Bun.semver.order`) and `minimumVersion`. It picks the artifact for `process.platform`/`process.arch`. A version previously rolled back is not offered again.
-2. **`download()`** streams the archive to `<dataDir>/staging/<version>/` with progress and an `AbortSignal`. It verifies size and SHA-256, extracts to `payload/`, and validates the layout. A previously verified archive is reused, and older staged versions are deleted. The default `dataDir` is:
+2. **`download()`** streams the archive to `<dataDir>/staging/<version>/` with progress and an `AbortSignal`. It verifies size and SHA-256, extracts to `payload/`, and validates the layout. `onStep` tells each step as it starts, with the size of what's downloaded. A delta patch comes first when there is one, and `patch` is then true. If it can't be used, the same two steps follow for the full archive. A previously verified archive is reused, and older staged versions are deleted. The default `dataDir` is:
    - macOS: `~/Library/Application Support/<app>/updates`
    - Windows: `%LOCALAPPDATA%\<app>\updates`
    - Linux: `$XDG_DATA_HOME/<app>/updates` (default `~/.local/share`)
@@ -147,9 +154,11 @@ What happens:
 
    If any move fails, it restores what it already moved, records `failed`, and relaunches the old version. Output goes to `<dataDir>/helper.log`.
 4. **`rollbackIfNeeded()`**, at each start of the new version, increments `attempts`. When `attempts` reaches `maxAttempts` (default 2) without a `confirm()`, it restores the `.old` copies, marks the state `rolled-back`, and returns `true`. On Windows it renames the running exe aside instead of deleting it; the leftover `.bad` copy is removed on a later start. It also recovers from a helper that died mid-swap: if the state is `applying` for longer than the wait timeout plus 60 s, it restores anything missing.
-5. **`confirm()`** on the new version deletes the `.old` copies, the staging directory, the helper script, and `state.json`.
+5. **`confirm()`** on the new version deletes the `.old` copies, the staging directory, the helper script, `state.json` and `failure.json`. On the previous version, after a failed swap, it deletes the leftovers and `state.json`.
 
-`status()` returns the raw state, for example to tell the user "update 1.4.0 was rolled back".
+`failure()` returns the last update that failed or was rolled back: `{ version, code, message, date }`. `confirm()` doesn't forget it. It's in its own file, `failure.json`, so the app can show it at any time, until `dismissFailure()` or until that version or a newer one runs. A dismissed failure doesn't come back, and a rolled-back version is still skipped by `check()`.
+
+`status()` returns the raw state.
 
 ### Quitting from the Worker
 

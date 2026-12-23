@@ -5,6 +5,7 @@
  * the op is not implementable on this OS through the current backend.
  */
 import { callPlatform, onPlatform, NativeApiError, reducesMotion } from './bus';
+import { UPDATE_CHANNEL, type InstallOptions, type UpdateEvent, type UpdateProgress, type UpdateStatus } from '../updater/events.ts';
 import { webContent } from './web-content';
 export type { ContentRule, UserScript, NavigationRequest, NavigationPolicy } from './web-content';
 export { protocol, type ProtocolHandler } from './protocol';
@@ -1432,6 +1433,8 @@ export interface UpdateEndpoints {
 	installMode?: 'passive' | 'quiet' | 'basicUi';
 }
 
+export type { InstallOptions as UpdateInstallOptions, UpdateFailure, UpdateFailureCode, UpdatePhase, UpdateProgress, UpdateStatus } from '../updater/events.ts';
+
 export interface AvailableUpdate {
 	readonly currentVersion: string;
 	readonly version: string;
@@ -1440,40 +1443,73 @@ export interface AvailableUpdate {
 	readonly downloadUrl: string;
 	readonly format: string;
 	readonly mandatory: boolean;
-	/** Download, verify (ed25519 manifest + sha256), swap after quit, relaunch. */
-	downloadAndInstall(): Promise<void>;
+	/** Download, verify (ed25519 manifest + sha256), swap after quit, relaunch. One install at a time for the whole app: a second call joins it. */
+	downloadAndInstall(): Promise<void>; // on its own, so `onclick={update.downloadAndInstall}` still has the right type
+	downloadAndInstall(options?: InstallOptions): Promise<void>;
 }
 
 type UpdateInfoWire = Omit<AvailableUpdate, 'downloadAndInstall'>;
 
-/** In the Worker the shell installs an in-process implementation here. */
+/** In the Worker the shell installs an in-process implementation here (updater/install.ts). */
 interface InProcessUpdater {
 	check(): Promise<UpdateInfoWire | null>;
-	install(): Promise<void>;
+	install(options?: InstallOptions): Promise<void>;
+	status(): Promise<UpdateStatus>;
+	dismissFailure(): Promise<void>;
+}
+const inProcess = () => (globalThis as Record<symbol, InProcessUpdater | undefined>)[Symbol.for('kitop.updater')];
+
+/** From a page: updater/routes.ts. */
+async function updateRoute<T>(op: string, body?: { call: string }): Promise<T> {
+	if (typeof location === 'undefined') throw new NativeApiError('unavailable', 'the updater runs inside the kitop shell');
+	const res = await fetch(`/__desktop/update/${op}`, { method: 'POST', ...(body && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) });
+	const answer = await res.json().catch(() => null);
+	// `vite dev` has no updater: SvelteKit answers, with a 404 of its own.
+	if (!res.ok) throw new NativeApiError(answer?.code ?? (res.status === 404 ? 'unavailable' : 'internal'), answer?.message ?? `update ${op} failed`);
+	return answer as T;
 }
 
-async function updaterCall<T>(op: 'check' | 'install'): Promise<T> {
-	const local = (globalThis as Record<symbol, InProcessUpdater | undefined>)[Symbol.for('kitop.updater')];
-	if (local) return (await local[op]()) as T;
-	if (typeof location === 'undefined') {
-		const { NativeApiError } = await import('./bus');
-		throw new NativeApiError('unavailable', 'the updater runs inside the kitop shell');
+async function installFromPage({ onProgress, signal }: InstallOptions): Promise<void> {
+	if (signal?.aborted) throw new NativeApiError('aborted', 'the install was canceled');
+	const call = crypto.randomUUID();
+	const off = onProgress && updater.onProgress((progress) => progress && onProgress(progress));
+	const cancel = () => void updateRoute('cancel', { call }).catch(() => {});
+	signal?.addEventListener('abort', cancel, { once: true });
+	try {
+		let answer = await updateRoute<{ pending: true } | null>('install', { call });
+		while (answer?.pending) answer = await updateRoute('wait', { call });
+	} finally {
+		off?.();
+		signal?.removeEventListener('abort', cancel);
 	}
-	const res = await fetch(`/__desktop/update/${op}`, { method: 'POST' });
-	const body = await res.json();
-	if (!res.ok) {
-		const { NativeApiError } = await import('./bus');
-		throw new NativeApiError(body?.code ?? 'internal', body?.message ?? `update ${op} failed`);
-	}
-	return body as T;
 }
 
 export const updater = {
 	/** Query the signed feed. Resolves to null when already current. */
 	async check(_currentVersion?: string, _options?: UpdateEndpoints): Promise<AvailableUpdate | null> {
-		const info = await updaterCall<UpdateInfoWire | null>('check');
-		return info && { ...info, downloadAndInstall: () => updaterCall<void>('install') };
+		const info = await (inProcess()?.check() ?? updateRoute<UpdateInfoWire | null>('check'));
+		return info && { ...info, downloadAndInstall: (options: InstallOptions = {}) => inProcess()?.install(options) ?? installFromPage(options) };
 	},
+	/** The install under way, and the last update that failed or was rolled back. Both null without an update feed. */
+	async status(): Promise<UpdateStatus> {
+		try {
+			return await (inProcess()?.status() ?? updateRoute<UpdateStatus>('status'));
+		} catch (error) {
+			if ((error as NativeApiError).code === 'unavailable') return { progress: null, failure: null };
+			throw error;
+		}
+	},
+	/** The user knows about the failure: it isn't reported again. A rolled-back version is still not offered. */
+	async dismissFailure(): Promise<void> {
+		await (inProcess()?.dismissFailure() ?? updateRoute<null>('dismiss'));
+	},
+	/** Follow the install under way, wherever it was started. `null` when it ended without installing, with the reason: its `code` is `aborted` when it was canceled. */
+	onProgress: (cb: (progress: UpdateProgress | null, error: (Error & { code: string }) | null) => void) =>
+		onBroadcast<UpdateEvent>(UPDATE_CHANNEL, ({ progress, error, failure }) => {
+			if (progress === undefined) return;
+			const reason = error ?? failure;
+			cb(progress, reason ? new NativeApiError(reason.code, reason.message) : null);
+		}),
 };
 
 // ── popover ─────────────────────────────────────────────────────────

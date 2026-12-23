@@ -1,6 +1,6 @@
 ---
 title: host.update
-description: Check the signed update feed and install an available release.
+description: Check the signed update feed, install an available release, follow it, and say when it failed.
 ---
 
 `host.update` is the reactive update store backed by the `updater` service. Checking is opt-in: initialization does not contact the network. `check()` rejects with `unavailable` when the app has no update feed configured (see [Self-update](/shipping/self-update)), so under `vite dev` expect that error.
@@ -16,8 +16,13 @@ How-to: [Self-update](/shipping/self-update) for feed configuration, signing, pu
 | `checkedAt` | `number \| null` | Unix milliseconds of the last successful check. |
 | `checkError` | `Error \| null` | Last check failure; cleared when a new check starts. |
 | `upToDate` | `boolean` | A successful check has completed, `available` is `null` and `checkError` is `null`. |
+| `progress` | `UpdateProgress \| null` | [How far the install under way is](#progress), wherever it was started. `null` when there is none. |
+| `installError` | `Error & { code } \| null` | Why the last install seen by this page stopped. Cleared when another starts, and `null` for one that was canceled. |
+| `failure` | `UpdateFailure \| null` | [The last update that failed or was rolled back](#failed-and-rolled-back-updates), from this launch or an earlier one. |
 | `ready` | `boolean` | Whether the store has initialized. |
-| `error` | `Error \| null` | Store initialization failure; update failures use `checkError`. |
+| `error` | `Error \| null` | Store initialization failure; update failures use `checkError`, `installError` and `failure`. |
+
+`progress`, `installError` and `failure` are read at their first use, so they are `null` until the answer is there. After that they follow the app in every window. In server code, use [`status()`](#status), which waits for the answer.
 
 Failed checks retain the previous `available` and `checkedAt` values. Starting a check does not clear a previous update. `upToDate` does not imply `checking` is false.
 
@@ -36,9 +41,16 @@ if (update) console.log(update.currentVersion, update.version);
 
 Rejects with `unavailable` when the shell updater is absent or no update configuration exists. Feed errors include `manifest_fetch_failed`, `manifest_invalid`, `signature_invalid`, `name_mismatch` and `channel_mismatch`. Page calls reject with `NativeApiError` carrying the updater's code; in-process server calls propagate updater errors directly. Check results are not native capability-registry operations.
 
-### `AvailableUpdate.downloadAndInstall()`
+### `AvailableUpdate.downloadAndInstall(options?)`
 
-This method is on the result of `check()` and on `host.update.available`, not directly on `host.update`. Declared return type: `Promise<void>`.
+This method is on the result of `check()` and on `host.update.available`, not directly on `host.update`. Declared return type: `Promise<void>`. It takes the same options in a page and in server code.
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `onProgress` | `(progress: UpdateProgress) => void` | Called at each change of phase, and at most ten times a second while downloading. |
+| `signal` | `AbortSignal` | Cancels the install. The call then rejects with the code `aborted`. |
+
+`check()` answers with these fields:
 
 | Readonly field | Type | Description |
 | --- | --- | --- |
@@ -52,16 +64,93 @@ This method is on the result of `check()` and on `host.update.available`, not di
 
 ```ts
 const update = await host.update.check();
-if (update) await update.downloadAndInstall();
+const cancel = new AbortController();
+await update?.downloadAndInstall({
+  signal: cancel.signal,
+  onProgress: ({ phase, fraction }) => console.log(phase, Math.round(fraction * 100)),
+});
 ```
 
 The shell downloads the selected update, verifies it, stages an install, starts the swap helper and requests quit with relaunch enabled. The helper waits for process exit before swapping files; method completion does not mean the new app has finished launching. The service uses its most recently checked update, so install promptly after the check rather than retaining old result objects across later checks.
 
-Download and install failures include `download_failed`, `size_mismatch`, `hash_mismatch`, `extract_failed`, `layout_invalid`, `not_writable` and `helper_failed`. If no release is available when installation is requested, it rejects with `invalid_args`. Handle install errors separately: they do not populate the store's `checkError`.
+Download and install failures include `download_failed`, `size_mismatch`, `hash_mismatch`, `extract_failed`, `layout_invalid`, `not_writable` and `helper_failed`. If no release is available when installation is requested, it rejects with `invalid_args`. These errors reject the call and set `installError` in every window. They don't set `checkError`.
+
+**There is one install for the whole app.** A call made while one is under way, in any window or in server code, joins it: nothing is downloaded twice, and both calls end the same way. If the app refused to quit (`host.app.onQuitRequested`), the install waits for it up to two minutes, and another call asks it to quit again.
+
+**A `signal` cancels that one install**, whoever started it. The other calls reject with `aborted` too. A download stops at once, what comes after it at its next step. Once the phase is `installing`, it's too late.
+
+**Closing or reloading a page cancels nothing.** The install goes on in the app's server, and the new page finds it in `host.update.progress`. To cancel from there, call `downloadAndInstall({ signal })`, which joins it, and abort. If your component aborts its own signal when it's destroyed, a navigation does cancel the install.
+
+### `onProgress(fn)`
+
+Follow the install under way, wherever it was started. `fn` is `(progress: UpdateProgress | null, error: (Error & { code: string }) | null) => void`. `progress` is `null` when the install ended without installing, and `error` says why: `aborted` if it was canceled. Returns `() => void`.
+
+```ts
+// Server code: a background install that shows in the Dock.
+host.update.onProgress((progress) => {
+  host.app.setDockProgress(progress ? { status: 'normal', completed: progress.received, total: progress.total } : { status: 'none' });
+});
+```
+
+### `status()`
+
+Resolves `{ progress, failure }`, the two values above as they are now. Both are `null` when the app has no update feed, and under `vite dev`.
+
+### `dismissFailure()`
+
+The user knows: `failure` becomes `null` in every window, and stays so at the next launches. Resolves with nothing.
 
 ### `init()`
 
-Synchronously mark the store ready and return the namespace. This performs no check. There is no `dispose()` method or update event subscription; observe the reactive state.
+Synchronously mark the store ready and return the namespace. This performs no check. There is no `dispose()` method.
+
+None of this goes through the native bridge, so pages need no [`bridge.allow`](/reference/config#bridge) rule for it.
+
+## Progress
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `version` | `string` | The version being installed. |
+| `phase` | `'downloading' \| 'verifying' \| 'installing'` | See below. |
+| `received` | `number` | Bytes received of this download. |
+| `total` | `number` | Its size in bytes, from the signed manifest. |
+| `fraction` | `number` | `received / total`, 0 to 1. It stays at 1 after the download. |
+| `patch` | `boolean` | The download is a [delta patch](/shipping/self-update#delta-updates). |
+
+| Phase | What happens |
+| --- | --- |
+| `downloading` | The patch or the archive is coming in. |
+| `verifying` | It's all here. It's unpacked, or the new app is rebuilt from the patch, then its hashes and the system's signature are checked. This can take some seconds: show it as work without a percentage. |
+| `installing` | The helper is started and the app is quitting. |
+
+With a patch, `total` is the size of the patch, often a small part of the archive's. If the patch can't be used, the full archive is downloaded instead: `phase` goes back to `downloading`, `received` to 0, `patch` to `false`, and `total` becomes the archive's size. A progress bar goes back to its start then.
+
+## Failed and rolled-back updates
+
+Files are replaced after the app has quit, so nothing in the app sees that part fail. The version that comes back can say it:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `version` | `string` | The version that isn't installed. |
+| `code` | `UpdateFailureCode` | See below. |
+| `message` | `string` | In English, for a log or a support request. |
+| `date` | `string` | ISO 8601. |
+
+| Code | Meaning | Does `check()` offer it again? |
+| --- | --- | --- |
+| `swap_failed` | The files couldn't be replaced. The previous version is back in place. | Yes |
+| `quit_timeout` | The app didn't quit within two minutes. Nothing was touched. | Yes |
+| `helper_stopped` | The helper was ended before it finished, by a shutdown for instance. | Yes |
+| `rolled_back` | The new version didn't start properly twice. The previous one was put back. | No, that version is skipped |
+| `rollback_failed` | The new version didn't start properly twice, and there was no previous copy to put back. | Yes |
+
+`failure` stays until you call `dismissFailure()`, or until that version or a newer one runs. Dismissing it doesn't change what `check()` offers. An install that stops before the app quits (a download that fails, a cancel) isn't a `failure`: its call rejects.
+
+```ts
+// Server code, at launch.
+const { failure } = await host.update.status();
+if (failure) console.warn(`update ${failure.version}: ${failure.code}, ${failure.message}`);
+```
 
 ## Platform support
 
@@ -69,6 +158,7 @@ Synchronously mark the store ready and return the namespace. This performs no ch
 | --- | --- | --- | --- |
 | `check` (store and `updater` service) | ✓ | ✓ | ✓ |
 | `AvailableUpdate.downloadAndInstall` | ✓ | ✓ | ✓ |
+| `onProgress`, `status`, `dismissFailure` | ✓ | ✓ | ✓ |
 | `init` | ✓ | ✓ | ✓ |
 
 Updating requires a configured feed, an artifact for the running platform/architecture (on Linux, for the kind of install too: app folder or AppImage) and a writable install location. A translocated macOS app is refused. See [Self-update](/shipping/self-update#install-and-rollback) for installation and rollback behavior.
@@ -77,25 +167,41 @@ Updating requires a configured feed, an artifact for the running platform/archit
 
 ```svelte
 <script lang="ts">
-  let installError = $state<string | null>(null);
+  const { progress, failure, installError } = $derived(host.update);
+  let cancel = $state<AbortController>(); // of the install this page started
 
-  async function install() {
-    installError = null;
-    try { await host.update.available?.downloadAndInstall(); }
-    catch (error) { installError = String(error); }
+  function install() {
+    cancel = new AbortController();
+    host.update.available?.downloadAndInstall({ signal: cancel.signal }).catch(() => {}); // installError says it
   }
 </script>
 
-<button onclick={() => host.update.check().catch(() => {})} disabled={host.update.checking}>
-  {host.update.checking ? 'Checking…' : 'Check for updates'}
-</button>
-{#if host.update.checkError}
-  <p>{host.update.checkError.message}</p>
-{:else if host.update.available}
-  <p>Version {host.update.available.version} is available.</p>
-  <button onclick={install}>Install and relaunch</button>
-{:else if host.update.upToDate}
-  <p>Up to date.</p>
+{#if failure}
+  <p>
+    {failure.code === 'rolled_back'
+      ? `Version ${failure.version} didn't start properly. The previous one is back.`
+      : `Version ${failure.version} couldn't be installed.`}
+    <button onclick={() => host.update.dismissFailure()}>OK</button>
+  </p>
 {/if}
-{#if installError}<p>{installError}</p>{/if}
+
+{#if progress?.phase === 'downloading'}
+  <progress value={progress.fraction}></progress>
+  {#if cancel}<button onclick={() => cancel?.abort()}>Cancel</button>{/if}
+{:else if progress}
+  <progress></progress> {progress.phase === 'verifying' ? 'Checking…' : 'Restarting…'}
+{:else}
+  <button onclick={() => host.update.check().catch(() => {})} disabled={host.update.checking}>
+    {host.update.checking ? 'Checking…' : 'Check for updates'}
+  </button>
+  {#if host.update.checkError}
+    <p>{host.update.checkError.message}</p>
+  {:else if host.update.available}
+    <p>Version {host.update.available.version} is available.</p>
+    <button onclick={install}>Install and relaunch</button>
+  {:else if host.update.upToDate}
+    <p>Up to date.</p>
+  {/if}
+  {#if installError}<p>{installError.message}</p>{/if}
+{/if}
 ```

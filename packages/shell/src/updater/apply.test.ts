@@ -216,6 +216,109 @@ describe.if(sh)("apply: bare executable + sibling files (Linux/Windows layout)",
 	});
 });
 
+// What the app tells the user after an update that didn't go through (host.update.failure).
+describe.if(sh)("the last failure", () => {
+	/** 1.0.0 is back: the helper couldn't move one of the files. */
+	async function failedSwap(s: Awaited<ReturnType<typeof scenario>>) {
+		await runUpdate(s, { relaunch: false, beforeExit: (staged) => rm(join(staged.payloadDir, "resources.dat")) });
+		expect(await s.v1.rollbackIfNeeded()).toBe(false); // the launch counts, first
+	}
+
+	test("a failed swap: still there after confirm() and the next launches, until it's dismissed; 2.0.0 is offered again all along", async () => {
+		const s = await scenario("exe");
+		expect(await s.v1.failure()).toBeNull();
+		await failedSwap(s);
+		const failure = { version: "2.0.0", code: "swap_failed", message: expect.stringContaining("previous version restored"), date: expect.stringMatching(/^\d{4}-.*Z$/) };
+		await s.v1.confirm(); // a page stayed up 5 s, and nobody had asked yet
+		expect(await s.v1.status()).toBeNull();
+		expect(await s.v1.failure()).toEqual(failure);
+		expect((await s.v1.check())?.version).toBe("2.0.0");
+
+		// The next launch.
+		await s.v1.rollbackIfNeeded();
+		await s.v1.confirm();
+		expect(await s.v1.failure()).toEqual(failure);
+
+		await s.v1.dismissFailure();
+		expect(await s.v1.failure()).toBeNull();
+		await s.v1.rollbackIfNeeded();
+		await s.v1.confirm();
+		expect(await s.v1.failure()).toBeNull();
+		expect((await s.v1.check())?.version).toBe("2.0.0");
+	});
+
+	test("dismissed before the launch is confirmed: it doesn't come back from state.json", async () => {
+		const s = await scenario("exe");
+		await failedSwap(s);
+		await s.v1.dismissFailure();
+		expect(await s.v1.failure()).toBeNull();
+		expect((await s.v1.status())?.phase).toBe("failed");
+		await s.v1.confirm();
+		expect(await s.v1.failure()).toBeNull();
+	});
+
+	test("a rollback: dismissed for good, and that version is still skipped", async () => {
+		const s = await scenario("exe");
+		await runUpdate(s, { relaunch: false });
+		await s.v2.rollbackIfNeeded();
+		expect(await s.v2.rollbackIfNeeded()).toBe(true);
+		await s.v1.rollbackIfNeeded();
+		await s.v1.confirm();
+		expect(await s.v1.failure()).toMatchObject({ version: "2.0.0", code: "rolled_back", message: expect.stringContaining("restored 1.0.0") });
+		await s.v1.dismissFailure();
+		for (let launch = 0; launch < 2; launch++) {
+			await s.v1.rollbackIfNeeded();
+			await s.v1.confirm();
+			expect(await s.v1.failure()).toBeNull();
+			expect(await s.v1.check()).toBeNull();
+		}
+	});
+
+	test("an update that then succeeds ends it, and so does that version installed by hand", async () => {
+		const s = await scenario("exe");
+		await failedSwap(s);
+		expect(await s.v2.failure()).toBeNull(); // 2.0.0 runs, whoever installed it
+		expect(await s.v1.failure()).not.toBeNull();
+		await runUpdate(s, { relaunch: false });
+		expect(await s.v1.failure()).not.toBeNull(); // nothing has succeeded yet
+		await s.v2.rollbackIfNeeded();
+		expect(await s.v2.failure()).toBeNull();
+		await s.v2.confirm();
+		expect(await exists(join(s.dir, "data", "failure.json"))).toBe(false);
+	});
+
+	test("the app that didn't quit in time, and a helper that never finished, have their own codes", async () => {
+		const s = await scenario("exe", { waitTimeoutSec: 1 });
+		const staged = await s.v1.download((await s.v1.check())!);
+		const dummy = Bun.spawn(["sleep", "30"]);
+		cleanups.push(() => dummy.kill());
+		const handle = await s.v1.apply(staged, { quit: false, waitForPid: dummy.pid });
+		await handle.exited;
+		expect(await s.v1.failure()).toMatchObject({ version: "2.0.0", code: "quit_timeout" });
+
+		const statePath = join(s.dir, "data", "state.json");
+		const { recorded, code, error, ...state } = JSON.parse(await read(statePath));
+		await Bun.write(statePath, JSON.stringify({ ...state, phase: "applying", updatedAt: "2026-01-01T00:00:00.000Z" }));
+		await s.v1.rollbackIfNeeded();
+		expect(await s.v1.failure()).toMatchObject({ version: "2.0.0", code: "helper_stopped" });
+	}, 10_000);
+
+	test("several windows asking at once get the same answer", async () => {
+		const s = await scenario("exe");
+		await failedSwap(s);
+		const answers = await Promise.all(Array.from({ length: 8 }, () => s.v1.failure()));
+		expect(answers.map((f) => f?.code)).toEqual(Array(8).fill("swap_failed"));
+	});
+
+	test("trying again right after a failure: confirm() leaves the new download alone", async () => {
+		const s = await scenario("exe");
+		await failedSwap(s);
+		const staged = await s.v1.download((await s.v1.check())!);
+		await s.v1.confirm(); // 5 s after the page, whatever the user is doing
+		expect(await read(join(staged.payloadDir, "resources.dat"))).toBe("added-in-2");
+	});
+});
+
 describe.if(sh)("apply: macOS .app bundle", () => {
 	test("swaps <App>.app -> <App>.app.old, relaunches, confirm() deletes .old", async () => {
 		const s = await scenario("app");

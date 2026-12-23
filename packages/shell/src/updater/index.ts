@@ -8,14 +8,16 @@ import { basename, join } from "node:path";
 import { extractArchive } from "./archive.ts";
 import { downloadVerified, hasVerifiedFile, requireSecure, type DownloadProgress } from "./download.ts";
 import { UpdateError } from "./errors.ts";
-import { helperCommand, psQuote, renderPs1Helper, renderShHelper, shQuote, windowsLauncher, type HelperPlan } from "./helper.ts";
+import type { UpdateFailure } from "./events.ts";
+import { HELPER_WAIT_SEC, helperCommand, psQuote, renderPs1Helper, renderShHelper, shQuote, windowsLauncher, type HelperPlan } from "./helper.ts";
 import { isSemver, parseSignedManifest, type Artifact, type PlatformKey, type UpdateManifest } from "./manifest.ts";
 import { APP_FOLDER_MARKER, defaultDataDir, isCompiledBinary, locateInstall, platformKeyOf, type InstallLocation } from "./platform.ts";
 import { codeFiles, verifyMacUpdate, verifyWindowsUpdate } from "./signature.ts";
-import { readState, writeState, clearState, type Move, type UpdateState } from "./state.ts";
+import { clearFailure, clearState, readFailure, readState, writeFailure, writeState, type Move, type UpdateState } from "./state.ts";
 
 export { UpdateError, type UpdateErrorCode } from "./errors.ts";
 export type { DownloadProgress } from "./download.ts";
+export type { UpdateFailure, UpdateFailureCode } from "./events.ts";
 export type { Artifact, ArchiveFormat, PlatformKey, UpdateManifest } from "./manifest.ts";
 export type { InstallLocation } from "./platform.ts";
 export type { Move, Phase, UpdateState } from "./state.ts";
@@ -83,8 +85,19 @@ export interface Staged {
 	delta?: { files: number; bytes: number };
 }
 
+/** What download() starts doing. A patch that can't be used is followed by the same two steps for the full archive. */
+export interface DownloadStep {
+	phase: "downloading" | "verifying";
+	/** The delta patch, or the full archive. */
+	patch: boolean;
+	/** Its size in bytes, from the signed manifest. */
+	total: number;
+}
+
 export interface DownloadOptions {
 	onProgress?: (p: DownloadProgress) => void;
+	onStep?: (step: DownloadStep) => void;
+	/** Stops the download at once, and what comes after it at its next step. */
 	signal?: AbortSignal;
 }
 
@@ -122,6 +135,10 @@ export interface Updater {
 	rollbackIfNeeded(): Promise<boolean>;
 	/** Current update state, if any. */
 	status(): Promise<UpdateState | null>;
+	/** The last update that failed or was rolled back. confirm() doesn't forget it: only dismissFailure() does, or running that version or a newer one. */
+	failure(): Promise<UpdateFailure | null>;
+	/** The user knows: failure() is null until another update fails. check() still skips a rolled-back version. */
+	dismissFailure(): Promise<void>;
 	/** Wait for this process to exit, then relaunch the installed app. Quits unless { quit: false }. */
 	restart(opts?: { quit?: boolean; args?: string[]; waitForPid?: number }): Promise<void>;
 	/** Resolved install location (throws install_not_found when running uncompiled without installPath). */
@@ -163,7 +180,7 @@ export function createUpdater(options: UpdaterOptions): Updater {
 	const doFetch = options.fetch ?? fetch;
 	const maxAttempts = options.maxAttempts ?? 2;
 	const checkTimeoutMs = options.checkTimeoutMs ?? 30_000;
-	const waitTimeoutSec = options.waitTimeoutSec ?? 120;
+	const waitTimeoutSec = options.waitTimeoutSec ?? HELPER_WAIT_SEC;
 	const { currentVersion, appName } = options;
 
 	if (!isSemver(currentVersion)) throw new UpdateError("config_invalid", `currentVersion ${JSON.stringify(currentVersion)} is not semver`);
@@ -171,6 +188,10 @@ export function createUpdater(options: UpdaterOptions): Updater {
 	const dataDir = options.dataDir ?? defaultDataDir(appName, platform);
 	const statePath = join(dataDir, "state.json");
 	const logPath = join(dataDir, "helper.log");
+	// Apart from state.json, which the next update writes over, and which decides what check() skips.
+	const failurePath = join(dataDir, "failure.json");
+	/** What this run is downloading: confirm() leaves it alone. */
+	let staging: string | undefined;
 
 	let cachedInstall: InstallLocation | undefined;
 	function install(): InstallLocation {
@@ -334,8 +355,12 @@ export function createUpdater(options: UpdaterOptions): Updater {
 	async function download(info: UpdateInfo, opts: DownloadOptions = {}): Promise<Staged> {
 		// An install that can't be replaced fails now, not after the download.
 		if (installKind()) await assertWritable(install());
+		const stopIfAborted = () => {
+			if (opts.signal?.aborted) throw new UpdateError("aborted", "download aborted");
+		};
+		stopIfAborted();
 		const stagingRoot = join(dataDir, "staging");
-		const stagingDir = join(stagingRoot, info.version);
+		const stagingDir = (staging = join(stagingRoot, info.version));
 		await mkdir(stagingDir, { recursive: true });
 		// Drop older staged versions.
 		for (const name of await readdir(stagingRoot)) if (name !== info.version) await rmQuiet(join(stagingRoot, name));
@@ -346,39 +371,50 @@ export function createUpdater(options: UpdaterOptions): Updater {
 			try {
 				const loc = install();
 				if (loc.kind === "app-bundle" || loc.kind === "app-folder") {
+					const step = { patch: true, total: info.patch.size };
 					const patchPath = join(stagingDir, "update.sdpatch");
+					opts.onStep?.({ phase: "downloading", ...step });
 					if (await hasVerifiedFile(patchPath, info.patch)) {
 						opts.onProgress?.({ received: info.patch.size, total: info.patch.size, fraction: 1 });
 					} else {
 						await downloadVerified(info.patch.url, patchPath, info.patch, { fetch: doFetch, signal: opts.signal, onProgress: opts.onProgress });
 					}
+					stopIfAborted();
+					opts.onStep?.({ phase: "verifying", ...step });
 					const payloadDir = join(stagingDir, "payload");
 					await rmQuiet(payloadDir);
 					const { applyTreePatch } = await import("./delta.ts");
 					const r = applyTreePatch(await Bun.file(patchPath).bytes(), loc.target, join(payloadDir, basename(loc.target)));
 					const staged: Staged = { info, stagingDir, archivePath: patchPath, payloadDir, entries: [basename(loc.target)], delta: { files: r.files, bytes: info.patch.size } };
 					await validatePayload(staged);
+					stopIfAborted();
 					return staged;
 				}
-			} catch (err) {
-				if ((err as Error)?.name === "AbortError") throw err;
+			} catch {
+				stopIfAborted();
 				// fall through to the full archive
 			}
 		}
 
+		const step = { patch: false, total: info.artifact.size };
 		const archivePath = join(stagingDir, `update.${info.artifact.format}`);
+		opts.onStep?.({ phase: "downloading", ...step });
 		if (await hasVerifiedFile(archivePath, info.artifact)) {
 			opts.onProgress?.({ received: info.artifact.size, total: info.artifact.size, fraction: 1 });
 		} else {
 			await downloadVerified(info.artifact.url, archivePath, info.artifact, { fetch: doFetch, signal: opts.signal, onProgress: opts.onProgress });
 		}
 
+		stopIfAborted();
+		opts.onStep?.({ phase: "verifying", ...step });
 		const payloadDir = join(stagingDir, "payload");
 		await rmQuiet(payloadDir);
 		await extractArchive(archivePath, info.artifact.format, payloadDir, platform);
+		stopIfAborted();
 		const entries = (await readdir(payloadDir)).filter((n) => n !== ".DS_Store" && !n.startsWith("._")).sort();
 		const staged: Staged = { info, stagingDir, archivePath, payloadDir, entries };
 		await validatePayload(staged);
+		stopIfAborted();
 		return staged;
 	}
 
@@ -425,8 +461,8 @@ export function createUpdater(options: UpdaterOptions): Updater {
 			statePath,
 			logPath,
 			appliedJson: json({ ...base, phase: "applied" }),
-			failedTimeoutJson: json({ ...base, phase: "failed", error: "timed out waiting for the app to exit" }),
-			failedSwapJson: json({ ...base, phase: "failed", error: "swap failed; previous version restored (see helper.log)" }),
+			failedTimeoutJson: json({ ...base, phase: "failed", code: "quit_timeout", error: "timed out waiting for the app to exit" }),
+			failedSwapJson: json({ ...base, phase: "failed", code: "swap_failed", error: "swap failed; previous version restored (see helper.log)" }),
 			relaunch: opts.relaunch ? relaunchArgv(loc, opts.relaunchArgs) : null,
 			relaunchCwd: loc.dir,
 		};
@@ -438,6 +474,7 @@ export function createUpdater(options: UpdaterOptions): Updater {
 		const command = helperCommand(platform, scriptPath);
 		if (opts.dryRun) return { scriptPath, command, moves };
 
+		await recordFailure(); // written over next
 		// Must be written before spawning: the helper may finish before we get to run again.
 		await writeState(statePath, { ...base, phase: "applying" });
 		let started;
@@ -497,7 +534,7 @@ export function createUpdater(options: UpdaterOptions): Updater {
 			for (const m of state.moves) {
 				if (!(await exists(m.dest)) && (await exists(m.backup))) await rename(m.backup, m.dest);
 			}
-			await writeState(statePath, { ...state, phase: "failed", error: "update helper did not finish", updatedAt: new Date().toISOString() });
+			await writeState(statePath, { ...state, phase: "failed", code: "helper_stopped", error: "update helper did not finish", updatedAt: new Date().toISOString() });
 			return false;
 		}
 		if (state.phase === "failed" || state.phase === "rolled-back") {
@@ -516,6 +553,7 @@ export function createUpdater(options: UpdaterOptions): Updater {
 			...state,
 			attempts,
 			phase: restored ? "rolled-back" : "failed",
+			code: restored ? "rolled_back" : "rollback_failed",
 			error: restored
 				? `${state.to} did not confirm a healthy start after ${attempts} launches; restored ${state.from}`
 				: `${state.to} is unhealthy but no backup of ${state.from} was found`,
@@ -533,12 +571,44 @@ export function createUpdater(options: UpdaterOptions): Updater {
 			await rmQuiet(join(dataDir, "apply-helper.sh"));
 			await rmQuiet(join(dataDir, "apply-helper.ps1"));
 			await clearState(statePath);
+			await clearFailure(failurePath);
 		} else if (state.phase === "rolled-back" || state.phase === "failed") {
 			// Running the previous version healthily. Keep a rolled-back state so check() skips that version.
 			await cleanupLeftovers(state.moves, false);
-			await rmQuiet(state.stagingDir);
-			if (state.phase === "failed") await clearState(statePath);
+			if (state.stagingDir !== staging) await rmQuiet(state.stagingDir);
+			if (state.phase === "failed") {
+				await recordFailure();
+				await clearState(statePath);
+			}
 		}
+	}
+
+	/** From state.json to failure.json, once: a failure that was dismissed doesn't come back from there. */
+	let recording: Promise<void> | undefined;
+	const recordFailure = () => (recording ??= record().finally(() => (recording = undefined)));
+	async function record(): Promise<void> {
+		const state = await readState(statePath);
+		if (!state || state.recorded || (state.phase !== "failed" && state.phase !== "rolled-back")) return;
+		await writeFailure(failurePath, {
+			version: state.to,
+			// Without a code: written by a version of the app from before there was one.
+			code: state.code ?? (state.phase === "rolled-back" ? "rolled_back" : "swap_failed"),
+			message: state.error ?? "",
+			date: state.updatedAt,
+		});
+		await writeState(statePath, { ...state, recorded: true });
+	}
+
+	async function failure(): Promise<UpdateFailure | null> {
+		await recordFailure();
+		const last = await readFailure(failurePath);
+		// That version or a newer one runs, by an update or installed by hand: nothing left to say.
+		return last && Bun.semver.order(last.version, currentVersion) > 0 ? last : null;
+	}
+
+	async function dismissFailure(): Promise<void> {
+		await recordFailure();
+		await clearFailure(failurePath);
 	}
 
 	async function restart(opts: { quit?: boolean; args?: string[]; waitForPid?: number } = {}): Promise<void> {
@@ -570,6 +640,8 @@ export function createUpdater(options: UpdaterOptions): Updater {
 		confirm,
 		rollbackIfNeeded,
 		status: () => readState(statePath),
+		failure,
+		dismissFailure,
 		restart,
 		install,
 	};

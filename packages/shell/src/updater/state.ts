@@ -1,5 +1,6 @@
 import { closeSync, fsyncSync, openSync, writeSync } from "node:fs";
 import { rename, rm } from "node:fs/promises";
+import type { UpdateFailure, UpdateFailureCode } from "./events.ts";
 
 /** One filesystem swap: `src` (staged) replaces `dest`; the previous `dest` is kept at `backup`. */
 export interface Move {
@@ -33,6 +34,10 @@ export interface UpdateState {
 	stagingDir: string;
 	helperPid?: number;
 	error?: string;
+	/** With "failed" and "rolled-back". */
+	code?: UpdateFailureCode;
+	/** This failure is in failure.json, or was and has been dismissed. */
+	recorded?: boolean;
 	updatedAt: string;
 }
 
@@ -56,12 +61,12 @@ export function writeAll(fd: number, text: string, write: typeof writeSync = wri
 	for (let at = 0; at < bytes.length; ) at += write(fd, bytes, at);
 }
 
-export async function writeState(path: string, state: UpdateState): Promise<void> {
+// Durable: a power cut must not lose how many times a new version has failed to start.
+async function writeJson(path: string, value: unknown): Promise<void> {
 	const tmp = `${path}.tmp`;
-	// Durable: a power cut must not lose how many times a new version has failed to start.
 	const fd = openSync(tmp, "w");
 	try {
-		writeAll(fd, `${JSON.stringify(state, null, 2)}\n`);
+		writeAll(fd, `${JSON.stringify(value, null, 2)}\n`);
 		fsyncSync(fd);
 	} finally {
 		closeSync(fd);
@@ -69,6 +74,23 @@ export async function writeState(path: string, state: UpdateState): Promise<void
 	await rename(tmp, path);
 }
 
+export const writeState = (path: string, state: UpdateState): Promise<void> => writeJson(path, state);
+
 export async function clearState(path: string): Promise<void> {
+	await rm(path, { force: true });
+}
+
+export async function readFailure(path: string): Promise<UpdateFailure | null> {
+	try {
+		const f = (await Bun.file(path).json()) as UpdateFailure;
+		return typeof f?.version === "string" && typeof f.code === "string" ? f : null;
+	} catch {
+		return null; // none, or unreadable
+	}
+}
+
+export const writeFailure = (path: string, failure: UpdateFailure): Promise<void> => writeJson(path, failure);
+
+export async function clearFailure(path: string): Promise<void> {
 	await rm(path, { force: true });
 }

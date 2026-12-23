@@ -13,10 +13,13 @@ import { redirectConsole } from "./logging.ts";
 import type { McpEndpoint, McpIdentity } from "./mcp/files.ts";
 import { startPath } from "./start-path.ts";
 import "./platform/protocol.ts";
-import { initPlatform, deliverPlatformEvent } from "./platform/bus.ts";
+import { callPlatform, initPlatform, deliverPlatformEvent } from "./platform/bus.ts";
 import { appLifecycle } from "./platform/app-lifecycle.ts";
-import type { UpdateInfo } from "./updater/index.ts";
+import { UPDATE_CHANNEL } from "./updater/events.ts";
+import { HELPER_WAIT_SEC } from "./updater/helper.ts";
+import { createInstaller } from "./updater/install.ts";
 import { isCompiledBinary } from "./updater/platform.ts";
+import { updateRoutes } from "./updater/routes.ts";
 import { confirmWhenHealthy, shellUpdater } from "./updater/startup.ts";
 import type { InitMessage, ShellEvent } from "./types.ts";
 import type { WebSocketHandlers } from "./websocket.ts";
@@ -33,8 +36,6 @@ export interface WorkerOptions {
   /** `launch()` can drive this build (test-channel.ts). Off in a build signed to be distributed. */
   testChannel?: boolean;
 }
-
-const UPDATE_PATH = "/__desktop/update/";
 
 export function startWorker({ handler, routes = {}, websocket, mcp, testChannel = true }: WorkerOptions) {
   // A failed background promise doesn't stop what the server is doing: it's logged, and the server
@@ -120,7 +121,7 @@ async function init(msg: InitMessage, handler: KitHandler, routes: Record<string
       return '{"pending":true}';
     },
   });
-  const updates = msg.update ? setupUpdater(msg) : null;
+  const updates = updateRoutes(msg.update ? setupUpdater(msg) : null);
 
   const gate = listenOnAppPort(msg.identifier, (port) => startGate({
     handler: (req, srv) => handleRequest(handler, req, srv),
@@ -130,12 +131,7 @@ async function init(msg: InitMessage, handler: KitHandler, routes: Record<string
     websocket,
     debug,
     port,
-    extra: (req, url, origin) => {
-      if (!url.pathname.startsWith(UPDATE_PATH) || req.method !== "POST") return;
-      // Same-origin only: the session cookie is SameSite=Strict, Origin pins it further.
-      if (req.headers.get("origin") !== origin) return new Response("Forbidden", { status: 403 });
-      return updateRoute(updates, url.pathname.slice(UPDATE_PATH.length));
-    },
+    extra: updates,
   }));
   server = gate.server;
   const origin = gate.origin;
@@ -161,50 +157,23 @@ async function init(msg: InitMessage, handler: KitHandler, routes: Record<string
 // Updater: configured by the adapter's `update` option. The UI thread counts each launch (main.ts);
 // a page staying up confirms a freshly applied update (updater/startup.ts).
 
-type Updates = ReturnType<typeof setupUpdater>;
 let updateHealth: ReturnType<typeof confirmWhenHealthy> | undefined;
 
 function setupUpdater(msg: InitMessage) {
   const cfg = msg.update!;
   // process.exit() in a Worker only ends the Worker: quit through the UI thread.
   const updater = shellUpdater(cfg, msg.version, msg.identifier, () => native.shell_quit());
-  let last: UpdateInfo | null = null;
-  const wire = (i: UpdateInfo) => ({
-    currentVersion: i.currentVersion,
-    version: i.version,
-    notes: i.notes ?? null,
-    date: i.releasedAt ?? null,
-    downloadUrl: i.artifact.url,
-    format: i.artifact.format,
-    mandatory: i.mandatory,
+  const installer = createInstaller({
+    updater,
+    publish: (event) => void callPlatform("events", "emit", { channel: UPDATE_CHANNEL, data: event }).catch(() => {}),
+    quit: () => native.shell_quit(),
+    helperGoneMs: (HELPER_WAIT_SEC + 5) * 1000,
   });
-  const api = {
-    async check() {
-      last = await updater.check();
-      return last && wire(last);
-    },
-    async install() {
-      const info = last ?? (await updater.check());
-      if (!info) throw Object.assign(new Error("no update available"), { code: "invalid_args" });
-      const staged = await updater.download(info);
-      await updater.apply(staged, { relaunch: true });
-    },
-  };
-  (globalThis as any)[Symbol.for("kitop.updater")] = api;
+  // Server code calls it here (platform/index.ts); pages go through updater/routes.ts.
+  (globalThis as any)[Symbol.for("kitop.updater")] = installer;
   // Bundled builds only: a bare binary under `bun` has nothing to roll back/confirm.
   if (isCompiledBinary()) updateHealth = confirmWhenHealthy(updater);
-  return api;
-}
-
-async function updateRoute(updates: Updates | null, op: string) {
-  if (!updates) return Response.json({ code: "unavailable", message: "no `update` option in the desktop adapter config" }, { status: 501 });
-  try {
-    if (op === "check") return Response.json(await updates.check());
-    if (op === "install") return Response.json(await updates.install());
-    return Response.json({ code: "unknown", message: `unknown update op ${op}` }, { status: 404 });
-  } catch (err: any) {
-    return Response.json({ code: err?.code ?? "internal", message: String(err?.message ?? err) }, { status: 500 });
-  }
+  return installer;
 }
 
 let quitCleanup: Promise<void> | undefined;
