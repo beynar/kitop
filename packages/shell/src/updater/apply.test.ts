@@ -4,8 +4,9 @@
  * file when launched) or a fake .app bundle; the PID the helper waits for is a
  * short-lived `sleep`.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { chmod, cp, mkdir, readdir, rename, rm, symlink } from "node:fs/promises";
+import os from "node:os";
 import { join } from "node:path";
 import { createUpdater, type Staged, type UpdaterOptions } from "./index.ts";
 import { renderPs1Helper, renderShHelper, windowsLauncher, type HelperPlan } from "./helper.ts";
@@ -533,15 +534,87 @@ describe.if(sh)("a helper that stops half way", () => {
 		}
 	});
 
-	test("…without the helper's word that its files are whole: what's missing is put back, and it's a failure", async () => {
+	/** Everything of the previous version, nothing of the new one, and it's said. */
+	const isBack = async (s: Awaited<ReturnType<typeof scenario>> & { at: (name: string) => string; names: () => Promise<string[]> }) => {
+		expect(await s.v2.status()).toMatchObject({ phase: "failed", code: "helper_stopped" });
+		expect([await versionOf(s.installPath), await read(s.at("libnative.so"))]).toEqual(["1.0.0", "native-1"]);
+		expect(await s.v1.rollbackIfNeeded()).toBe(false);
+		await s.v1.confirm();
+		expect(await s.names()).toEqual(["libnative.so", "myapp"]);
+		expect(await s.v1.failure()).toMatchObject({ version: "2.0.0", code: "helper_stopped" });
+		expect((await s.v1.check())?.version).toBe("2.0.0");
+	};
+
+	test("…when the rest can't be done, the whole previous version comes back at once", async () => {
+		for await (const s of executableOnly()) {
+			await s.started("2026-01-01T00:00:00.000Z");
+			await rm(s.at("resources.dat.kitop-new")); // an antivirus, for one
+			expect(await s.v2.rollbackIfNeeded()).toBe(true);
+			await isBack(s);
+		}
+	});
+
+	test("…nor without the helper's word that its files are whole", async () => {
 		for await (const s of executableOnly()) {
 			await s.started("2026-01-01T00:00:00.000Z");
 			await rm(s.next);
-			expect(await s.v2.rollbackIfNeeded()).toBe(false);
-			expect(await s.v2.status()).toMatchObject({ phase: "failed", code: "helper_stopped" });
-			await s.v2.confirm();
-			expect(await read(s.at("libnative.so"))).toBe(s.left === LEFT[0] ? "native-2" : "native-1");
+			expect(await s.v2.rollbackIfNeeded()).toBe(true);
+			await isBack(s);
 		}
+	});
+
+	test("…from a helper of before 0.1.6, that moved each file straight to its place", async () => {
+		for await (const s of executableOnly()) {
+			await s.started("2026-01-01T00:00:00.000Z");
+			const file = join(s.dir, "data/state.json"), state = JSON.parse(await read(file));
+			for (const m of state.moves) {
+				if (await exists(m.via)) await rename(m.via, m.src);
+				delete m.via;
+			}
+			await rm(s.next);
+			await Bun.write(file, JSON.stringify({ ...state, updatedAt: new Date().toISOString() }));
+			expect(await s.v2.rollbackIfNeeded()).toBe(false);
+			expect((await s.v2.status())?.phase).toBe("applying"); // it can still be at it
+			await Bun.write(file, JSON.stringify(state));
+			expect(await s.v2.rollbackIfNeeded()).toBe(true);
+			await isBack(s);
+		}
+	});
+
+	test("…and the previous executable, when it's the one that opens, puts back what had been replaced", async () => {
+		for await (const s of executableOnly()) {
+			await s.started("2026-01-01T00:00:00.000Z");
+			await rename(s.installPath, `${s.installPath}.kitop-new`);
+			await rename(`${s.installPath}.kitop-old`, s.installPath);
+			expect(await s.v1.rollbackIfNeeded()).toBe(false);
+			await isBack(s);
+		}
+	});
+
+	test("the machine has started since: no need to wait for a helper that can't be there", async () => {
+		for await (const s of executableOnly()) {
+			await s.started(new Date(Date.now() - 20_000).toISOString());
+			using uptime = spyOn(os, "uptime").mockReturnValue(30);
+			expect(await s.v2.rollbackIfNeeded()).toBe(false);
+			expect((await s.v2.status())?.phase).toBe("applying");
+			uptime.mockReturnValue(10);
+			expect(await s.v2.rollbackIfNeeded()).toBe(false);
+			expect((await s.v2.status())?.phase).toBe("applied");
+			expect(await s.v2.rollbackIfNeeded()).toBe(true);
+			return;
+		}
+	});
+
+	test("installed by hand after a helper that never got to its renames: left as it is", async () => {
+		const s = await scenario("exe");
+		await s.v1.apply(await s.v1.download((await s.v1.check())!), { quit: false, waitForPid: process.pid }).then((h) => process.kill(h.pid!, "SIGKILL"));
+		const file = join(s.dir, "data/state.json");
+		await Bun.write(file, JSON.stringify({ ...JSON.parse(await read(file)), updatedAt: "2026-01-01T00:00:00.000Z" }));
+		await Bun.write(join(s.installDir, "libnative.so"), "by hand");
+		expect(await s.v2.rollbackIfNeeded()).toBe(false);
+		await s.v2.confirm();
+		expect(await read(join(s.installDir, "libnative.so"))).toBe("by hand");
+		expect(await s.v2.failure()).toBeNull();
 	});
 });
 

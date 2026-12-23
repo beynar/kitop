@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { deliverPlatformEvent, initPlatformForTests } from './bus';
 import { appLifecycle } from './app-lifecycle';
+import { sessions } from './sessions';
 import { windowTransitions } from './windows-events';
 
 type Request = { service: string; op: string; args: Record<string, unknown> };
@@ -57,6 +58,31 @@ test('disposing before transport readiness never installs a dangling guard', asy
 	await flush();
 	expect(requests.some((r) => r.op === 'subscribeQuit')).toBe(false);
 	expect(requests.at(-1)?.op).toBe('unsubscribeQuit');
+});
+
+test('a page the engine kept and shows again asks for its guards and its cookie changes again', async () => {
+	setup();
+	const page = new EventTarget(), of = globalThis as Record<string, unknown>, { addEventListener, removeEventListener } = of;
+	Object.assign(of, { document: {}, addEventListener: page.addEventListener.bind(page), removeEventListener: page.removeEventListener.bind(page) });
+	const shown = async (persisted: boolean) => {
+		requests.length = 0;
+		page.dispatchEvent(Object.assign(new Event('pageshow'), { persisted }));
+		await flush();
+		return requests.map(({ op, args }) => [op, args.token ?? args.enabled]);
+	};
+	try {
+		const off = [appLifecycle.onQuitRequested(() => 'quit'), sessions.cookies.onChanged(() => {})];
+		await flush();
+		const { token } = requests.find((r) => r.op === 'subscribeQuit')!.args;
+		expect(await shown(false)).toEqual([]);
+		expect(await shown(true)).toEqual([['subscribeQuit', token], ['watchCookies', true]]);
+		for (const stop of off) stop();
+		await flush();
+		expect(await shown(true)).toEqual([]);
+	} finally {
+		delete of.document;
+		Object.assign(of, { addEventListener, removeEventListener });
+	}
 });
 
 test('legacy observational willQuit backends keep existing parameterless listeners', async () => {

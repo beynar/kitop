@@ -14,7 +14,7 @@ export const shellUpdater = (update: NonNullable<InitMessage["update"]>, version
 export async function countUpdateLaunch(updater: Pick<Updater, "rollbackIfNeeded" | "restart">): Promise<boolean> {
   try {
     if (!(await updater.rollbackIfNeeded())) return false;
-    console.error("[shell] this version didn't start healthily: restored the previous one");
+    console.error("[shell] this version didn't start healthily, or wasn't whole: restored the previous one");
     await updater.restart();
     return true;
   } catch (err) {

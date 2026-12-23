@@ -338,10 +338,21 @@ function watchPageCache() {
 		S.links.past = S.links.past.filter(({ seq }) => seq === undefined);
 		tellHistory();
 	});
-	addEventListener('pageshow', (event) => {
-		// Typed as an Event where an app's server is compiled: Bun's types come first there.
-		if ((event as PageTransitionEvent).persisted) for (const claim of S.links.claims) claim.announce();
+	onPageRestored(() => {
+		for (const claim of S.links.claims) claim.announce();
 	});
+}
+
+/** The engine kept this page when the user left it, and shows it again as it was. The native side took it for
+ *  gone, and forgot what it had asked for. */
+export function onPageRestored(cb: () => void): () => void {
+	if (typeof document === 'undefined') return () => {};
+	const shown = (event: Event) => {
+		// Typed as an Event where an app's server is compiled: Bun's types come first there.
+		if ((event as PageTransitionEvent).persisted) cb();
+	};
+	addEventListener('pageshow', shown);
+	return () => removeEventListener('pageshow', shown);
 }
 
 /** The links this page received, the most recent, for `host.deepLink`: now, and each time they change. */

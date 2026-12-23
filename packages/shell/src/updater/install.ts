@@ -96,8 +96,9 @@ export function createInstaller({ updater, publish, quit, helperGoneMs, everyMs 
 		publish({ progress: null, failure: await updater.failure().catch(() => null) });
 	}
 
-	/** Whether the helper waits for the app no more. By its own word: the failure can have been dismissed. */
-	const gaveUp = async () => (await updater.status().catch(() => undefined))?.phase !== "applying";
+	/** Whether the helper waits for the app no more. By its own word, which dismissing the failure leaves there, and
+	 *  only if it can be read: two helpers would be after the same files. */
+	const gaveUp = async () => (await updater.status().catch(() => null))?.phase === "failed";
 
 	function stopIfAborted(signal?: AbortSignal) {
 		if (signal?.aborted) throw new UpdateError("aborted", "the install was canceled");

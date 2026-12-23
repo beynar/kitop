@@ -1,4 +1,4 @@
-import { callPlatform, NativeApiError, onPlatform, onPlatformReady } from './bus';
+import { callPlatform, NativeApiError, onPageRestored, onPlatform, onPlatformReady } from './bus';
 
 export type QuitReason = 'api' | 'menu' | 'lastWindowClosed' | 'logout' | 'shutdown' | 'system' | 'signal';
 export interface QuitRequest {
@@ -34,16 +34,19 @@ function subscribe(phase: Phase, callback: (request: QuitRequest) => unknown): (
 		}
 		await callPlatform('app', 'replyQuit', { token, phase, requestId: request.requestId, decision }).catch(() => {});
 	});
-	onPlatformReady(() => {
+	const announce = () => {
 		if (active) void callPlatform('app', 'subscribeQuit', { token, phase }).catch((error) => {
 			if (phase === 'willQuit' && error instanceof NativeApiError && error.code === 'unsupported') return;
 			console.error('[shell] quit subscription failed', error);
 		});
-	});
+	};
+	onPlatformReady(announce);
+	const forget = onPageRestored(announce);
 	return () => {
 		if (!active) return;
 		active = false;
 		off();
+		forget();
 		void callPlatform('app', 'unsubscribeQuit', { token }).catch(() => {});
 	};
 }

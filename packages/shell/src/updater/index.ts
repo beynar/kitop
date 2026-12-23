@@ -4,6 +4,7 @@
  */
 import { lstatSync } from "node:fs";
 import { chmod, lstat, mkdir, readdir, rename, rm } from "node:fs/promises";
+import os from "node:os";
 import { basename, join } from "node:path";
 import { extractArchive } from "./archive.ts";
 import { downloadVerified, hasVerifiedFile, requireSecure, type DownloadProgress } from "./download.ts";
@@ -155,6 +156,9 @@ async function exists(path: string): Promise<boolean> {
 		return false;
 	}
 }
+
+/** How many of them there are. */
+const present = async (paths: string[]) => (await Promise.all(paths.map(exists))).filter(Boolean).length;
 
 const statOf = (path: string) => {
 	try {
@@ -511,9 +515,17 @@ export function createUpdater(options: UpdaterOptions): Updater {
 		return { pid };
 	}
 
+	/** The new file is still on its way: the helper hadn't come to its rename. */
+	const waits = async (m: Move) => (await exists(m.src)) || (!!m.via && (await exists(m.via)));
+
+	/** False when one of the previous files is nowhere, and then nothing has moved. */
 	async function restoreBackups(moves: Move[]): Promise<boolean> {
-		for (const m of moves) if (m.existed && !(await exists(m.backup))) return false;
-		for (const m of [...moves].reverse()) {
+		const back: Move[] = [];
+		for (const m of moves) {
+			if (!m.existed || (await exists(m.backup))) back.push(m);
+			else if (!(await exists(m.dest)) || !(await waits(m))) return false;
+		}
+		for (const m of back.reverse()) {
 			const bad = `${m.dest}.kitop-bad`;
 			await rmQuiet(bad);
 			// Rename rather than delete: works for a running exe on Windows too.
@@ -533,9 +545,12 @@ export function createUpdater(options: UpdaterOptions): Updater {
 	}
 
 	async function allInPlace(moves: Move[]): Promise<boolean> {
-		for (const m of moves) if (!(await exists(m.dest)) || (m.via && (await exists(m.via)))) return false;
+		for (const m of moves) if (!(await exists(m.dest)) || (await waits(m))) return false;
 		return true;
 	}
+
+	/** The helper gives up after a while, and doesn't outlive the machine. */
+	const helperMayRun = (startedAt: string) => !(Date.now() - Date.parse(startedAt) > (waitTimeoutSec + 60) * 1000) && !(Date.now() - os.uptime() * 1000 > Date.parse(startedAt));
 
 	/** The renames a helper that stopped had left. False: it hadn't come to them, the new files may not be whole. */
 	async function finishSwap(moves: Move[], startedAt: string): Promise<boolean> {
@@ -548,7 +563,7 @@ export function createUpdater(options: UpdaterOptions): Updater {
 				await rename(m.via, m.dest);
 			}
 		} catch {
-			// Said by what's in place: a file of the previous version is better than none.
+			// What's in place says it.
 		}
 		return allInPlace(moves);
 	}
@@ -557,19 +572,21 @@ export function createUpdater(options: UpdaterOptions): Updater {
 		let state = await readState(statePath);
 		if (!state) return false;
 		if (state.phase === "applying") {
-			const { moves, to, updatedAt } = state;
-			const running = !(Date.now() - Date.parse(updatedAt) > (waitTimeoutSec + 60) * 1000); // the helper may be
+			const { moves, from, to, updatedAt } = state;
+			const isNew = to === currentVersion;
 			// The machine stopped once this version was started on, before the helper could say so. With several
 			// files, some can still be the previous version's, or be missing: what the helper had left to do.
-			const ours = to === currentVersion && ((await allInPlace(moves)) || (!running && (await finishSwap(moves, updatedAt))));
-			if (!ours) {
-				if (running) return false;
-				// Helper died mid-swap: put back anything that went missing.
-				for (const m of moves) {
-					if (!(await exists(m.dest)) && (await exists(m.backup))) await rename(m.backup, m.dest);
-				}
+			let done = isNew && (await allInPlace(moves));
+			if (!done && helperMayRun(updatedAt)) return false;
+			done ||= isNew && (await finishSwap(moves, updatedAt));
+			if (!done) {
+				// Then all of the previous version. The backups are this update's once a new file has moved.
+				const started = (await present(moves.map((m) => m.src))) < moves.length && (await present(moves.map((m) => m.backup))) > 0;
+				const restored = started && (isNew || from === currentVersion) && (await restoreBackups(moves));
+				// Or at least nothing missing.
+				if (!restored) for (const m of moves) if (!(await exists(m.dest)) && (await exists(m.backup))) await rename(m.backup, m.dest);
 				await writeState(statePath, { ...state, phase: "failed", code: "helper_stopped", error: "update helper did not finish", updatedAt: new Date().toISOString() });
-				return false;
+				return restored && isNew;
 			}
 			state = { ...state, phase: "applied" };
 		}

@@ -522,16 +522,17 @@ describe.if(process.platform === "darwin")("moveToApplications", () => {
 	});
 
 	test("a copy cut short an hour ago goes, a recent one may still be at work", async () => {
-		const [stale, whole, recent, other, displaced, dated] = [`.${ID}.move-aaaaaa`, `.${ID}.move-cccccc`, `.${ID}.move-bbbbbb`, ".com.example.move-aaaaaa", `.${ID}.move-dddddd`, `.${ID}.move-eeeeee`].map((name) => join(system, name));
+		const [stale, whole, recent, other, displaced, dated, nameless] = [`.${ID}.move-aaaaaa`, `.${ID}.move-cccccc`, `.${ID}.move-bbbbbb`, ".com.example.move-aaaaaa", `.${ID}.move-dddddd`, `.${ID}.move-eeeeee`, `.${ID}.move-ffffff`].map((name) => join(system, name));
 		for (const folder of [stale!, recent!, other!]) mkdirSync(join(folder, "copy.app"), { recursive: true });
 		makeApp(whole!, "0.9.0", { name: "copy" });
 		makeApp(displaced!, "3.0.0", { name: "copy", id: "com.example.other" }); // it came there just before the swap, and the power went
 		const its = join(makeApp(dated!, "2.1", { name: "copy", id: "com.example.other" }), "Contents/Info.plist"); // not semver, nor JSON
 		writeFileSync(its, readFileSync(its, "utf8").replace("</dict>", "<key>Built</key><date>2026-01-01T00:00:00Z</date></dict>"));
-		for (const folder of [stale!, whole!, other!, displaced!, dated!]) utimesSync(folder, 0, 0);
+		writeFileSync(join(makeApp(nameless!, "1.0.0", { name: "copy" }), "Contents/Info.plist"), "whose?");
+		for (const folder of [stale!, whole!, other!, displaced!, dated!, nameless!]) utimesSync(folder, 0, 0);
 		expect(await launch(onDisk("1.0.0"))).toBe(true);
 		await openedWith("-n", inSystem());
-		expect(readdirSync(system).sort()).toEqual([basename(recent!), basename(other!), basename(displaced!), basename(dated!), basename(inSystem())].sort());
+		expect(readdirSync(system).sort()).toEqual([basename(recent!), basename(other!), basename(displaced!), basename(dated!), basename(nameless!), basename(inSystem())].sort());
 	});
 
 	test("opened at the wrong place again and again: it stops trying, for this version", async () => {

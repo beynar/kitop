@@ -1,4 +1,4 @@
-import { callPlatform, onPlatform } from './bus';
+import { callPlatform, onPageRestored, onPlatform } from './bus';
 
 let watchers = 0; // onChanged subscribers in this page
 
@@ -66,13 +66,16 @@ export const sessions = {
 		/** WebKit reports changes in batches; short-lived intermediate values can be coalesced. */
 		onChanged: (cb: (event: CookieChangedEvent) => void) => {
 			// The native side watches cookies only while someone listens.
-			if (watchers++ === 0) void callPlatform('sessions', 'watchCookies', { enabled: true }).catch(() => {});
+			const watch = () => void callPlatform('sessions', 'watchCookies', { enabled: true }).catch(() => {});
+			if (watchers++ === 0) watch();
+			const forget = onPageRestored(watch);
 			const off = onPlatform('sessionCookieChanged', cb);
 			let done = false;
 			return () => {
 				if (done) return;
 				done = true;
 				off();
+				forget();
 				if (--watchers === 0) void callPlatform('sessions', 'watchCookies', { enabled: false }).catch(() => {});
 			};
 		},

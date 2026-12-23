@@ -6,7 +6,7 @@
 // Skipped unless UPDATE_E2E is set (CI: .github/workflows/update-test.yml).
 import { afterEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { appDirs } from '../../../packages/shell/src/os.ts';
 import { defaultDataDir } from '../../../packages/shell/src/updater/platform.ts';
@@ -202,6 +202,45 @@ describe.skipIf(!W)('a real update', () => {
 		await until('0.1.0 to come back, with nobody starting anything', () => state()?.phase === 'rolled-back' && !existsSync(stagingDir));
 		if (WINDOWS) await until('0.1.0 to answer', () => probe().includes('check none'));
 		await broughtBack(hits, stagingDir);
+	}, 180_000);
+
+	/** What a power cut can leave on Windows: 0.2.0's executable, and the other files at neither place. shell.dll
+	 *  is one of them, and nothing shows without it. */
+	function cutShort() {
+		install();
+		const exe = relative(target, executable(target));
+		const moves = readdirSync(built('b')).map((name) => {
+			const dest = join(target, name), backup = `${dest}.kitop-old`, via = `${dest}.kitop-new`, existed = existsSync(dest);
+			if (existed) renameSync(dest, backup);
+			cpSync(join(built('b'), name), name === exe ? dest : via, { recursive: true });
+			return { src: join(W, 'staged', name), dest, backup, existed, via };
+		});
+		expect(existsSync(join(target, 'shell.dll'))).toBe(false);
+		const state = { from: '0.1.0', to: '0.2.0', attempts: 0, platform: 'win32', moves, stagingDir: join(W, 'staged'), updatedAt: '2026-01-01T00:00:00.000Z' };
+		mkdirSync(dataDir, { recursive: true });
+		writeFileSync(statePath, JSON.stringify({ ...state, phase: 'applying' }));
+		writeFileSync(`${statePath}.next`, JSON.stringify({ ...state, phase: 'applied' }));
+	}
+
+	test.skipIf(!WINDOWS)('cut short between two files: the next start puts the others in place, then opens', async () => {
+		cutShort();
+		serve('feed-b');
+		start();
+		await until('0.2.0 to find itself current', () => probe().includes('check none'));
+		expect(probe()).toBe('started 0.2.0\ncheck none\n');
+		await until('the update to be confirmed', () => !state());
+		expect(contents(target)).toEqual(contents(built('b')));
+	}, 180_000);
+
+	test.skipIf(!WINDOWS)('…and with one of them lost: 0.1.0 comes back whole, and is updated again', async () => {
+		cutShort();
+		rmSync(join(target, 'shell.dll.kitop-new'));
+		serve('feed-b');
+		start();
+		await until('0.2.0 to find itself current', () => probe().includes('check none'));
+		expect(probe()).toBe('started 0.1.0\ncheck 0.2.0\nstarted 0.2.0\ncheck none\n');
+		await until('the update to be confirmed', () => !state());
+		expect(contents(target)).toEqual(contents(built('b')));
 	}, 180_000);
 
 	// Not an update: 0.3.0 as it is, and nothing to go back to. macOS restarts it through `open`, which

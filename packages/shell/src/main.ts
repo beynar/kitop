@@ -23,7 +23,8 @@ async function run(opts: ShellOptions): Promise<never> {
   if (logFile) redirectConsole(logFile, "main");
   // Before the launch counts for an update, and before the server: a process that leaves now is neither a launch nor a crash.
   if (opts.update?.moveToApplications && isCompiledBinary() && (await moveToApplications({ appName: opts.appName, identifier: opts.identifier, version: opts.version ?? "0.0.0", update: opts.update, args: process.argv.slice(2), opened: () => openedWith(opts.lib) }))) return new Promise<never>(() => {});
-  // Before anything that can crash: a version that dies in its native layer counts too.
+  // Before anything that can crash: a version that dies in its native layer counts too. And before
+  // `opts.lib` is read: it can be one of the files an update that was cut short has left to put in place.
   if (opts.update && isCompiledBinary() && (await countUpdateLaunch(shellUpdater(opts.update, opts.version ?? "0.0.0", opts.identifier)))) return new Promise<never>(() => {});
   // The server starts loading while the window is made (~200 ms); it waits for `init` to serve.
   // This thread's events only arrive once the run loop has stopped: what watches the server while

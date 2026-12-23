@@ -2,7 +2,7 @@
 // from its .dmg, or run by macOS at an App Translocation address, stands on a read-only disk: it can
 // never be replaced. At launch it goes to Applications instead, and opens again from there.
 import { dlopen, FFIType, ptr, read } from "bun:ffi";
-import { accessSync, closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rename, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -201,8 +201,9 @@ async function putInPlace(from: string, path: string, identifier: string, replac
 		if (!name.startsWith(prefix) || Date.now() - (statSync(left, { throwIfNoEntry: false })?.mtimeMs ?? Infinity) <= STALE_COPY_MS) continue;
 		// A copy that was stopped. Stopped right after the swap, it can have an app that came there meanwhile.
 		// Its identifier alone is asked for: another app's version can be anything, and plutil's JSON takes no date.
-		const { code, out } = await exec(["/usr/libexec/PlistBuddy", "-c", "Print :CFBundleIdentifier", join(left, "copy.app/Contents/Info.plist")]);
-		if (code !== 0 || out.trim() === identifier) await rm(left, { recursive: true, force: true }).catch(() => {});
+		const info = join(left, "copy.app/Contents/Info.plist");
+		const { code, out } = await exec(["/usr/libexec/PlistBuddy", "-c", "Print :CFBundleIdentifier", info]);
+		if (!existsSync(info) || (code === 0 && out.trim() === identifier)) await rm(left, { recursive: true, force: true }).catch(() => {});
 	}
 }
 

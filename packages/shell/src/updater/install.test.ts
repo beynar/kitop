@@ -24,7 +24,7 @@ function fake({ everyMs = 0, helperGoneMs = 60_000 } = {}) {
 	const events: UpdateEvent[] = [];
 	const count = { check: 0, download: 0, apply: 0, quit: 0 };
 	let failure: UpdateFailure | null = null;
-	let phase: string | null = null; // of state.json, that dismissing a failure leaves alone
+	let phase: string | null = null; // of state.json, that dismissing a failure leaves alone. null: it can't be read
 	let current!: DownloadOptions & { finish: () => void; fail: (err: unknown) => void };
 	const info = (version: string) => ({ version, currentVersion: "1.0.0", releasedAt: "2026-10-30T12:00:00.000Z", mandatory: false, artifact: { url: "https://x/a", format: "tar.zst", size: ARCHIVE } }) as unknown as UpdateInfo;
 	let offered: string | null = "2.0.0";
@@ -54,7 +54,7 @@ function fake({ everyMs = 0, helperGoneMs = 60_000 } = {}) {
 		expect(count.download).toBe(before + 1);
 		return current;
 	};
-	return { installer, events, count, downloading, offer: (v: string | null) => (offered = v), fails: (f: UpdateFailure) => ((failure = f), (phase = "failed")), now: () => current };
+	return { installer, events, count, downloading, offer: (v: string | null) => (offered = v), fails: (f: UpdateFailure) => ((failure = f), (phase = "failed")), now: () => current, unreadable: () => (phase = null) };
 }
 
 describe("one install for the whole app", () => {
@@ -217,16 +217,19 @@ describe("one install for the whole app", () => {
 		await done;
 		await f.installer.install();
 		expect(f.count).toMatchObject({ download: 1, quit: 1 });
+		f.unreadable(); // that isn't its word: a second helper could be after the same files
+		await f.installer.install();
+		expect(f.count).toMatchObject({ download: 1, quit: 2 });
 		f.fails(at(0));
 		const again = f.installer.install();
 		await Bun.sleep(60); // the first one's own end doesn't end this one
-		expect(f.count).toMatchObject({ download: 2, quit: 1 });
+		expect(f.count).toMatchObject({ download: 2, quit: 2 });
 		expect(f.events.at(-1)).toMatchObject({ progress: null, failure: { code: "quit_timeout" } });
 		f.now().onStep!({ phase: "downloading", patch: false, total: ARCHIVE });
 		expect((await f.installer.status()).progress?.phase).toBe("downloading");
 		f.now().finish();
 		await again;
-		expect(f.count).toMatchObject({ apply: 2, quit: 1 });
+		expect(f.count).toMatchObject({ apply: 2, quit: 2 });
 	});
 
 	for (const said of ["shown", "dismissed"]) {

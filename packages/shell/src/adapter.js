@@ -168,8 +168,9 @@ else if (process.env.KITOP_SERVICE) await (await import('./desktop-service.js'))
 else
 	await runShell({
 		...config,
-		lib: resolveLib(),
-		plugins: resolvePlugins(),
+		// Looked for when it's asked for: an update that was cut short can have to put them back first.
+		get lib() { return resolveLib(); },
+		get plugins() { return resolvePlugins(); },
 		// The environment as it is now (the system network's settings, the command): a Worker
 		// otherwise starts from the process's original one.
 		createWorker: () => new Worker(new URL('./desktop-supervisor.js', import.meta.url), { env: process.env })
