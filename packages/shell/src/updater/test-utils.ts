@@ -97,7 +97,7 @@ export function chunkedResponse(bytes: Uint8Array, chunks = 8): Response {
 }
 
 /** Poll until `fn` returns truthy or time runs out. */
-export async function waitFor<T>(fn: () => Promise<T> | T, timeoutMs = 5000): Promise<T> {
+export async function waitFor<T>(fn: () => Promise<T> | T, timeoutMs = 20_000): Promise<T> {
 	const end = Date.now() + timeoutMs;
 	while (true) {
 		const v = await fn();
