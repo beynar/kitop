@@ -4,6 +4,7 @@
 import { dirname, resolve } from "node:path";
 import { openNative, cstr } from "./ffi.ts";
 import { logCrash, logFilePath, redirectConsole, shouldLogToFile } from "./logging.ts";
+import { moveToApplications } from "./updater/applications.ts";
 import { isCompiledBinary } from "./updater/platform.ts";
 import { countUpdateLaunch, shellUpdater } from "./updater/startup.ts";
 import type { InitMessage, ShellOptions } from "./types.ts";
@@ -20,6 +21,8 @@ export async function runShell(opts: ShellOptions): Promise<never> {
 async function run(opts: ShellOptions): Promise<never> {
   const logFile = shouldLogToFile() ? logFilePath(opts.identifier) : undefined;
   if (logFile) redirectConsole(logFile, "main");
+  // Before the launch counts for an update, and before the server: a process that leaves now is neither a launch nor a crash.
+  if (opts.update?.moveToApplications && isCompiledBinary() && (await moveToApplications({ appName: opts.appName, identifier: opts.identifier, version: opts.version ?? "0.0.0", update: opts.update, args: process.argv.slice(2) }))) return new Promise<never>(() => {});
   // Before anything that can crash: a version that dies in its native layer counts too.
   if (opts.update && isCompiledBinary() && (await countUpdateLaunch(shellUpdater(opts.update, opts.version ?? "0.0.0", opts.identifier)))) return new Promise<never>(() => {});
   // The server starts loading while the window is made (~200 ms); it waits for `init` to serve.

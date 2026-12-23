@@ -161,7 +161,7 @@ if (failure) console.warn(`update ${failure.version}: ${failure.code}, ${failure
 | `onProgress`, `status`, `dismissFailure` | ✓ | ✓ | ✓ |
 | `init` | ✓ | ✓ | ✓ |
 
-Updating requires a configured feed, an artifact for the running platform/architecture (on Linux, for the kind of install too: app folder or AppImage) and a writable install location. A translocated macOS app is refused. See [Self-update](/shipping/self-update#install-and-rollback) for installation and rollback behavior.
+Updating requires a configured feed, an artifact for the running platform/architecture (on Linux, for the kind of install too: app folder or AppImage) and a writable install location. On macOS, an app opened from its `.dmg` or run by macOS at an App Translocation address is refused, unless [`moveToApplications`](/shipping/self-update#opened-from-its-dmg) takes it to Applications first. See [Self-update](/shipping/self-update#install-and-rollback) for installation and rollback behavior.
 
 ## Example
 

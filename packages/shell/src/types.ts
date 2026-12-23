@@ -117,6 +117,10 @@ export interface UpdateConfig {
   /** ed25519 public key(s), base64 (scripts/updater-cli.ts keygen). */
   publicKey: string | string[];
   channel?: string;
+  /** macOS: an app that can't be updated where it was opened (its .dmg, an App Translocation address,
+   *  a folder this user can't change) copies itself to /Applications, else ~/Applications, and opens
+   *  again from there. Before any window. Default false. */
+  moveToApplications?: boolean;
 }
 
 /** UI thread -> Worker. */

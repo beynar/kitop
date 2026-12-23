@@ -2,7 +2,7 @@
 # What a real update needs on macOS or Windows, with no certificates and no bucket: examples/notes
 # built as 0.1.0, 0.2.0 and a 0.3.0 that crashes, published with the commands of the release workflow
 # in the docs (`release fetch-previous`, then `merge`, into a folder standing in for the bucket). The test is
-# examples/notes/tests/update-real.test.ts. It edits this checkout: for CI (update-test.yml).
+# examples/notes/tests/update-real.test.ts, and applications-real.test.ts for the .dmg. It edits this checkout: for CI (update-test.yml).
 #   build.sh <work dir> <darwin-arm64 | windows-x64>
 set -e
 W=$1
@@ -20,7 +20,7 @@ PUB=$(cat "$W/updater.pub")
 bun -e "
   const f = 'desktop.config.ts';
   const s = await Bun.file(f).text();
-  await Bun.write(f, s.replace('defineConfig({', \"defineConfig({ update: { manifestUrl: 'http://127.0.0.1:$PORT/update.json', publicKey: '$PUB' },\"));
+  await Bun.write(f, s.replace('defineConfig({', \"defineConfig({ update: { manifestUrl: 'http://127.0.0.1:$PORT/update.json', publicKey: '$PUB', moveToApplications: true },\"));
 "
 grep -q "$PORT/update.json" desktop.config.ts
 
@@ -40,7 +40,10 @@ build() {
   mkdir -p "$W/$2"
   case "$PLATFORM" in
     windows-*) cp -R ".desktop/dist/Svelte Notes-windows-x64" "$W/$2/app" ;;
-    *) ditto ".desktop/dist/Svelte Notes.app" "$W/$2/app.app" ;;
+    *)
+      ditto ".desktop/dist/Svelte Notes.app" "$W/$2/app.app"
+      cp ".desktop/dist/SvelteNotes-$1-$PLATFORM.dmg" "$W/$2/app.dmg"
+      ;;
   esac
 }
 publish() {

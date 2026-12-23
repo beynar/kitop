@@ -53,6 +53,7 @@ The updater fetches a signed `update.json` from any static host (S3, R2, GitHub 
     channel: { type: "string", default: '"stable"', description: "A signed manifest for another channel is refused." },
     privateKey: { type: "string", default: "$KITOP_UPDATE_KEY", description: "Path to the private key file used by vite build to sign release/update.json. If unset or the file is missing, release/update.unsigned.json is written instead." },
     baseUrl: { type: "string", description: "Public base URL where release/ is uploaded (absolute artifact URLs in update.json). Without it, URLs are relative to update.json, which works for every channel." },
+    moveToApplications: { type: "boolean", default: "false", description: "macOS: an app opened from its .dmg, or anywhere else it can't be updated, moves to Applications first. See [Opened from its .dmg](#opened-from-its-dmg)." },
   }}
 />
 
@@ -60,9 +61,43 @@ The updater fetches a signed `update.json` from any static host (S3, R2, GitHub 
 
 | Platform | Current behavior |
 | --- | --- |
-| macOS | Full `.app` replacement and delta patches; the parent install directory must be writable |
+| macOS | Full `.app` replacement and delta patches; the parent install directory must be writable. See [Opened from its .dmg](#opened-from-its-dmg). |
 | Windows | Full-archive file replacement through a PowerShell helper; no delta application. Confirmation and rollback work as on macOS. |
 | Linux | The app folder from the `.tar.gz` is replaced whole, with delta patches; an AppImage is replaced as one file. Both roll back. See [Linux](#linux). |
+
+## Opened from its .dmg
+
+An update replaces the app where it stands. On macOS, an app opened from its `.dmg` stands on a read-only disk. So does a downloaded app that nobody has moved yet: macOS runs it at an address of its own, called App Translocation. Neither can be updated, and installing answers `not_writable`. `moveToApplications` gets the app out of there:
+
+```ts desktop.config.ts
+update: {
+  manifestUrl: 'https://updates.example.com/notes/{channel}/update.json',
+  publicKey: 'q1r…base64…=',
+  moveToApplications: true,
+},
+```
+
+At launch, before its server and any window, an app that can't be replaced where it stands copies itself to `/Applications`, or to `~/Applications` if this user can't write to the first. It quits, and opens again from there. That first launch takes a few seconds more. An app that can be updated where it is never moves, whatever the folder.
+
+It goes by what's already in Applications under the name `<appName>.app`:
+
+| In Applications | What happens |
+| --- | --- |
+| Nothing | The app is copied there. |
+| The same app, older | It's replaced. |
+| The same app, as recent or newer | It opens, and nothing is copied. |
+| The same app, already open | It comes forward, whatever its version. Nothing is replaced and no second one starts. An older one is replaced at a later launch, once it's closed. |
+| Another app, a link, or a copy this user can't change | It's left alone, and the next folder is tried. |
+
+The same app is one with the same `identifier`. To be opened without being replaced, it also needs a valid signature, from the same Apple team when yours is signed. A damaged copy of the same version is replaced. A newer one is left alone.
+
+- **Whole or not at all.** The copy is made next to its destination, without the quarantine attribute, and its signature is checked. Then it takes its place in one step. If anything fails, the app runs from where it is and `app.log` says why.
+- **No loop.** An app that opened its copy twice, and twice found itself back at the wrong place within a minute, stops trying with that version. It runs from where it is.
+- **What it was opened with.** Command-line arguments are passed on. A link or a document isn't: macOS only gives it to an app once it has started, and this one leaves before. The app opens without it, so the user opens the link or the document again.
+- **What stays behind.** The disk image stays mounted, and a downloaded copy stays where it was.
+- **Managed Macs.** A standard user can't change an app that an administrator put in `/Applications`. With the option on, opening it makes a copy in `~/Applications`, which can update itself. Leave the option off if you don't want that.
+
+Linux and Windows ignore the option.
 
 ## Linux
 
@@ -116,7 +151,7 @@ CI runs this on macOS, Windows and Linux with real builds: an update that applie
 
 Applications that call `createUpdater()` directly own the timing of `rollbackIfNeeded()`, `confirm()` and the restart: see `src/updater/README.md`.
 
-The install directory must be writable by the user: `/Applications` for an admin on macOS, a per-user location on Windows (the NSIS installer is per-user), a directory the user owns on [Linux](#linux). A translocated (quarantined) macOS app is refused.
+The install directory must be writable by the user: `/Applications` for an admin on macOS, a per-user location on Windows (the NSIS installer is per-user), a directory the user owns on [Linux](#linux). A translocated (quarantined) macOS app is refused, and so is one opened from its `.dmg`, unless [`moveToApplications`](#opened-from-its-dmg) takes it to Applications first.
 
 :::note
 For manual control (custom download UI, publishing from CI), the lower-level `createUpdater()` from `kitop/updater` and the `updater-cli.ts` script in the shell package (`keygen`, `sign`, `verify`, `pack`, `make-manifest`) are documented in the package's `src/updater/README.md`.

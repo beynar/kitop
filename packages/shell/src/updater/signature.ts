@@ -12,7 +12,7 @@ export type Run = (argv: string[]) => Promise<{ code: number; out: string }>;
 // One that's stuck doesn't hold the update forever. The kill makes it a failure like any other.
 const TOOL_TIMEOUT_MS = 120_000;
 
-const run: Run = async (argv) => {
+export const runTool: Run = async (argv) => {
 	try {
 		const proc = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true, timeout: TOOL_TIMEOUT_MS });
 		const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
@@ -35,7 +35,7 @@ async function macSigner(app: string, exec: Run): Promise<string | null> {
 	return team && team !== "not set" ? team : "adhoc";
 }
 
-export async function verifyMacUpdate(running: string, staged: string, exec: Run = run): Promise<void> {
+export async function verifyMacUpdate(running: string, staged: string, exec: Run = runTool): Promise<void> {
 	const signer = await macSigner(running, exec);
 	if (!signer) return;
 	// --deep: the whole bundle, what's nested in it included.
@@ -93,7 +93,7 @@ export function codeFiles(paths: string[]): string[] {
 // PowerShell's command line has a limit: this many paths stay well under it.
 const FILES_PER_CALL = 40;
 
-export async function verifyWindowsUpdate(running: string, staged: string[], exec: Run = run): Promise<void> {
+export async function verifyWindowsUpdate(running: string, staged: string[], exec: Run = runTool): Promise<void> {
 	const mine = (await authenticode([running], exec))?.[0];
 	if (!mine) {
 		if (hasCertificateTable(running)) throw unanswered("PowerShell", "");

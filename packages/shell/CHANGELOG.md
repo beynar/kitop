@@ -8,10 +8,11 @@ Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.d
 - `host.update.progress` follows the install in every window, wherever it was started, and `host.update.onProgress()` does it in server code. `host.update.installError` says why it stopped.
 - There is one install for the whole app. A second `downloadAndInstall()` joins the one under way. It used to start another next to it, in the same folder. A page that closes or reloads doesn't stop it.
 - `host.update.failure` says that the last update failed or was rolled back: the version, a stable code and a message. Until now the previous version came back without a word. It stays until `host.update.dismissFailure()`, or until that version or a newer one runs. `check()` offers the same versions as before. `host.update.status()` reads it in server code. See [Failed and rolled-back updates](https://kitop.beynar.workers.dev/host/app/update#failed-and-rolled-back-updates).
-- `downloadAndInstall()` from a page no longer waits on one request for the whole download. WebKit gives up on a request that gets no answer for 60 seconds, so with a slow download the call could reject while the install went on.
+- `downloadAndInstall()` from a page no longer waits on one request for the whole download. A request that stays without an answer that long can be dropped by the web view, and the call would then reject while the install goes on.
 - Fix an update tried again just after a failed one: 5 seconds after the page was shown, its download was deleted.
 - `check()` from a page under `vite dev` rejects with `unavailable`, as documented. It rejected with a JSON parse error.
 - `createUpdater()` from `kitop/updater`: `failure()` and `dismissFailure()`, and `onStep` in the options of `download()`. A `signal` now also stops what follows the download, and an aborted patch no longer falls back on the full archive.
+- macOS: an app opened from its `.dmg`, or run by macOS at an App Translocation address, can get to a place where it can update itself. Set `update: { moveToApplications: true }`. At launch, before any window, it copies itself to `/Applications`, else `~/Applications`, and opens again from there. An app that can be updated where it is never moves. Off by default. See [Opened from its .dmg](https://kitop.beynar.workers.dev/shipping/self-update#opened-from-its-dmg).
 
 ## 0.1.5
 

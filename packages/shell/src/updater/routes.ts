@@ -8,7 +8,7 @@
 //   POST /__desktop/update/dismiss              → null
 //
 // `call` is the page's own id for its call: a page can't send an AbortSignal. `pending` because
-// WebKit gives up on a request after 60 s of silence, and a download can take longer. Nothing here
+// WebKit is reported to drop a request after 60 s of silence, and a download can take longer. Nothing here
 // watches the page itself: closed or reloaded, it cancels nothing.
 import type { Installer } from "./install.ts";
 

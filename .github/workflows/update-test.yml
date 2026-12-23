@@ -1,6 +1,7 @@
 # A real update from one version to the next on macOS and Windows: examples/notes built as 0.1.0,
 # 0.2.0 and a 0.3.0 that crashes, published with the commands of the release workflow in the docs, an
-# installed 0.1.0 updating itself, and coming back from the one that crashes. No certificates and no bucket: signing and uploading aren't tested here. Linux has
+# installed 0.1.0 updating itself, and coming back from the one that crashes. On macOS, one opened from
+# its .dmg too, which moves to Applications first. No certificates and no bucket: signing and uploading aren't tested here. Linux has
 # its own, in packages/shell/test/docker/update.sh. It takes a while, so it runs when it's asked for
 # or when what it tests changes.
 name: update-test
@@ -23,6 +24,7 @@ on:
       - packages/shell/src/adapter.js
       - packages/shell/src/vite.ts
       - examples/notes/tests/update-real.test.ts
+      - examples/notes/tests/applications-real.test.ts
 
 concurrency:
   group: update-test-${{ github.ref }}
@@ -51,6 +53,11 @@ jobs:
         env:
           UPDATE_E2E: ${{ runner.temp }}/update
         run: bun test --timeout 180000 tests/update-real.test.ts
+      - name: Opened from its .dmg, it moves to Applications
+        working-directory: examples/notes
+        env:
+          UPDATE_E2E: ${{ runner.temp }}/update
+        run: bun test --timeout 180000 tests/applications-real.test.ts
 
   windows-build:
     runs-on: ubuntu-latest

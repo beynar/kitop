@@ -140,7 +140,7 @@ function write_entries(dir, c, server_dir) {
 		version: c.version,
 		window: c.window,
 		splash: c.splash && { ...c.splash, image: c.splash.image || c.icon ? SPLASH_FILE : undefined },
-		update: c.update ? { manifestUrl: c.update.manifestUrl, publicKey: c.update.publicKey, channel: c.update.channel } : undefined,
+		update: c.update ? { manifestUrl: c.update.manifestUrl, publicKey: c.update.publicKey, channel: c.update.channel, moveToApplications: c.update.moveToApplications } : undefined,
 		pagePermissions: c.bridgeAllow,
 		testChannel: keepsTestChannel(c),
 		protocols: c.protocols,

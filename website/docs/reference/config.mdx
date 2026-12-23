@@ -171,6 +171,7 @@ Every field of `WindowAnimation` is optional. These defaults apply when animatio
     channel: { type: "string", default: '"stable"' },
     privateKey: { type: "string", default: "$KITOP_UPDATE_KEY", description: "Key file `vite build` signs `release/update.json` with. Without a key, the build writes `release/update.unsigned.json`." },
     baseUrl: { type: "string", description: "Public base URL where release/ is uploaded." },
+    moveToApplications: { type: "boolean", default: "false", description: "macOS: an app that can't be updated where it was opened (its .dmg, App Translocation) copies itself to `/Applications`, else `~/Applications`, and opens again from there, before any window. Linux and Windows ignore it. See [Opened from its .dmg](/shipping/self-update#opened-from-its-dmg)." },
   }}
 />
 

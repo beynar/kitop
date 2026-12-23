@@ -17,6 +17,7 @@ src/updater/
   install.ts    the app's one install, shared by its server code and its pages: progress, cancel
   routes.ts     the same for pages, over the app's server
   events.ts     what the app is told: progress, failures
+  applications.ts   `update.moveToApplications`: at launch, before all of the above (macOS)
 scripts/updater-cli.ts   keygen / sign / verify / pack / make-manifest
 ```
 
@@ -167,10 +168,19 @@ App code runs in a Bun Worker, and `process.exit()` inside a Bun Worker ends onl
 ### Limitations and caveats
 
 - **Crash-before-`rollbackIfNeeded()`:** rollback runs inside the new version, so a build that crashes before reaching that call never rolls back. Call it as the very first thing. A stronger design would have the helper relaunch, watch the child for N seconds, and roll back itself.
-- **Permissions:** the install directory must be writable by the user. This means `/Applications` for an admin user on macOS, `%LOCALAPPDATA%\Programs\<app>` on Windows (not `Program Files`), and on Linux a user-owned directory: for an app folder, both the folder and its parent, which is where it is renamed. Otherwise `download()` and `apply()` throw `not_writable`. A translocated (quarantined) macOS app is detected and refused.
+- **Permissions:** the install directory must be writable by the user. This means `/Applications` for an admin user on macOS, `%LOCALAPPDATA%\Programs\<app>` on Windows (not `Program Files`), and on Linux a user-owned directory: for an app folder, both the folder and its parent, which is where it is renamed. Otherwise `download()` and `apply()` throw `not_writable`. A translocated (quarantined) macOS app is detected and refused. `createUpdater()` doesn't move it: a kitop app can, with `update.moveToApplications`.
 - **Uncompiled runs:** `apply()` and `install()` refuse to run under `bun file.ts` unless `installPath` is given; otherwise the updater would "update" the `bun` binary itself. Compiled binaries are detected by `Bun.main` starting with `/$bunfs/` (or `B:/~BUN/` on Windows).
 - **macOS relaunch** uses `open -n <App>.app`, so LaunchServices registers the new bundle.
 - **Windows:** the helper runs through `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -ExecutionPolicy Bypass -WindowStyle Hidden -File …`, started by a short-lived PowerShell's `Start-Process`: spawned detached, PowerShell exits at once without running anything, and without that the helper would die with the app. It retries moves for about 10 s, because AV scanners and WebView2 child processes can briefly lock files. Archives are extracted with `%SystemRoot%\System32\tar.exe`, never a `tar` from `PATH`: Git/MSYS GNU tar treats `C:\…` as `host:path`.
+
+### Moving to Applications
+
+`applications.ts` runs from `main.ts`, on macOS, with `update: { moveToApplications: true }`. It comes before `rollbackIfNeeded()`, so a launch that only leads to another doesn't count as one, and before the server, so leaving isn't taken for a crash. It uses `restart()` to open the other copy once this process has exited. What it does in each case is in the [docs](https://kitop.beynar.workers.dev/shipping/self-update#opened-from-its-dmg). What isn't obvious from there:
+
+- **`ditto --noqtn` keeps the quarantine attribute** (seen on macOS 26), and a quarantined copy would be run translocated again. `xattr -drs` removes it. Without `-s`, it would also remove it from what the app's links point to.
+- **The copy is made in a folder from `mkdtemp`**, next to the destination: only this user can enter it, so what `codesign` checked is what goes in place. `renamex_np` then swaps it with the app that was there, or refuses if something appeared where there was nothing. Neither follows a link. The two exist on APFS and not on every network disk, where the app stays put.
+- **Whether the other copy is open** comes from the path the kernel has for each process. `ps` only has the name a process was started with. `<app> --mcp`, which an agent's client keeps running, isn't the app being open.
+- **`.move-to-applications`**, in the app's data folder, is written when the app leaves and deleted once it runs from a place where it can stay. That's how it knows it's going round in circles.
 
 ### Test and override options
 
