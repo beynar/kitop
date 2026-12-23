@@ -1092,6 +1092,10 @@ export const deepLink = {
 	/** Whether this app opens the scheme's URLs: the user or another app can take a scheme over.
 	 *  False in `vite dev`. */
 	isDefault: (scheme: string) => callPlatform<boolean>('deepLink', 'isDefault', { scheme }),
+	/** The URLs the app was started with, the same answer in every page: `openUrls` says them once, to the
+	 *  first page. For a page that comes after it, such as the one after a sign-in. */
+	getInitialUrls: () => callPlatform<string[]>('deepLink', 'getInitialUrls'),
+	/** A URL that came before the first listener is delivered to it. */
 	onOpen: (cb: (data: { urls: string[] }) => void) => onPlatform('openUrls', cb),
 };
 

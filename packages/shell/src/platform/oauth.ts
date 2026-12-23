@@ -8,7 +8,7 @@
 //     params: { client_id: 'Iv1.abc', scope: 'read:user' },
 //   });
 //   const tokens = await host.oauth.exchange({ url: 'https://github.com/login/oauth/access_token', clientId: 'Iv1.abc', code, codeVerifier, redirectUri });
-import { callPlatform, onPlatform, platformReady } from './bus';
+import { callPlatform, observePlatform, platformReady } from './bus';
 
 export type AuthorizeOptions = {
 	/** The provider's authorization endpoint. */
@@ -120,7 +120,7 @@ export async function authorize(options: AuthorizeOptions): Promise<AuthorizeRes
 			// One of the app's URL schemes: the deep link to exactly this redirect URI, with our state.
 			redirectUri = schemeRedirect(options.redirect.scheme, options.redirect.path);
 			callback = new Promise((resolve) => {
-				const off = onPlatform<{ urls?: string[] }>('openUrls', (e) => {
+				const off = observePlatform<{ urls?: string[] }>('openUrls', (e) => {
 					for (const u of e?.urls ?? []) {
 						if (!sameRedirect(u, redirectUri)) continue;
 						const params = Object.fromEntries(new URL(u).searchParams);

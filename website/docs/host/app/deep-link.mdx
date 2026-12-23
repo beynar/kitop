@@ -53,9 +53,19 @@ const mine = await host.deepLink.isDefault('svelte-notes');
 
 It resolves `false` in `vite dev`. An invalid scheme rejects with `invalid_args`.
 
+### `getInitialUrls()`
+
+Resolves `string[]`: the URLs the app was started with, or `[]`. The answer stays the same for as long as the app runs, in every page. The `openUrls` event says them once, to the first page. Call this in a page that comes after it, for example when a full page load takes the user to sign in and back:
+
+```ts
+const [link] = await host.deepLink.getInitialUrls();
+```
+
+Remember in your app that you've followed the link, or each reload follows it again.
+
 ### `init()` and `dispose()`
 
-`init()` synchronously subscribes to `openUrls`, marks the store ready and returns the namespace. It does not query historical URLs. `dispose()` synchronously removes that internal subscription without clearing history or removing your listeners.
+kitop calls `init()` for you. It synchronously subscribes to `openUrls`, marks the store ready and returns the namespace. The first call also adds the URLs this page received before it. `dispose()` synchronously removes that internal subscription without clearing history or removing your listeners.
 
 ## Events
 
@@ -65,7 +75,9 @@ It resolves `false` in `vite dev`. An invalid scheme rejects with `invalid_args`
 
 `host.deepLink.onOpen(fn)`, `host.deepLink.on('openUrls', fn)` and `host.on('openUrls', fn)` return unsubscribe functions. `host.deepLink.once('openUrls', fn)` listens once and also returns an unsubscribe function. [`host.app.onOpenUrls()`](/host/app/app) observes the same event.
 
-Incoming URLs work on all three platforms. On Linux and Windows, packaged launch arguments and later launches forwarded through the single-instance mechanism supply the URLs. Register listeners early in the app's lifetime. `host.deepLink.urls` and `last` collect the URLs this window received while its store was running (the 100 most recent). A window opened later starts empty and doesn't query earlier URLs, so handle a launch URL from a listener registered at startup.
+Incoming URLs work on all three platforms. On Linux and Windows, packaged launch arguments and later launches forwarded through the single-instance mechanism supply the URLs.
+
+A URL that starts the app waits for the first page to load. If nothing listens in the page yet, it's kept for the first listener, so you can listen in `onMount`. The same goes for any URL that comes while no listener is registered. `host.deepLink.urls` and `last` collect the URLs this page received (the 100 most recent). They start empty after a full page load and in a window opened later: use [`getInitialUrls()`](#getinitialurls) there.
 
 ## Platform support
 
@@ -73,6 +85,7 @@ Incoming URLs work on all three platforms. On Linux and Windows, packaged launch
 | --- | --- | --- | --- |
 | `register` | ✓ | ✓ | ✓ |
 | `isDefault` | ✓ | ✓ | ✓ |
+| `getInitialUrls` | ✓ | ✓ | ✓ |
 | `init`, `dispose`, `on`, `once`, `onOpen` | ✓ | ✓ | ✓ |
 
 ## Example
@@ -94,4 +107,4 @@ Incoming URLs work on all three platforms. On Linux and Windows, packaged launch
 <p>Last link: {host.deepLink.last ?? 'none'}</p>
 ```
 
-To try it in a packaged app, run `open svelte-notes://note/1` on macOS. Deep links need a packaged app, not `vite dev`.
+To try it in a packaged app, run `open svelte-notes://note/1` on macOS, with the app closed, then with the app running. Deep links need a packaged app, not `vite dev`.

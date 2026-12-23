@@ -125,9 +125,8 @@ void platform_register_capture(void);
 void platform_register_view(void);
 
 /// App-delegate hooks installed at runtime on webview/webview's delegate class.
-/// Modules set these to observe reopen / openURLs / dock menu.
+/// Modules set these to observe reopen / dock menu.
 extern void (^_Nullable platform_on_reopen)(BOOL hasVisibleWindows);
-extern void (^_Nullable platform_on_open_urls)(NSArray<NSURL *> *urls);
 extern NSMenu *_Nullable (^_Nullable platform_dock_menu)(void);
 
 /// Every registered `service.op`, for capabilities.describe.
@@ -209,6 +208,11 @@ WKNavigationResponsePolicy platform_webview_response_policy(WKNavigationResponse
 void platform_webview_download_started(int nativeId, WKDownload *download);
 /// File URLs from application:openURLs: (documents opened with the app).
 void platform_webview_open_files(NSArray<NSURL *> *files);
+/// Whether a page of the app has loaded, once: what the app was opened with before that waits for it.
+BOOL platform_webview_page_ready(void);
+/// Links from application:openURLs: → `openUrls`, once a page of the app has loaded.
+void platform_deep_link_open(NSArray<NSString *> *urls);
+void platform_deep_link_page_ready(void);
 
 // Always on top at a level: `floating` (default, under the menu bar), `statusBar` (over it, as status
 // items), `popUpMenu` or `screenSaver`. Levels over the menu bar also show over full-screen apps.

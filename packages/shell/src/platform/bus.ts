@@ -48,6 +48,8 @@ interface BusState {
 	channels: Map<number, Channel<unknown>>;
 	nextChannelId: number;
 	watched: Set<string>;
+	kept: Map<string, { data: unknown; heard: boolean }[]>;
+	observers: WeakSet<(data: any) => void>;
 }
 type Shared = Record<symbol, BusState | undefined>;
 const S: BusState = (globalThis as Shared)[Symbol.for('kitop.bus')] ?? ((globalThis as Shared)[Symbol.for('kitop.bus')] = {
@@ -61,6 +63,8 @@ const S: BusState = (globalThis as Shared)[Symbol.for('kitop.bus')] ?? ((globalT
 	channels: new Map(),
 	nextChannelId: 1,
 	watched: new Set(),
+	kept: new Map(),
+	observers: new WeakSet(),
 });
 /** Op S.allowlist from initPlatform's opts — null means everything passes. */
 const { pending, listeners, anyListeners, readyCallbacks } = S;
@@ -176,19 +180,16 @@ function handlePlatformEvent(eventType: string, data: unknown) {
  *  Each callback is isolated — a throwing listener must not abort the
  *  remaining subscribers for this event (or starve anyListeners). */
 function dispatchLocal(name: string, data: unknown) {
-	for (const cb of listeners.get(name) ?? []) {
-		try {
-			cb(data);
-		} catch {
-			/* listener errors stay listener-local */
-		}
-	}
-	for (const cb of anyListeners) {
-		try {
-			cb(name, data);
-		} catch {
-			/* same isolation */
-		}
+	if (KEPT.has(name)) S.kept.set(name, [...(S.kept.get(name) ?? []), { data, heard: appListeners(name).length > 0 }].slice(-100));
+	for (const cb of listeners.get(name) ?? []) isolated(() => cb(data));
+	for (const cb of anyListeners) isolated(() => cb(name, data));
+}
+
+function isolated(run: () => void) {
+	try {
+		run();
+	} catch {
+		/* listener errors stay listener-local */
 	}
 }
 
@@ -256,8 +257,36 @@ function sendPlatform<T = unknown>(service: string, op: string, args: Record<str
 	);
 }
 
+/** Events kept for the first listener when they come before it: the link that starts the app reaches the
+ *  page while it loads, and a component listens once it's mounted. */
+const KEPT: ReadonlySet<string> = new Set(['openUrls']);
+const appListeners = (event: string) => [...(listeners.get(event) ?? [])].filter((cb) => !S.observers.has(cb));
+
 /** Subscribe to a platform event. Returns an unsubscribe function. */
 export function onPlatform<T = unknown>(event: string, cb: (data: T) => void): () => void {
+	// In a microtask: the caller has its unsubscribe function, and the listeners added with it are there.
+	if (KEPT.has(event)) queueMicrotask(() => {
+		for (const past of S.kept.get(event) ?? []) {
+			const now = past.heard ? [] : appListeners(event);
+			if (now.length) past.heard = true;
+			for (const listener of now) isolated(() => listener(past.data));
+		}
+	});
+	return subscribe(event, cb);
+}
+
+/** The same for kitop's own listeners: an event only they heard is still kept for the app's. */
+export function observePlatform<T = unknown>(event: string, cb: (data: T) => void): () => void {
+	S.observers.add(cb);
+	return subscribe(event, cb);
+}
+
+/** What a kept event said in this page so far, heard or not. */
+export function pastPlatformEvents<T>(event: string): T[] {
+	return (S.kept.get(event) ?? []).map((past) => past.data as T);
+}
+
+function subscribe<T>(event: string, cb: (data: T) => void): () => void {
 	let set = listeners.get(event);
 	if (!set) {
 		set = new Set();

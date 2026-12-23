@@ -111,6 +111,10 @@ jobs:
       - name: The packaged app answers MCP, with no window
         working-directory: examples/notes
         run: bun test --timeout 60000 tests/mcp.test.ts tests/relaunch.test.ts
+      - name: A link opens the built app
+        if: ${{ !cancelled() }}
+        working-directory: examples/notes
+        run: bun test --timeout 60000 tests/links.test.ts
       - name: The built app in its real window
         if: ${{ !cancelled() }}
         working-directory: examples/notes

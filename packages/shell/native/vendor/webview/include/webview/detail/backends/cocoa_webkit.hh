@@ -61,6 +61,8 @@
 extern "C" void webview_sd_configure_webkit(void *) __attribute__((weak_import));
 // Optional +1 window factory; the engine retains its normal owning lifecycle.
 extern "C" void *webview_sd_create_window(void) __attribute__((weak_import));
+// Optional, before NSApp gets its delegate and finishes launching: methods to add to the delegate's class.
+extern "C" void webview_sd_configure_app_delegate(void *cls) __attribute__((weak_import));
 
 namespace webview {
 namespace detail {
@@ -570,6 +572,9 @@ private:
 
     m_app_delegate = create_app_delegate();
     set_associated_webview(m_app_delegate, this);
+    if (webview_sd_configure_app_delegate) {
+      webview_sd_configure_app_delegate(object_getClass(m_app_delegate));
+    }
     NSApplication_set_delegate(m_app, m_app_delegate);
 
     // Start the main run loop so that the app delegate gets the

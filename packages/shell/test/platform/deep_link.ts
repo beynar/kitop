@@ -26,5 +26,5 @@ export default async (t: Harness) => {
   const viaPage = (await t.pageCall("deepLink", "register", { scheme: "sdharness" })) as any;
   t.check("page bridge: deepLink.register", viaPage.ok || viaPage.error?.code === "unavailable", viaPage);
 
-  t.skip("deepLink.register success + openUrls delivery", "needs the packaged .app declaring the scheme, then a URL opened from outside");
+  t.skip("deepLink.register success + openUrls delivery", "needs the packaged .app: examples/notes/tests/links.test.ts");
 };

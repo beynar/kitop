@@ -5,6 +5,25 @@
 // (application:openURLs:, installed by platform_core.mm).
 #include "platform_internal.h"
 
+// Links that came before any page: the one the app was started with. The event waits for the first page;
+// getInitialUrls keeps the answer, for a page that comes after it (a redirect to sign-in, a reload).
+static NSMutableArray<NSString *> *g_initial_urls, *g_pending_urls;
+
+void platform_deep_link_open(NSArray<NSString *> *urls) {
+  if (platform_webview_page_ready()) return platform_emit(@"openUrls", @{@"urls" : urls});
+  if (!g_initial_urls) g_initial_urls = [NSMutableArray array];
+  if (!g_pending_urls) g_pending_urls = [NSMutableArray array];
+  [g_initial_urls addObjectsFromArray:urls];
+  [g_pending_urls addObjectsFromArray:urls];
+}
+
+void platform_deep_link_page_ready(void) {
+  if (!g_pending_urls.count) return;
+  NSArray *urls = g_pending_urls;
+  g_pending_urls = nil;
+  platform_emit(@"openUrls", @{@"urls" : urls});
+}
+
 static void on_main(dispatch_block_t block) {
   if (NSThread.isMainThread) block();
   else dispatch_async(dispatch_get_main_queue(), block);
@@ -65,6 +84,7 @@ static void register_scheme(PlatformCall *call) {
 
 void platform_register_deep_link(void) {
   platform_register_many(@"deepLink", @[ @"register", @"registerScheme" ], ^(PlatformCall *call) { register_scheme(call); });
+  platform_register(@"deepLink", @"getInitialUrls", ^(PlatformCall *call) { [call ok:[g_initial_urls copy] ?: @[]]; });
   // Whether this app opens the scheme's URLs. Not an error from `bun` (`vite dev`): it doesn't.
   platform_register(@"deepLink", @"isDefault", ^(PlatformCall *call) {
     NSString *scheme = [call string:@"scheme"];

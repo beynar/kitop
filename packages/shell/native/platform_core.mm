@@ -337,8 +337,20 @@ int shell_platform_call(const char *request_json) {
 // doesn't implement to its class at runtime.
 
 void (^platform_on_reopen)(BOOL) = nil;
-void (^platform_on_open_urls)(NSArray<NSURL *> *) = nil;
 NSMenu *_Nullable (^platform_dock_menu)(void) = nil;
+
+// Called by the webview library before NSApp gets its delegate. AppKit only takes links (kAEGetURL) when the
+// delegate answers application:openURLs: as the app finishes launching, inside the first window's creation:
+// added later, the method is never called with one. Files don't have that limit.
+extern "C" void webview_sd_configure_app_delegate(void *cls) {
+  class_addMethod((__bridge Class)cls, @selector(application:openURLs:), imp_implementationWithBlock(^(id, NSApplication *, NSArray<NSURL *> *urls) {
+                    NSMutableArray *list = [NSMutableArray array], *files = [NSMutableArray array];
+                    for (NSURL *u in urls) u.isFileURL ? [files addObject:u] : [list addObject:u.absoluteString];
+                    if (files.count) platform_webview_open_files(files); // documents → openFiles
+                    if (list.count) platform_deep_link_open(list);
+                  }),
+                  "v@:@@");
+}
 
 static void install_app_delegate_hooks(void) {
   Class cls = [NSApp.delegate class];
@@ -353,14 +365,6 @@ static void install_app_delegate_hooks(void) {
                     return YES;
                   }),
                   "c@:@c");
-  class_addMethod(cls, @selector(application:openURLs:), imp_implementationWithBlock(^(id, NSApplication *, NSArray<NSURL *> *urls) {
-                    if (platform_on_open_urls) platform_on_open_urls(urls);
-                    NSMutableArray *list = [NSMutableArray array], *files = [NSMutableArray array];
-                    for (NSURL *u in urls) u.isFileURL ? [files addObject:u] : [list addObject:u.absoluteString];
-                    if (files.count) platform_webview_open_files(files); // documents → openFiles
-                    if (list.count) platform_emit(@"openUrls", @{@"urls" : list});
-                  }),
-                  "v@:@@");
   class_addMethod(cls, @selector(applicationDockMenu:), imp_implementationWithBlock(^NSMenu *(id, NSApplication *) {
                     return platform_dock_menu ? platform_dock_menu() : nil;
                   }),

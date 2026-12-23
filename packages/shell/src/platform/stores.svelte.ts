@@ -39,7 +39,7 @@ import {
 import { UPDATE_CHANNEL, type UpdateEvent } from '../updater/events.ts';
 import { windowState as windowStateSvc } from './windowState';
 import { store as storeSvc } from './store';
-import { onAccessibilityMedia, onPlatform, oncePlatform, onPlatformReady, platformReady, watchPlatformOp, STATE_CHANNEL, NativeApiError } from './bus';
+import { observePlatform, onAccessibilityMedia, onPlatform, oncePlatform, pastPlatformEvents, onPlatformReady, platformReady, watchPlatformOp, STATE_CHANNEL, NativeApiError } from './bus';
 import type {
 	AccessibilityInfo, AccentColor, AppearancePreference, AvailableUpdate,
 	BatteryInfo, CaptureSource, UpdateEndpoints, DockProgress,
@@ -992,7 +992,9 @@ class DeepLinkNamespace extends PlatformNamespace {
 	defaults = $state<Record<string, boolean>>({});
 
 	init(): this {
-		this.#unsub ??= onPlatform<{ urls: string[] }>('openUrls', ({ urls }) => {
+		// The link that starts the app can come before the stores are initialized.
+		if (!this.ready) this.urls = pastPlatformEvents<{ urls: string[] }>('openUrls').flatMap(({ urls }) => urls).slice(-100);
+		this.#unsub ??= observePlatform<{ urls: string[] }>('openUrls', ({ urls }) => {
 			this.urls = [...this.urls, ...urls].slice(-100);
 		});
 		this.#activated ??= onPlatform('appActivated', () => {

@@ -23,6 +23,7 @@ echo "import '#lib/server/crash-probe.ts';" >> src/hooks.server.ts
 bunx --bun vite build 2>&1 | grep -E " error|✓ /" | tail -1
 bun test --timeout 15000 /work/packages/shell/test/docker/linux-splash.test.ts
 bun test --timeout 60000 tests/mcp.test.ts tests/relaunch.test.ts
+bun test --timeout 60000 tests/links.test.ts
 bun test --timeout 60000 tests/app.test.ts -t 'host.store'
 bun test --timeout 60000 /work/packages/shell/test/docker/crash-recovery.test.ts
 

@@ -78,8 +78,7 @@ static std::wstring current_dir() {
 
 static std::vector<std::string> g_opened_files;
 
-void handle_open_args(const std::vector<std::wstring> &args) {
-  json urls = json::array(), files = json::array();
+static void split_open_args(const std::vector<std::wstring> &args, json &urls, json &files) {
   for (auto &a : args) {
     if (a.empty() || a[0] == L'-' || a[0] == L'/') continue;
     std::string s = utf8(a);
@@ -99,8 +98,13 @@ void handle_open_args(const std::vector<std::wstring> &args) {
     DWORD n = GetFullPathNameW(path.c_str(), MAX_PATH * 2, full, nullptr);
     if (!n || GetFileAttributesW(full) == INVALID_FILE_ATTRIBUTES) continue;
     files.push_back(utf8(full, (int)n));
-    g_opened_files.push_back(utf8(full, (int)n));
   }
+}
+
+void handle_open_args(const std::vector<std::wstring> &args) {
+  json urls = json::array(), files = json::array();
+  split_open_args(args, urls, files);
+  for (auto &f : files) g_opened_files.push_back(f.get<std::string>());
   if (!urls.empty()) emit("openUrls", json{{"urls", urls}});
   if (!files.empty()) emit("openFiles", json{{"paths", files}});
 }
@@ -679,6 +683,16 @@ void register_deep_link() {
     if (!ok) return c->fail("denied", "deepLink.register: cannot write HKCU\\Software\\Classes");
     c->ok(json{{"scheme", scheme}, {"registered", true}});
   });
+  // The links the app was started with: `openUrls` says them once, to the first page.
+  reg("deepLink", "getInitialUrls", [](CallPtr c) {
+    json urls = json::array(), files = json::array();
+    if (packaged()) {
+      auto args = command_line_args();
+      if (!args.empty()) args.erase(args.begin());
+      split_open_args(args, urls, files);
+    }
+    c->ok(urls);
+  });
   // Whether this app opens the scheme's URLs. Not an error in `vite dev`: it doesn't.
   reg("deepLink", "isDefault", [](CallPtr c) {
     std::string scheme = lower(c->str("scheme"));
@@ -805,7 +819,7 @@ void register_diagnostics() {
       if (dot == std::string::npos) continue;
       std::string service = key.substr(0, dot), op = key.substr(dot + 1);
       std::string status = "implemented";
-      if (!packaged() && ((service == "deepLink" && op != "isDefault") || key == "app.setLoginItem" || key == "menu.setDockMenu")) status = "unavailable";
+      if (!packaged() && ((service == "deepLink" && op != "isDefault" && op != "getInitialUrls") || key == "app.setLoginItem" || key == "menu.setDockMenu")) status = "unavailable";
       if (service == "power" && (op == "getThermalState" || op == "thermalState")) status = "unavailable"; // no machine answers: svc_desktop.cc
       services[service][op] = status;
     }

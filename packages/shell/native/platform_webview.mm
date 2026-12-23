@@ -73,6 +73,11 @@ static NSArray *g_context_items_default = nil;
 static NSString *g_download_dir = nil;          // nil → ~/Downloads
 static NSMutableArray<NSString *> *g_opened_files; // queued until a page is ready / getOpenedFiles
 static BOOL g_page_ready = NO;
+BOOL platform_webview_page_ready(void) { return g_page_ready; }
+static void set_page_ready(BOOL ready) {
+  g_page_ready = ready;
+  if (ready) platform_deep_link_page_ready();
+}
 static char kStateKey;
 
 static NSMapTable<NSNumber *, SDWebViewState *> *states(void) {
@@ -163,7 +168,7 @@ static NSString *print_view(SDWebViewState *s, BOOL silent, NSString *pdfPath, N
   if ([t isEqual:@"ready"]) {
     if (platform_test_channel()) self.permissionFrame = message.frameInfo;
     NSString *app = platform_app_origin();
-    if (app && [origin_string(message.frameInfo.securityOrigin) isEqualToString:app]) g_page_ready = YES;
+    if (app && [origin_string(message.frameInfo.securityOrigin) isEqualToString:app]) set_page_ready(YES);
   } else if ([t isEqual:@"print"]) {
     if (NSString *e = print_view(self, NO, nil, nil, nil, nil)) NSLog(@"[shell] window.print(): %@", e);
   } else if ([t isEqual:@"close"]) {
@@ -1325,7 +1330,7 @@ void platform_register_webview(void) {
       return [c ok:@{@"pageReady" : @(g_page_ready)}];
     }
     if ([action isEqual:@"resetPageReady"]) {
-      g_page_ready = [c boolean:@"value" or:NO];
+      set_page_ready([c boolean:@"value" or:NO]);
       return [c ok:nil];
     }
     SDWebViewState *s = resolve(c);
