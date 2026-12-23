@@ -1,4 +1,5 @@
 /** Shared fixtures for the updater tests (not a test file itself). */
+import { lstatSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -55,6 +56,13 @@ export async function signedManifest(
 		} as Omit<UpdateManifest, "signature">,
 		privateKey,
 	);
+}
+
+/** Before a test that deletes `paths`, an installed app and its data: it's for a CI machine, thrown away after, and only when nothing is there yet. */
+export function assertDisposable(paths: string[], env: Record<string, string | undefined> = process.env): void {
+	if (!env.GITHUB_ACTIONS) throw new Error(`this test deletes ${paths.join(", ")}: it only runs on a CI machine (GITHUB_ACTIONS)`);
+	const there = paths.filter((path) => lstatSync(path, { throwIfNoEntry: false }));
+	if (there.length) throw new Error(`already there, and not this test's to delete: ${there.join(", ")}`);
 }
 
 /** Static host: serves files from a map path -> body/file. Records requests. */

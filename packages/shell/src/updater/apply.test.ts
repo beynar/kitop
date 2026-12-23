@@ -5,7 +5,7 @@
  * short-lived `sleep`.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdir, readdir, rm } from "node:fs/promises";
+import { chmod, cp, mkdir, readdir, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { createUpdater, type Staged, type UpdaterOptions } from "./index.ts";
 import { renderPs1Helper, renderShHelper, windowsLauncher, type HelperPlan } from "./helper.ts";
@@ -88,7 +88,7 @@ async function scenario(layout: Layout, extra: Partial<UpdaterOptions> = {}) {
 			relaunchCommand,
 			...extra,
 		});
-	return { dir, marker, installDir, installPath, v1: make("1.0.0"), v2: make("2.0.0") };
+	return { dir, marker, installDir, installPath, make, v1: make("1.0.0"), v2: make("2.0.0") };
 }
 
 /** check + download + apply with a dummy PID; resolves once the helper has exited. */
@@ -112,7 +112,7 @@ describe.if(sh)("apply: bare executable + sibling files (Linux/Windows layout)",
 	test("waits for the PID, swaps, keeps .old, relaunches, then confirm() cleans up", async () => {
 		const s = await scenario("exe");
 		let sawOldWhileRunning = false;
-		const { code, staged } = await runUpdate(s, {
+		const { code, staged, handle } = await runUpdate(s, {
 			relaunch: true,
 			beforeExit: async () => {
 				// The app is still "running": nothing may have been touched yet.
@@ -131,7 +131,7 @@ describe.if(sh)("apply: bare executable + sibling files (Linux/Windows layout)",
 
 		const state = (await s.v2.status())!;
 		expect(state).toMatchObject({ phase: "applied", from: "1.0.0", to: "2.0.0", attempts: 0 });
-		expect(await exists(join(s.dir, "data", "apply-helper.sh"))).toBe(false); // helper removed itself
+		expect(await exists(handle.scriptPath)).toBe(false); // helper removed itself
 
 		// New version starts healthy.
 		expect(await s.v2.rollbackIfNeeded()).toBe(false);
@@ -208,7 +208,6 @@ describe.if(sh)("apply: bare executable + sibling files (Linux/Windows layout)",
 	test("unwritable install dir is refused before spawning anything", async () => {
 		const s = await scenario("exe");
 		const staged = await s.v1.download((await s.v1.check())!);
-		const { chmod } = await import("node:fs/promises");
 		await chmod(s.installDir, 0o555);
 		cleanups.push(() => chmod(s.installDir, 0o755));
 		expect((await s.v1.apply(staged, { quit: false }).catch((e) => e)).code).toBe("not_writable");
@@ -287,6 +286,51 @@ describe.if(sh)("the last failure", () => {
 		expect(await exists(join(s.dir, "data", "failure.json"))).toBe(false);
 	});
 
+	test("confirming a version doesn't forget the failure of a newer one", async () => {
+		const s = await scenario("exe");
+		await runUpdate(s, { relaunch: false }); // 2.0.0, applied
+		await s.v2.rollbackIfNeeded();
+		const failure = { version: "3.0.0", code: "swap_failed", message: "no space left", date: "2026-12-23T00:00:00.000Z" };
+		await Bun.write(join(s.dir, "data", "failure.json"), JSON.stringify(failure));
+		await s.v2.confirm();
+		expect(await s.v2.status()).toBeNull();
+		expect(await s.v2.failure()).toEqual(failure as never);
+	});
+
+	/** 2.0.0 didn't start properly twice, and what it replaced is gone: it's still what runs. */
+	async function failedRollback(s: Awaited<ReturnType<typeof scenario>>) {
+		await runUpdate(s, { relaunch: false });
+		await rm(`${s.installPath}.old`);
+		await s.v2.rollbackIfNeeded();
+		expect(await s.v2.rollbackIfNeeded()).toBe(false);
+		expect(await read(s.installPath)).toContain("2.0.0");
+	}
+
+	test("a rollback that fails: the version still running says so, until it's dismissed", async () => {
+		const s = await scenario("exe");
+		await failedRollback(s);
+		const failure = { version: "2.0.0", code: "rollback_failed", message: expect.stringContaining("no backup of 1.0.0") };
+		expect(await s.v2.failure()).toMatchObject(failure);
+		await s.v2.rollbackIfNeeded(); // it never gets as far as confirm(): the next launch says it too
+		expect(await s.v2.failure()).toMatchObject(failure);
+		await s.v2.dismissFailure();
+		expect(await s.v2.failure()).toBeNull();
+		await s.v2.rollbackIfNeeded();
+		expect(await s.v2.failure()).toBeNull();
+	});
+
+	test("a rollback that fails, then a healthy start: nothing left to say", async () => {
+		for (const asked of [true, false]) {
+			const s = await scenario("exe");
+			await failedRollback(s);
+			if (asked) expect(await s.v2.failure()).not.toBeNull();
+			await s.v2.confirm();
+			expect(await s.v2.failure()).toBeNull();
+			expect(await exists(join(s.dir, "data", "failure.json"))).toBe(false);
+			expect(await s.v2.status()).toBeNull();
+		}
+	});
+
 	test("the app that didn't quit in time, and a helper that never finished, have their own codes", async () => {
 		const s = await scenario("exe", { waitTimeoutSec: 1 });
 		const staged = await s.v1.download((await s.v1.check())!);
@@ -319,6 +363,140 @@ describe.if(sh)("the last failure", () => {
 	});
 });
 
+// 2.0.0 is confirmed 5 s after its page, or as it quits, and nothing stops an install meanwhile.
+describe.if(sh)("confirm() while the next update is applied", () => {
+	const orders = ["confirm first", "apply first", "another process applies"] as const;
+	async function confirming(order: (typeof orders)[number]) {
+		const s = await scenario("exe");
+		const { staged } = await runUpdate(s, { relaunch: false });
+		await s.v2.rollbackIfNeeded();
+		// A backup and a staging folder that take a while to delete.
+		for (const dir of [`${s.installPath}.old`, staged.stagingDir]) {
+			await rm(dir, { recursive: true });
+			for (let i = 0; i < 600; i++) await Bun.write(join(dir, `${i % 10}`, `${i}`), "");
+		}
+		const payloadDir = join(s.dir, "data", "staging", "3.0.0", "payload");
+		await writeFakeExe(join(payloadDir, "myapp"), "3.0.0", s.marker);
+		const next = { ...staged, info: { ...staged.info, version: "3.0.0" }, stagingDir: join(payloadDir, ".."), payloadDir, entries: ["myapp"] };
+		const app = Bun.spawn(["sleep", "60"]);
+		cleanups.push(() => app.kill());
+		const apply = () => (order === "another process applies" ? s.make("2.0.0") : s.v2).apply(next, { relaunch: false, quit: false, waitForPid: app.pid });
+		const [handle] = order === "apply first" ? await Promise.all([apply(), s.v2.confirm()]) : await Promise.all([s.v2.confirm(), apply()]).then(([, handle]) => [handle]);
+		return { ...s, app, handle: handle!, staged };
+	}
+
+	for (const order of orders) {
+		test(`${order}: 3.0.0 keeps its helper and its state, and is installed`, async () => {
+			const s = await confirming(order);
+			expect(await s.v2.status()).toMatchObject({ phase: "applying", from: "2.0.0", to: "3.0.0" });
+			expect(await exists(s.handle.scriptPath)).toBe(true);
+			s.app.kill();
+			expect(await s.handle.exited!).toBe(0);
+			expect(await read(s.installPath)).toContain("3.0.0");
+			expect(await read(`${s.installPath}.old`)).toContain("2.0.0");
+			expect(await s.v2.status()).toMatchObject({ phase: "applied", to: "3.0.0" });
+		}, 20_000);
+	}
+
+	test("quitting for the update confirms the version that quits: neither waits for the other", async () => {
+		const s = await scenario("exe");
+		const staged = await s.v1.download((await s.v1.check())!);
+		const app = Bun.spawn(["sleep", "60"]);
+		cleanups.push(() => app.kill());
+		let quit = false;
+		const v1 = createUpdater({ manifestUrl: "https://example.com/update.json", publicKey: "AAAA", currentVersion: "1.0.0", appName: "TestApp", dataDir: s.v1.dataDir, platform: "linux", arch: "arm64", installPath: s.installPath, quit: async () => (await v1.confirm(), (quit = true)) });
+		await v1.apply(staged, { waitForPid: app.pid });
+		expect(quit).toBe(true);
+		expect(await v1.status()).toMatchObject({ phase: "applying", to: "2.0.0" });
+	});
+});
+
+// The machine can stop at any point. A fake `mv` ends the helper right after one of its calls.
+describe.if(sh)("a helper that stops half way", () => {
+	/** What a script that dies after its nth `mv` leaves, for each n until one gets to its end. */
+	async function* stops(layout: Layout) {
+		const s = await scenario(layout);
+		const staged = await s.v1.download((await s.v1.check())!);
+		const { command } = await s.v1.apply(staged, { dryRun: true, waitForPid: 99_999_999 });
+		const bin = join(s.dir, "bin");
+		const before = join(s.dir, "before");
+		for (const dir of [s.installDir, staged.payloadDir]) await cp(dir, join(before, dir), { recursive: true });
+		for (let n = 1; ; n++) {
+			await rm(join(s.dir, "calls"), { force: true });
+			for (const dir of [s.installDir, staged.payloadDir]) {
+				await rm(dir, { recursive: true, force: true });
+				await cp(join(before, dir), dir, { recursive: true });
+			}
+			await Bun.write(join(bin, "mv"), `#!/bin/sh\n/bin/mv "$@" || exit 1\necho >>'${s.dir}/calls'\n[ "$(wc -l <'${s.dir}/calls')" -lt ${n} ] || kill -9 $PPID\n`);
+			await chmod(join(bin, "mv"), 0o755);
+			const code = await Bun.spawn(command, { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } }).exited;
+			if (code === 0) return;
+			yield s;
+		}
+	}
+	const versionOf = async (file: string) => ((await exists(file)) ? /echo (\S+)/.exec(await read(file))![1] : null);
+
+	test("a file is never missing: it's the old one or the new one", async () => {
+		const seen: unknown[] = [];
+		for await (const s of stops("exe")) {
+			const version = await versionOf(s.installPath);
+			seen.push(version);
+			if (version === "2.0.0") expect(await versionOf(`${s.installPath}.old`)).toBe("1.0.0");
+			// Not one of them is replaced before all of the new ones are there.
+			if (version === "1.0.0" && !(await exists(join(s.installDir, "resources.dat.new")))) expect(await exists(join(s.installDir, "libnative.so.old"))).toBe(false);
+		}
+		expect(new Set(seen)).toEqual(new Set(["1.0.0", "2.0.0"]));
+	});
+
+	test("a bundle is missing for one instant, between two renames, with the old one and the new one whole next to its place", async () => {
+		const seen: unknown[] = [];
+		for await (const s of stops("app")) {
+			const app = join(s.installDir, "MyApp.app");
+			const at = (path: string) => versionOf(join(path, "Contents/MacOS/MyApp"));
+			seen.push([await at(app), await at(`${app}.old`), await at(`${app}.new`)]);
+		}
+		expect(seen).toEqual([
+			["1.0.0", null, "2.0.0"],
+			[null, "1.0.0", "2.0.0"],
+			["2.0.0", "1.0.0", null],
+			["2.0.0", "1.0.0", null], // the state is in place
+		]);
+	});
+});
+
+describe.if(sh)("the state can't be written", () => {
+	// Were it only logged, the new version would run with nothing to count its starts, and never be rolled back.
+	for (const layout of ["exe", "app"] as const) {
+		test(`${layout}: the previous version is put back, and it's the one that opens`, async () => {
+			const s = await scenario(layout);
+			const staged = await s.v1.download((await s.v1.check())!);
+			const { command } = await s.v1.apply(staged, { dryRun: true, relaunch: true, waitForPid: 99_999_999 });
+			const bin = join(s.dir, "bin");
+			await Bun.write(join(bin, "mv"), `#!/bin/sh\ncase "$*" in *state.json) exit 1;; esac\nexec /bin/mv "$@"\n`);
+			await chmod(join(bin, "mv"), 0o755);
+			expect(await Bun.spawn(command, { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } }).exited).toBe(1);
+			expect(await launchedVersion(s.marker)).toBe("1.0.0");
+			expect(await read(s.installPath)).toContain("1.0.0");
+			const left = (await readdir(s.installDir)).sort();
+			expect(left).toEqual(layout === "app" ? ["MyApp.app"] : ["libnative.so", "myapp"]);
+		});
+	}
+
+	// Writes there answer "no space left on device".
+	test.if(process.platform === "linux")("a full disk: nothing has moved when it's noticed", async () => {
+		const s = await scenario("exe");
+		const { code } = await runUpdate(s, {
+			relaunch: true,
+			beforeExit: async () => {
+				for (const name of ["state.json.tmp", "state.json.next"]) await symlink("/dev/full", join(s.dir, "data", name));
+			},
+		});
+		expect(code).toBe(1);
+		expect(await launchedVersion(s.marker)).toBe("1.0.0");
+		expect((await readdir(s.installDir)).sort()).toEqual(["libnative.so", "myapp"]);
+	});
+});
+
 describe.if(sh)("apply: macOS .app bundle", () => {
 	test("swaps <App>.app -> <App>.app.old, relaunches, confirm() deletes .old", async () => {
 		const s = await scenario("app");
@@ -326,7 +504,7 @@ describe.if(sh)("apply: macOS .app bundle", () => {
 		const { code, handle } = await runUpdate(s, { relaunch: true });
 		expect(code).toBe(0);
 		expect(handle.moves).toEqual([
-			{ src: expect.stringContaining("payload/MyApp.app"), dest: app, backup: `${app}.old`, existed: true },
+			{ src: expect.stringContaining("payload/MyApp.app"), dest: app, backup: `${app}.old`, existed: true, via: `${app}.new` },
 		]);
 		expect(await read(join(app, "Contents", "Info.plist"))).toContain("2.0.0");
 		expect(await read(join(`${app}.old`, "Contents", "MacOS", "MyApp"))).toContain("1.0.0");
@@ -367,7 +545,7 @@ describe("helper scripts", () => {
 	const plan: HelperPlan = {
 		waitPid: 4242,
 		waitTimeoutSec: 60,
-		moves: [{ src: "C:\\Users\\O'Brien\\AppData\\Local\\My App\\updates\\staging\\2.0.0\\payload\\myapp.exe", dest: "C:\\Users\\O'Brien\\Programs\\My App\\myapp.exe", backup: "C:\\Users\\O'Brien\\Programs\\My App\\myapp.exe.old", existed: true }],
+		moves: [{ src: "C:\\Users\\O'Brien\\AppData\\Local\\My App\\updates\\staging\\2.0.0\\payload\\myapp.exe", dest: "C:\\Users\\O'Brien\\Programs\\My App\\myapp.exe", backup: "C:\\Users\\O'Brien\\Programs\\My App\\myapp.exe.old", existed: true, via: "C:\\Users\\O'Brien\\Programs\\My App\\myapp.exe.new" }],
 		statePath: "C:\\Users\\O'Brien\\AppData\\Local\\My App\\updates\\state.json",
 		logPath: "C:\\Users\\O'Brien\\AppData\\Local\\My App\\updates\\helper.log",
 		appliedJson: JSON.stringify({ phase: "applied", note: "it's" }),
@@ -381,10 +559,22 @@ describe("helper scripts", () => {
 		const ps1 = renderPs1Helper(plan);
 		expect(ps1).toContain("$TargetPid = 4242");
 		expect(ps1).toContain("Move-Retry 'C:\\Users\\O''Brien\\Programs\\My App\\myapp.exe' 'C:\\Users\\O''Brien\\Programs\\My App\\myapp.exe.old'");
-		expect(ps1).toContain(`Write-State '{"phase":"applied","note":"it''s"}'`);
+		expect(ps1).toContain(`WriteAllText("$StatePath.next", '{"phase":"applied","note":"it''s"}')`);
 		expect(ps1).toContain("Start-Process -FilePath 'C:\\Users\\O''Brien\\Programs\\My App\\myapp.exe' -WorkingDirectory");
 		// No unescaped single quote inside any literal: every quote run has even length except the delimiters.
 		expect(ps1.includes("O'Brien")).toBe(false);
+	});
+
+	test("PowerShell helper: every new file and the state are there before the first rename", () => {
+		const move = (name: string) => ({ src: `S:\\${name}`, dest: `D:\\${name}`, backup: `D:\\${name}.old`, existed: true, via: `D:\\${name}.new` });
+		const ps1 = renderPs1Helper({ ...plan, moves: [move("a.exe"), move("b.dll")] });
+		const swap = ps1.slice(ps1.lastIndexOf("try {\n  # Everything"));
+		const at = (text: string) => {
+			expect(swap).toContain(text);
+			return swap.indexOf(text);
+		};
+		const order = ["Remove-Path 'D:\\b.dll.old'", "Move-Retry 'S:\\a.exe' 'D:\\a.exe.new'", "Move-Retry 'S:\\b.dll' 'D:\\b.dll.new'", 'WriteAllText("$StatePath.next"', "Move-Retry 'D:\\a.exe' 'D:\\a.exe.old'", "Move-Retry 'D:\\a.exe.new' 'D:\\a.exe'", "Move-Retry 'D:\\b.dll' 'D:\\b.dll.old'", "Move-Retry 'D:\\b.dll.new' 'D:\\b.dll'", 'Put-State "$StatePath.next"', "} catch {"].map(at);
+		expect(order).toEqual([...order].sort((a, b) => a - b));
 	});
 
 	test.if(sh)("sh helper quotes hostile paths safely", async () => {
@@ -397,7 +587,7 @@ describe("helper scripts", () => {
 		const script = renderShHelper({
 			...plan,
 			waitPid: 999999,
-			moves: [{ src: join(weird, "new"), dest: join(weird, "cur"), backup: join(weird, "cur.old"), existed: true }],
+			moves: [{ src: join(weird, "new"), dest: join(weird, "cur"), backup: join(weird, "cur.old"), existed: true, via: join(weird, "cur.new") }],
 			statePath: join(weird, "state.json"),
 			logPath: join(weird, "log"),
 			relaunch: null,

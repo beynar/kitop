@@ -1,7 +1,8 @@
 // The updater for the app's own pages, over its server:
 //
 //   POST /__desktop/update/check                → the update, or null
-//   POST /__desktop/update/install  { call }    → null once the app is quitting, or { pending: true }
+//   POST /__desktop/update/install  { call }    → null once the app is quitting, or { pending: true },
+//                                                 with `progress` when it joins an install under way
 //   POST /__desktop/update/wait     { call }    → the same, for an install still pending
 //   POST /__desktop/update/cancel   { call }    → null
 //   POST /__desktop/update/status               → { progress, failure }
@@ -10,6 +11,7 @@
 // `call` is the page's own id for its call: a page can't send an AbortSignal. `pending` because
 // WebKit is reported to drop a request after 60 s of silence, and a download can take longer. Nothing here
 // watches the page itself: closed or reloaded, it cancels nothing.
+import type { UpdateProgress } from "./events.ts";
 import type { Installer } from "./install.ts";
 
 export const UPDATE_PATH = "/__desktop/update/";
@@ -69,10 +71,13 @@ export function updateRoutes(installer: Installer | null, holdMs = HOLD_MS) {
 				if (!call.outcome) forget(id);
 				return Response.json(null);
 			}
+			let joined: UpdateProgress | undefined;
 			call.outcome ??= installer
-				.install({ signal: call.stop.signal })
+				.install({ signal: call.stop.signal, onProgress: (progress) => (joined ??= progress) })
 				.then((): Outcome => ({ ok: true }), (error): Outcome => ({ ok: false, error }))
 				.finally(() => forget(id));
+			// Told during the call itself: only this page has to know, and it isn't broadcast again.
+			if (joined) return Response.json({ pending: true, progress: joined }, { status: 202 });
 			return await answer(call.outcome);
 		} catch (err: any) {
 			return failed(err?.code ?? "internal", String(err?.message ?? err));

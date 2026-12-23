@@ -85,14 +85,14 @@ Archive layout:
 
 | Install | Archive top level | Swap |
 |---|---|---|
-| macOS `.app` | exactly one `<Name>.app/` (with `Contents/MacOS` and `Contents/Info.plist`) | `<Installed>.app` → `<Installed>.app.old`; staged `.app` moved in under the installed name |
-| Linux app folder (a folder with `.kitop-app`, from the `.tar.gz`) | exactly one folder, holding the running executable's name and `.kitop-app` | The folder → `<folder>.old`; the staged one moved in under the installed name. Nothing of the old version stays. |
+| macOS `.app` | exactly one `<Name>.app/` (with `Contents/MacOS` and `Contents/Info.plist`) | `<Installed>.app` → `<Installed>.app.old`; the staged `.app` takes the installed name |
+| Linux app folder (a folder with `.kitop-app`, from the `.tar.gz`) | exactly one folder, holding the running executable's name and `.kitop-app` | The folder → `<folder>.old`; the staged one takes the installed name. Nothing of the old version stays. |
 | AppImage (`$APPIMAGE`, when the executable runs from `$APPDIR`) | exactly one executable file | `<file>` hard-linked (copied if it can't be) to `<file>.old`, then replaced by one rename, under the installed name. |
 | Windows / bare Linux or macOS binary | the executable, plus any sibling files (e.g. a native lib) | each entry `X` replaces `<installdir>/X`; previous file kept as `X.old`. If the archive holds a single file, it replaces the running executable whatever its name (renamed exes). Otherwise an entry named like the running executable is required. A folder never replaces an executable: `layout_invalid`. |
 
 `.kitop-app` is written by the Linux packager and says the whole folder is the app. Without it, an archive made for a folder is refused rather than swapped: an executable copied into `~/.local/bin` must not take its neighbours with it. `$APPIMAGE` alone isn't trusted for the same reason: whatever an AppImage starts (a terminal, an IDE) inherits it, so the executable must also be under `$APPDIR`.
 
-A Linux folder or AppImage first goes to `<target>.new`, next to the install. If staging is on another filesystem that move is a copy, and it can fail or take time with the install untouched. What follows is one rename for a file and two for a folder.
+Everything first goes to `<target>.new`, next to the install. If staging is on another filesystem that move is a copy, and it can fail or take time with the install untouched. What follows is one rename for a file and two for a folder; on Windows, two for each file. What a power cut can still do is in the [docs](https://kitop.beynar.workers.dev/shipping/self-update#install-and-rollback).
 
 ### `patches`: delta updates
 
@@ -143,21 +143,22 @@ What happens:
    - Linux: `$XDG_DATA_HOME/<app>/updates` (default `~/.local/share`)
 3. **`apply()`** locates the install from `process.execPath` (on macOS, the outermost enclosing `.app`; on Linux, `$APPIMAGE` or the app folder) and checks that the install directory is writable. `download()` makes the same check first, so an install that can't be replaced fails before the download. Then it:
    - writes `state.json` with `{phase:"applying"}`;
-   - generates `<dataDir>/apply-helper.sh` (or `.ps1` on Windows) and starts it detached;
+   - generates `<dataDir>/apply-helper-<version>.sh` (or `.ps1` on Windows) and starts it detached;
    - quits.
 
    The helper:
    - waits for the app's PID to exit (default timeout 120 s; on timeout it changes nothing and records `failed`);
    - deletes stale `.old` copies; one that can't be deleted stops the update, with nothing moved;
-   - renames each current file or bundle to `.old` and moves the staged one in;
-   - writes `{phase:"applied", from, to, attempts:0}`;
+   - moves each staged file or bundle to `<target>.new`, and writes `{phase:"applied", from, to, attempts:0}` to `state.json.next`;
+   - links or copies each current file to `.old`;
+   - then only renames: a bundle or a folder to `.old`, each `.new` to its place, and `state.json.next` to `state.json`;
    - relaunches if asked, deletes itself, and exits.
 
-   If any move fails, it restores what it already moved, records `failed`, and relaunches the old version. Output goes to `<dataDir>/helper.log`.
+   If any of it fails, the state included, it restores what it already moved, records `failed`, and relaunches the old version. Output goes to `<dataDir>/helper.log`.
 4. **`rollbackIfNeeded()`**, at each start of the new version, increments `attempts`. When `attempts` reaches `maxAttempts` (default 2) without a `confirm()`, it restores the `.old` copies, marks the state `rolled-back`, and returns `true`. On Windows it renames the running exe aside instead of deleting it; the leftover `.bad` copy is removed on a later start. It also recovers from a helper that died mid-swap: if the state is `applying` for longer than the wait timeout plus 60 s, it restores anything missing.
-5. **`confirm()`** on the new version deletes the `.old` copies, the staging directory, the helper script, `state.json` and `failure.json`. On the previous version, after a failed swap, it deletes the leftovers and `state.json`.
+5. **`confirm()`** on the new version deletes the `.old` copies, the staging directory, the helper script, `state.json` and `failure.json`. On the previous version, after a failed swap, it deletes the leftovers and `state.json`. It waits for an `apply()` under way, and the other way round, and only deletes what belongs to its own update: the next one keeps its helper, its state and its `failure.json`.
 
-`failure()` returns the last update that failed or was rolled back: `{ version, code, message, date }`. `confirm()` doesn't forget it. It's in its own file, `failure.json`, so the app can show it at any time, until `dismissFailure()` or until that version or a newer one runs. A dismissed failure doesn't come back, and a rolled-back version is still skipped by `check()`.
+`failure()` returns the last update that failed or was rolled back: `{ version, code, message, date }`. `confirm()` doesn't forget it. It's in its own file, `failure.json`, so the app can show it at any time, until `dismissFailure()` or until that version or a newer one runs. After a `rollback_failed` that version is the one running, so it's told until its next `confirm()`. A dismissed failure doesn't come back, and a rolled-back version is still skipped by `check()`.
 
 `status()` returns the raw state.
 
@@ -178,8 +179,9 @@ App code runs in a Bun Worker, and `process.exit()` inside a Bun Worker ends onl
 `applications.ts` runs from `main.ts`, on macOS, with `update: { moveToApplications: true }`. It comes before `rollbackIfNeeded()`, so a launch that only leads to another doesn't count as one, and before the server, so leaving isn't taken for a crash. It uses `restart()` to open the other copy once this process has exited. What it does in each case is in the [docs](https://kitop.beynar.workers.dev/shipping/self-update#opened-from-its-dmg). What isn't obvious from there:
 
 - **`ditto --noqtn` keeps the quarantine attribute** (seen on macOS 26), and a quarantined copy would be run translocated again. `xattr -drs` removes it. Without `-s`, it would also remove it from what the app's links point to.
-- **The copy is made in a folder from `mkdtemp`**, next to the destination: only this user can enter it, so what `codesign` checked is what goes in place. `renamex_np` then swaps it with the app that was there, or refuses if something appeared where there was nothing. Neither follows a link. The two exist on APFS and not on every network disk, where the app stays put.
+- **The copy is made in a folder from `mkdtemp`**, next to the destination: only this user can enter it, so what `codesign` checked is what goes in place. `renamex_np` then swaps it with the app that was there, or refuses if something appeared where there was nothing. Neither follows a link. What the swap gives back is checked before it's deleted: anything but the app and version it was meant to replace, and closed, is swapped back. The two exist on APFS and not on every network disk, where the app stays put.
 - **Whether the other copy is open** comes from the path the kernel has for each process. `ps` only has the name a process was started with. `<app> --mcp`, which an agent's client keeps running, isn't the app being open.
+- **One launch at a time**: the whole decision and the move hold a lock on the app's data folder (`O_EXLOCK`). It's the kernel's, so it goes with a process that dies.
 - **`.move-to-applications`**, in the app's data folder, is written when the app leaves and deleted once it runs from a place where it can stay. That's how it knows it's going round in circles.
 
 ### Test and override options

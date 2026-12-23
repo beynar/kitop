@@ -2,10 +2,10 @@
 // from its .dmg, or run by macOS at an App Translocation address, stands on a read-only disk: it can
 // never be replaced. At launch it goes to Applications instead, and opens again from there.
 import { dlopen, FFIType, ptr, read } from "bun:ffi";
-import { accessSync, constants, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { accessSync, closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, rename, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { cstr } from "../ffi.ts";
 import { appDirs } from "../os.ts";
 import type { UpdateConfig } from "../types.ts";
@@ -53,6 +53,8 @@ const RETURN_MS = 60_000;
 const MAX_RETURNS = 2;
 /** A copy still there after this long was cut short: nobody is making it any more. */
 const STALE_COPY_MS = 60 * 60_000;
+/** Another launch of this app, moving it too, has this long to be done. */
+const TURN_MS = 60_000;
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -127,6 +129,28 @@ async function opensTranslocated(app: string, exec: Run): Promise<boolean> {
 
 const signedLike = (mine: string, other: string, exec: Run) => verifyMacUpdate(mine, other, exec).then(() => true, () => false);
 
+/** One launch of this app decides and moves at a time. The lock is the kernel's, on the app's data folder: it goes when this process does. */
+async function takeTurn(data: string): Promise<() => void> {
+	const O_EXLOCK = 0x20;
+	mkdirSync(data, { recursive: true });
+	for (const end = Date.now() + TURN_MS; ; await Bun.sleep(50)) {
+		try {
+			const lock = openSync(data, constants.O_RDONLY | constants.O_NONBLOCK | O_EXLOCK);
+			return () => closeSync(lock);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EAGAIN") throw error;
+			if (Date.now() > end) throw new Error("another launch of it is still at it");
+		}
+	}
+}
+
+/** Throws unless what's at `path` is still the app it was decided to replace, and nobody has opened it. */
+async function sameAsDecided(replacing: Bundle, path: string, exec: Run): Promise<void> {
+	if (await isOpen({ ...replacing, path }, exec)) throw new Error(`${replacing.path} was opened meanwhile`);
+	const now = lstatSync(path, { throwIfNoEntry: false })?.isDirectory() ? await bundleAt(path, exec) : null;
+	if (now?.identifier !== replacing.identifier || now.version !== replacing.version) throw new Error(`${replacing.path} changed meanwhile`);
+}
+
 /**
  * The whole app at `path`, or nothing. It's copied and checked in a folder only this user can enter,
  * then takes its place in one step: the app that was there is never missing, a link is never
@@ -141,6 +165,7 @@ async function putInPlace(from: string, path: string, identifier: string, replac
 	const prefix = `.${identifier}.move-`;
 	await mkdir(folder, { recursive: true });
 	const temporary = await mkdtemp(join(folder, prefix));
+	let ours = true;
 	try {
 		const copy = join(temporary, "copy.app");
 		await tool("/usr/bin/ditto", "--noqtn", from, copy);
@@ -151,12 +176,25 @@ async function putInPlace(from: string, path: string, identifier: string, replac
 			await tool(...unquarantine);
 		}
 		await tool("/usr/bin/codesign", "--verify", "--deep", "--strict", copy);
-		if (replacing && (await isOpen(replacing, exec))) throw new Error(`${path} was opened meanwhile`);
+		if (replacing) await sameAsDecided(replacing, path, exec);
 		const { renamex_np, __error } = system();
 		const [RENAME_SWAP, RENAME_EXCL] = [2, 4];
+		const { ino } = lstatSync(copy);
 		if (renamex_np(cstr(copy), cstr(path), replacing ? RENAME_SWAP : RENAME_EXCL) !== 0) throw new Error(`can't put it at ${path} (errno ${read.i32(__error()!)})`);
+		// Between that last look and the swap, something else can have come: an installer, an update.
+		if (replacing)
+			await sameAsDecided(replacing, copy, exec).catch(async (error) => {
+				const back = [RENAME_SWAP, RENAME_EXCL].some((flag) => renamex_np(cstr(copy), cstr(path), flag) === 0);
+				const left = lstatSync(copy, { throwIfNoEntry: false });
+				if (back && (!left || left.ino === ino)) throw error;
+				// Not back, or yet another one was there: only our own copy is ours to delete.
+				ours = false;
+				const kept = join(folder, `.${identifier}.kept-${basename(temporary).slice(prefix.length)}`);
+				await rename(temporary, kept);
+				throw new Error(`${messageOf(error)}, and what was there is kept in ${kept}`);
+			});
 	} finally {
-		await rm(temporary, { recursive: true, force: true }).catch(() => {}); // the replaced app went there
+		if (ours) await rm(temporary, { recursive: true, force: true }).catch(() => {}); // the replaced app went there
 	}
 	for (const name of await readdir(folder).catch(() => [])) {
 		const left = join(folder, name);
@@ -187,11 +225,13 @@ export async function moveToApplications(app: MovingApp, seams: MoveSeams = {}):
 	if (kind !== "app-bundle") return false;
 	const departure = join(seams.dataDir ?? appDirs(app.identifier).data, ".move-to-applications");
 	const exec = seams.exec ?? runTool;
+	let done = () => {};
 	try {
 		if (replaceable(target)) {
 			rmSync(departure, { force: true });
 			return false;
 		}
+		done = await takeTurn(dirname(departure));
 		const here = realpathSync(target);
 		const mine = await bundleAt(here, exec);
 		if (mine?.identifier !== app.identifier) throw new Error(`its Info.plist doesn't say ${app.identifier} and a semver version`);
@@ -243,11 +283,15 @@ export async function moveToApplications(app: MovingApp, seams: MoveSeams = {}):
 			if (bundle?.identifier === app.identifier) installed.push(bundle);
 		}
 
+		let open: Bundle | undefined;
 		for (const other of installed) {
 			if (!(await isOpen(other, exec))) continue;
+			open = other;
+			if (!(await signedLike(here, other.path, exec))) continue;
 			console.log(`[shell] ${other.path} (${other.version}) is already open: bringing it forward instead of ${here} (${mine.version})`);
 			return await reopen(other.path, false);
 		}
+		if (open) throw new Error(`${open.path} is already open, and its signature isn't good`);
 
 		let destination: { path: string; replacing?: Bundle; copy: boolean } | undefined;
 		for (const other of installed) {
@@ -265,7 +309,6 @@ export async function moveToApplications(app: MovingApp, seams: MoveSeams = {}):
 		const last = lastDeparture(departure, mine.version);
 		const returns = last ? last.returns + (Math.abs(Date.now() - last.at) < RETURN_MS ? 1 : 0) : 0;
 		const remember = (at: number) => {
-			mkdirSync(dirname(departure), { recursive: true });
 			writeFileSync(departure, JSON.stringify({ version: mine.version, at, returns } satisfies Departure));
 		};
 		if (last && returns >= MAX_RETURNS) {
@@ -280,5 +323,7 @@ export async function moveToApplications(app: MovingApp, seams: MoveSeams = {}):
 	} catch (error) {
 		console.error(`[shell] can't update itself from ${target}, and wasn't moved to Applications: ${messageOf(error)}`);
 		return false;
+	} finally {
+		done();
 	}
 }

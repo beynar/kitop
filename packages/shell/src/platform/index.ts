@@ -1467,20 +1467,33 @@ const inProcess = () => (globalThis as Record<symbol, InProcessUpdater | undefin
 async function updateRoute<T>(op: string, body?: { call: string }): Promise<T> {
 	if (typeof location === 'undefined') throw new NativeApiError('unavailable', 'the updater runs inside the kitop shell');
 	const res = await fetch(`/__desktop/update/${op}`, { method: 'POST', ...(body && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) });
-	const answer = await res.json().catch(() => null);
+	const answer = await res.json().catch(() => undefined);
 	// `vite dev` has no updater: SvelteKit answers, with a 404 of its own.
 	if (!res.ok) throw new NativeApiError(answer?.code ?? (res.status === 404 ? 'unavailable' : 'internal'), answer?.message ?? `update ${op} failed`);
+	// null is an answer, "no update" or "done": a page of the app's, or nothing at all, isn't.
+	if (answer === undefined) throw new NativeApiError('internal', `update ${op}: the answer isn't the updater's, but ${res.headers.get('content-type') ?? 'something'} it can't read`);
 	return answer as T;
 }
 
 async function installFromPage({ onProgress, signal }: InstallOptions): Promise<void> {
 	if (signal?.aborted) throw new NativeApiError('aborted', 'the install was canceled');
 	const call = crypto.randomUUID();
-	const off = onProgress && updater.onProgress((progress) => progress && onProgress(progress));
+	let told = false;
+	const off = onProgress && updater.onProgress((progress) => {
+		if (!progress) return;
+		told = true;
+		onProgress(progress);
+	});
 	const cancel = () => void updateRoute('cancel', { call }).catch(() => {});
 	signal?.addEventListener('abort', cancel, { once: true });
 	try {
-		let answer = await updateRoute<{ pending: true } | null>('install', { call });
+		let answer = await updateRoute<{ pending: true; progress?: UpdateProgress } | null>('install', { call });
+		// It joined one under way, and nothing newer was broadcast meanwhile.
+		if (answer?.progress && !told) {
+			try {
+				onProgress?.(answer.progress);
+			} catch { /* as for a broadcast: a listener that throws doesn't stop the install */ }
+		}
 		while (answer?.pending) answer = await updateRoute('wait', { call });
 	} finally {
 		off?.();

@@ -39,7 +39,7 @@ if (update) console.log(update.currentVersion, update.version);
 
 `check()` takes no arguments. It still accepts `(currentVersion, options)` from an older API; both are ignored, and the feed comes from `desktop.config.ts`.
 
-Rejects with `unavailable` when the shell updater is absent or no update configuration exists. Feed errors include `manifest_fetch_failed`, `manifest_invalid`, `signature_invalid`, `name_mismatch` and `channel_mismatch`. Page calls reject with `NativeApiError` carrying the updater's code; in-process server calls propagate updater errors directly. Check results are not native capability-registry operations.
+Rejects with `unavailable` when the shell updater is absent or no update configuration exists. Feed errors include `manifest_fetch_failed`, `manifest_invalid`, `signature_invalid`, `name_mismatch` and `channel_mismatch`. Page calls reject with `NativeApiError` carrying the updater's code; in-process server calls propagate updater errors directly. In a page, an answer that isn't the updater's (HTML, nothing, cut JSON) rejects with `internal`, here and in the calls below: it's never taken for "no update". Check results are not native capability-registry operations.
 
 ### `AvailableUpdate.downloadAndInstall(options?)`
 
@@ -131,7 +131,7 @@ Files are replaced after the app has quit, so nothing in the app sees that part 
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `version` | `string` | The version that isn't installed. |
+| `version` | `string` | The version of that update. |
 | `code` | `UpdateFailureCode` | See below. |
 | `message` | `string` | In English, for a log or a support request. |
 | `date` | `string` | ISO 8601. |
@@ -142,9 +142,9 @@ Files are replaced after the app has quit, so nothing in the app sees that part 
 | `quit_timeout` | The app didn't quit within two minutes. Nothing was touched. | Yes |
 | `helper_stopped` | The helper was ended before it finished, by a shutdown for instance. | Yes |
 | `rolled_back` | The new version didn't start properly twice. The previous one was put back. | No, that version is skipped |
-| `rollback_failed` | The new version didn't start properly twice, and there was no previous copy to put back. | Yes |
+| `rollback_failed` | The new version didn't start properly twice, and there was no previous copy to put back. It's still the one that runs. | No, it's installed |
 
-`failure` stays until you call `dismissFailure()`, or until that version or a newer one runs. Dismissing it doesn't change what `check()` offers. An install that stops before the app quits (a download that fails, a cancel) isn't a `failure`: its call rejects.
+`failure` stays until you call `dismissFailure()`, or until that version or a newer one runs. With `rollback_failed` that version is what runs, so `failure` stays until it has started well: a page that stays up for 5 seconds. Dismissing it doesn't change what `check()` offers. An install that stops before the app quits (a download that fails, a cancel) isn't a `failure`: its call rejects.
 
 ```ts
 // Server code, at launch.
@@ -180,7 +180,9 @@ Updating requires a configured feed, an artifact for the running platform/archit
   <p>
     {failure.code === 'rolled_back'
       ? `Version ${failure.version} didn't start properly. The previous one is back.`
-      : `Version ${failure.version} couldn't be installed.`}
+      : failure.code === 'rollback_failed'
+        ? `Version ${failure.version} didn't start properly. Download the app again if this goes on.`
+        : `Version ${failure.version} couldn't be installed.`}
     <button onclick={() => host.update.dismissFailure()}>OK</button>
   </p>
 {/if}

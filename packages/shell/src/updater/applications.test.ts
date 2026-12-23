@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { moveToApplications, type MoveSeams } from "./applications.ts";
 import { runTool, type Run } from "./signature.ts";
-import { waitFor } from "./test-utils.ts";
+import { assertDisposable, waitFor } from "./test-utils.ts";
 
 const ID = "dev.kitop.move-test";
 // What a shell or a pattern would trip on.
@@ -21,6 +21,22 @@ const run = (...argv: string[]) => {
 const quarantine = (path: string, flags = "0081") => run("/usr/bin/xattr", "-wr", "com.apple.quarantine", `${flags};00000000;Safari;11111111-1111-1111-1111-111111111111`, path);
 const quarantined = (path: string) => run("/usr/bin/xattr", "-lrs", path).includes("com.apple.quarantine");
 const verifies = (path: string) => Bun.spawnSync(["/usr/bin/codesign", "--verify", "--deep", "--strict", path]).exitCode === 0;
+
+// examples/notes/tests/applications-real.test.ts deletes the app from the real Applications.
+test("the test on the real Applications refuses a machine that's used, and an app or data already there", () => {
+	const folder = mkdtempSync(join(tmpdir(), "kitop-disposable-"));
+	try {
+		const [app, data] = [join(folder, "App.app"), join(folder, "data")];
+		expect(() => assertDisposable([app, data], {})).toThrow("only runs on a CI machine");
+		expect(() => assertDisposable([app, data], { GITHUB_ACTIONS: "true" })).not.toThrow();
+		symlinkSync(join(folder, "nowhere"), app);
+		mkdirSync(data);
+		expect(() => assertDisposable([app, data], { GITHUB_ACTIONS: "true" })).toThrow(`not this test's to delete: ${app}, ${data}`);
+		expect(readdirSync(folder)).toHaveLength(2);
+	} finally {
+		rmSync(folder, { recursive: true });
+	}
+});
 
 describe.if(process.platform === "darwin")("moveToApplications", () => {
 	let root: string;
@@ -80,6 +96,19 @@ describe.if(process.platform === "darwin")("moveToApplications", () => {
 		expect(quits).toBe(0);
 		await Bun.sleep(150); // what it would have left behind
 		expect(openings()).toEqual([]);
+	};
+	/** `act`, once the copy is made and the app there was looked at for the last time: before the swap, nothing else is asked. */
+	const onceDecided = (act: () => unknown): Run => {
+		let copied = false;
+		return async (argv) => {
+			const result = await runTool(argv);
+			if (argv[0] === "/usr/bin/ditto") copied = true;
+			else if (copied && argv[0] === "/usr/bin/plutil" && argv.at(-1)!.startsWith(inSystem())) {
+				copied = false;
+				await act();
+			}
+			return result;
+		};
 	};
 	/** Only the apps: no copy left half way. */
 	const nothingElse = () => {
@@ -342,6 +371,91 @@ describe.if(process.platform === "darwin")("moveToApplications", () => {
 			expect(version(inSystem())).toBe("1.0.0");
 			nothingElse();
 		}, 60_000);
+
+		test("opened just before they trade places: it gets its place back", async () => {
+			const older = makeApp(system, "1.0.0", { from: process.execPath });
+			const exec = onceDecided(() => running(older));
+			await stays(launch(onDisk("1.1.0"), { exec }), /was opened meanwhile/);
+			expect(version(inSystem())).toBe("1.0.0");
+			nothingElse();
+		}, 60_000);
+
+		test("it isn't signed like this one: it isn't opened, and neither is a second one", async () => {
+			const other = makeApp(user, "1.2.0", { from: process.execPath });
+			await running(other);
+			writeFileSync(join(other, "Contents/Resources/added"), "");
+			await stays(launch(onDisk("1.1.0")), /already open, and its signature isn't good/);
+			expect(readdirSync(system)).toEqual([]);
+
+			// Unless a good one is open too.
+			chmodSync(system, 0o755);
+			await running(makeApp(system, "1.0.0", { from: process.execPath }));
+			expect(await launch(join(disk, `${NAME}.app`))).toBe(true);
+			await openedWith(inSystem());
+		}, 60_000);
+	});
+
+	describe("someone else installs meanwhile", () => {
+		const replaceBy = (there: string, options?: Parameters<typeof makeApp>[2]) => {
+			rmSync(inSystem(), { recursive: true });
+			makeApp(system, there, options);
+		};
+
+		for (const [what, there, id] of [["a newer version", "3.0.0", ID], ["another app", "1.0.0", "com.example.other"]] as const) {
+			test(`${what}, during the copy: it stays`, async () => {
+				makeApp(system, "1.0.0");
+				const exec: Run = async (argv) => {
+					if (argv[0] === "/usr/bin/ditto") replaceBy(there, { id });
+					return runTool(argv);
+				};
+				await stays(launch(onDisk("2.0.0"), { exec }), /changed meanwhile/);
+				expect(run("/usr/bin/plutil", "-p", join(inSystem(), "Contents/Info.plist"))).toContain(`"${id}"`);
+				expect(version(inSystem())).toBe(there);
+				nothingElse();
+			});
+
+			test(`${what}, just before they trade places: it gets its place back`, async () => {
+				makeApp(system, "1.0.0");
+				const exec = onceDecided(() => replaceBy(there, { id }));
+				await stays(launch(onDisk("2.0.0"), { exec }), /changed meanwhile/);
+				expect(run("/usr/bin/plutil", "-p", join(inSystem(), "Contents/Info.plist"))).toContain(`"${id}"`);
+				expect(version(inSystem())).toBe(there);
+				expect(verifies(inSystem())).toBe(true);
+				nothingElse();
+			});
+		}
+
+		test("one more while it gets its place back: neither is deleted", async () => {
+			makeApp(system, "1.0.0");
+			const exec: Run = async (argv) => {
+				const result = await decided(argv);
+				if (argv[0] === "/usr/bin/plutil" && argv.at(-1)!.includes("/copy.app/")) replaceBy("4.0.0");
+				return result;
+			};
+			const decided = onceDecided(() => replaceBy("3.0.0"));
+			await stays(launch(onDisk("2.0.0"), { exec }), /changed meanwhile.*kept in/);
+			expect(version(inSystem())).toBe("3.0.0");
+			const kept = readdirSync(system).find((name) => name.startsWith(`.${ID}.kept-`))!;
+			expect(version(join(system, kept, "copy.app"))).toBe("4.0.0");
+		});
+
+		test("two launches of this app: one after the other, and the newer one is what stays", async () => {
+			makeApp(system, "1.0.0");
+			const newer = makeApp(join(root, "disk 2"), "3.0.0");
+			chmodSync(dirname(newer), 0o555);
+			let second: Promise<boolean> | undefined;
+			const exec: Run = async (argv) => {
+				// Time enough for the other one to be done, if nothing held it.
+				if (argv[0] === "/usr/bin/ditto") await Promise.race([(second = launch(newer)), Bun.sleep(1500)]);
+				return runTool(argv);
+			};
+			expect(await launch(onDisk("2.0.0"), { exec })).toBe(true);
+			expect(await second).toBe(true);
+			await waitFor(() => openings().length === 2);
+			expect(version(inSystem())).toBe("3.0.0");
+			expect(verifies(inSystem())).toBe(true);
+			nothingElse();
+		});
 	});
 
 	describe("what fails leaves everything as it was", () => {

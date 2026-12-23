@@ -53,6 +53,9 @@ jobs:
         env:
           UPDATE_E2E: ${{ runner.temp }}/update
         run: bun test --timeout 180000 tests/update-real.test.ts
+      # The next test refuses to start where the app already has data: it would delete it.
+      - name: Delete what 0.1.0 left
+        run: rm -rf "$HOME/Library/Application Support/dev.kitop.notes" "$HOME/Library/Logs/dev.kitop.notes"
       - name: Opened from its .dmg, it moves to Applications
         working-directory: examples/notes
         env:

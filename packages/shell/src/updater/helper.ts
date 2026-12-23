@@ -3,9 +3,14 @@
  * place on every OS, so apply() writes a tiny script, starts it detached, and
  * quits. The script waits for our PID to disappear, swaps files (keeping the
  * previous ones as `<name>.old`), writes the state file, and optionally
- * relaunches. If any move fails it restores what it already moved. On Linux an
- * app folder or AppImage comes through `via`: after that, a folder is two
- * renames and a file a single atomic one, with the backup hard-linked first.
+ * relaunches. If anything fails it restores what it already moved.
+ *
+ * The machine can stop at any point, so what can fail or take time comes first,
+ * with the install untouched: the new files go to `via`, next to their place,
+ * and the state is written next to its own. Then there are only renames. A file
+ * takes a single atomic one, for its backup is made before (a hard link, or a
+ * copy). A folder takes two, one right after the other, and so does each file
+ * on Windows.
  *
  * All values are embedded as quoted literals (no argument parsing in the
  * script); quoting is single-quote based for both sh and PowerShell.
@@ -15,10 +20,12 @@ import type { Move } from "./state.ts";
 /** How long the helper waits for the app to exit, by default. */
 export const HELPER_WAIT_SEC = 120;
 
+export type PlannedMove = Move & { via: string };
+
 export interface HelperPlan {
 	waitPid: number;
 	waitTimeoutSec: number;
-	moves: Move[];
+	moves: PlannedMove[];
 	statePath: string;
 	logPath: string;
 	/** Precomputed state JSON written on each outcome. */
@@ -48,26 +55,34 @@ export function renderShHelper(p: HelperPlan): string {
 		.map((m, i) => ({ m, i }))
 		.reverse()
 		.map(
-			({ m, i }) =>
-				`  if ${exists(m.backup)}; then rm -rf ${q(m.dest)}; mv -f ${q(m.backup)} ${q(m.dest)}; elif [ "$DONE_${i}" = 1 ]; then rm -rf ${q(m.dest)}; fi${m.via ? `\n  rm -rf ${q(m.via)} ${q(`${m.backup}.tmp`)}` : ""}`,
+			// The last `rm`: a file nothing has replaced yet has two names, and `mv` can leave them both.
+			({ m, i }) => `  if ${exists(m.backup)}; then
+    if [ -d ${q(m.dest)} ] || [ -d ${q(m.backup)} ]; then
+      if ${exists(m.dest)}; then rm -rf ${q(m.via)}; mv -f ${q(m.dest)} ${q(m.via)}; fi && mv -f ${q(m.backup)} ${q(m.dest)}
+    else
+      mv -f ${q(m.backup)} ${q(m.dest)} && rm -f ${q(m.backup)}
+    fi
+  elif [ "$DONE_${i}" = 1 ]; then
+    rm -rf ${q(m.dest)}
+  fi
+  rm -rf ${q(m.via)} ${q(`${m.backup}.tmp`)}`,
 		)
 		.join("\n");
-	const swap = p.moves
-		.map((m, i) => {
-			if (m.via) {
-				const copy = `{ cp -p ${q(m.dest)} ${q(`${m.backup}.tmp`)} && mv -f ${q(`${m.backup}.tmp`)} ${q(m.backup)}; }`;
-				return `rm -rf ${q(m.via)}
-mv -f ${q(m.src)} ${q(m.via)} || fail
-if [ -d ${q(m.dest)} ]; then
-  mv -f ${q(m.dest)} ${q(m.backup)} || fail
-elif ${exists(m.dest)}; then
+	const stage = p.moves.map((m) => `rm -rf ${q(m.via)} && mv -f ${q(m.src)} ${q(m.via)} || fail`).join("\n");
+	const link = p.moves
+		.map((m) => {
+			const copy = `{ cp -p ${q(m.dest)} ${q(`${m.backup}.tmp`)} && mv -f ${q(`${m.backup}.tmp`)} ${q(m.backup)}; }`;
+			return `if [ -f ${q(m.dest)} ] && [ ! -L ${q(m.dest)} ] && [ ! -d ${q(m.via)} ]; then
   ln -f ${q(m.dest)} ${q(m.backup)} 2>/dev/null || ${copy} || fail
-fi
-mv -f ${q(m.via)} ${q(m.dest)} || fail
-DONE_${i}=1`;
-			}
-			return `if ${exists(m.dest)}; then mv -f ${q(m.dest)} ${q(m.backup)} || fail; fi\nmv -f ${q(m.src)} ${q(m.dest)} || fail\nDONE_${i}=1`;
+fi`;
 		})
+		.join("\n");
+	const swap = p.moves
+		.map(
+			(m, i) => `if ${exists(m.dest)} && ! ${exists(m.backup)}; then mv -f ${q(m.dest)} ${q(m.backup)} || fail; fi
+mv -f ${q(m.via)} ${q(m.dest)} || fail
+DONE_${i}=1`,
+		)
 		.join("\n");
 	return `#!/bin/sh
 # kitop updater helper (generated; safe to delete).
@@ -83,7 +98,7 @@ restore() {
   log "swap failed, restoring previous files"
 ${restore || "  :"}
 }
-fail() { restore; write_state ${q(p.failedSwapJson)}; relaunch; exit 1; }
+fail() { restore; rm -f "$STATE.next"; write_state ${q(p.failedSwapJson)}; relaunch; exit 1; }
 # Nothing moved yet. restore() must not run: it would put this stale backup in place of the install.
 stale() { log "cannot remove the old backup $1"; write_state ${q(p.failedSwapJson)}; relaunch; exit 1; }
 
@@ -98,10 +113,18 @@ while kill -0 ${p.waitPid} 2>/dev/null; do
   sleep 0.1
 done
 
-# Drop stale backups from an older update before touching anything.
+# Everything that can fail or take time, with the install as it was. Stale backups from an older
+# update go first, then the new files come next to the old ones.
 ${p.moves.map((m) => `rm -rf ${q(m.backup)}\nif ${exists(m.backup)}; then stale ${q(m.backup)}; fi`).join("\n")}
+${stage}
+printf '%s\\n' ${q(p.appliedJson)} > "$STATE.next" || fail
+# The backup of a file: one rename then replaces it, and it's never missing.
+${link}
+
+# From here on, only renames.
 ${swap}
-write_state ${q(p.appliedJson)}
+# Without it, nothing would count the starts of the new version: it doesn't run.
+mv -f "$STATE.next" "$STATE" || fail
 log "applied"
 relaunch
 rm -f "$0"
@@ -121,29 +144,37 @@ export function renderPs1Helper(p: HelperPlan): string {
 		.map((m, i) => ({ m, i }))
 		.reverse()
 		.map(
-			({ m, i }) =>
-				`  if (Test-Path -LiteralPath ${q(m.backup)}) { Remove-PathQuiet ${q(m.dest)}; Move-Item -LiteralPath ${q(m.backup)} -Destination ${q(m.dest)} -Force }\n  elseif ($script:done[${i}]) { Remove-PathQuiet ${q(m.dest)} }`,
+			({ m, i }) => `  if ($script:done[${i}]) { Remove-Path ${q(m.via)}; Move-Retry ${q(m.dest)} ${q(m.via)} }
+  if ($script:saved[${i}]) { Move-Retry ${q(m.backup)} ${q(m.dest)} }
+  Remove-PathQuiet ${q(m.via)}`,
 		)
 		.join("\n");
 	const swap = p.moves
 		.map(
-			(m, i) =>
-				`  if (Test-Path -LiteralPath ${q(m.dest)}) { Move-Retry ${q(m.dest)} ${q(m.backup)} }\n  Move-Retry ${q(m.src)} ${q(m.dest)}\n  $script:done[${i}] = $true`,
+			(m, i) => `  if (Test-Path -LiteralPath ${q(m.dest)}) { Move-Retry ${q(m.dest)} ${q(m.backup)}; $script:saved[${i}] = $true }
+  Move-Retry ${q(m.via)} ${q(m.dest)}; $script:done[${i}] = $true`,
 		)
 		.join("\n");
 	return `# kitop updater helper (generated; safe to delete).
 $ErrorActionPreference = 'Stop'
 $StatePath = ${q(p.statePath)}
 $LogPath = ${q(p.logPath)}
-function Log([string]$m) { Add-Content -LiteralPath $LogPath -Value ("[{0}] {1}" -f (Get-Date -Format o), $m) }
-function Write-State([string]$json) {
-  $tmp = "$StatePath.tmp"
-  [System.IO.File]::WriteAllText($tmp, $json)  # UTF-8 without BOM
+# On a full disk, a line less in the log must not keep the app from coming back.
+function Log([string]$m) { try { Add-Content -LiteralPath $LogPath -Value ("[{0}] {1}" -f (Get-Date -Format o), $m) } catch {} }
+function Put-State([string]$from) {
   if (Test-Path -LiteralPath $StatePath) { Remove-Item -LiteralPath $StatePath -Force }
-  Move-Item -LiteralPath $tmp -Destination $StatePath
+  Move-Item -LiteralPath $from -Destination $StatePath
+}
+function Write-State([string]$json) {
+  [System.IO.File]::WriteAllText("$StatePath.tmp", $json)  # UTF-8 without BOM
+  Put-State "$StatePath.tmp"
 }
 function Remove-PathQuiet([string]$p) {
   if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
+}
+function Remove-Path([string]$p) {
+  Remove-PathQuiet $p
+  if (Test-Path -LiteralPath $p) { throw "cannot remove $p" }
 }
 # Files can stay locked briefly after exit (AV scanners, WebView2 children): retry.
 function Move-Retry([string]$src, [string]$dst) {
@@ -156,6 +187,8 @@ function Move-Retry([string]$src, [string]$dst) {
 function Relaunch {
 ${relaunch}
 }
+# By move: the backup is this update's own, the new file is in place.
+$script:saved = @{}
 $script:done = @{}
 function Restore {
   Log 'swap failed, restoring previous files'
@@ -175,14 +208,21 @@ while (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue) {
 }
 
 try {
-${p.moves.map((m) => `  Remove-PathQuiet ${q(m.backup)}`).join("\n")}
+  # Everything that can fail or take time, with the install as it was: stale backups from an older
+  # update go, the new files come next to the old ones, the state is written.
+${p.moves.map((m) => `  Remove-Path ${q(m.backup)}`).join("\n")}
+${p.moves.map((m) => `  Remove-Path ${q(m.via)}\n  Move-Retry ${q(m.src)} ${q(m.via)}`).join("\n")}
+  [System.IO.File]::WriteAllText("$StatePath.next", ${q(p.appliedJson)})
+  # From here on, only renames.
 ${swap}
-  Write-State ${q(p.appliedJson)}
+  # Without it, nothing would count the starts of the new version: it doesn't run.
+  Put-State "$StatePath.next"
   Log 'applied'
 } catch {
   Log "error: $_"
   try { Restore } catch { Log "restore error: $_" }
-  Write-State ${q(p.failedSwapJson)}
+  try { Write-State ${q(p.failedSwapJson)} } catch { Log "state error: $_" }
+  Remove-PathQuiet "$StatePath.next"
   Relaunch
   exit 1
 }

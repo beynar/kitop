@@ -97,6 +97,31 @@ test("from a page: onProgress is called as in server code, and a download longer
 	expect(seen).toHaveLength(then);
 });
 
+test("a page that joins an install is told where it is at once, and the others hear nothing again", async () => {
+	const installer = makeInstaller();
+	await openPage(installer);
+	const update = (await updater.check())!;
+	const first: number[] = [];
+	const done = installer.install({ onProgress: (p) => first.push(p.received) });
+	await until(() => download);
+	download!.onStep!({ phase: "downloading", patch: false, total: 100 });
+	download!.onProgress!({ received: 40, total: 100, fraction: 0.4 });
+	const followed: number[] = [];
+	const off = updater.onProgress((p) => followed.push(p!.received));
+	const seen: number[] = [];
+	const joined = Promise.all([
+		update.downloadAndInstall({ onProgress: (p) => seen.push(p.received) }),
+		update.downloadAndInstall({ onProgress: () => { throw new Error("app"); } }),
+	]);
+	await until(() => seen.length);
+	expect([seen, first, followed]).toEqual([[40], [0, 40], []]);
+	download!.onProgress!({ received: 60, total: 100, fraction: 0.6 });
+	expect([seen, first, followed]).toEqual([[40, 60], [0, 40, 60], [60]]);
+	download!.finish();
+	await Promise.all([done, joined]);
+	off();
+});
+
 test("a page's signal cancels the install on the server", async () => {
 	await openPage(makeInstaller());
 	const update = (await updater.check())!;
@@ -169,6 +194,21 @@ test("no update feed, or no updater at all (`vite dev`): unavailable, and a stat
 	globalThis.fetch = (async () => new Response("<h1>Not found</h1>", { status: 404 })) as unknown as typeof fetch;
 	expect(await updater.check().catch((e) => e)).toMatchObject({ code: "unavailable" });
 	expect(await updater.status()).toEqual({ progress: null, failure: null });
+});
+
+test("an answer that isn't the updater's is an error, not \"no update\" nor \"installed\"", async () => {
+	await openPage(makeInstaller());
+	const update = (await updater.check())!;
+	for (const body of ["<!doctype html><h1>Sign in</h1>", "", '{"version":"2.0', "OK"]) {
+		globalThis.fetch = (async () => new Response(body, { status: 200 })) as unknown as typeof fetch;
+		const error = { name: "NativeApiError", code: "internal", message: expect.stringMatching(/^update \w+: the answer isn't the updater's/) };
+		expect(await updater.check().then(() => "no update", (e) => e)).toMatchObject(error);
+		expect(await update.downloadAndInstall().then(() => "installed", (e) => e)).toMatchObject(error);
+		expect(await updater.status().catch((e) => e)).toMatchObject(error);
+		expect(await updater.dismissFailure().then(() => "dismissed", (e) => e)).toMatchObject(error);
+	}
+	globalThis.fetch = (async () => new Response("<h1>Bad gateway</h1>", { status: 502 })) as unknown as typeof fetch;
+	expect(await updater.check().catch((e) => e)).toMatchObject({ code: "internal" });
 });
 
 // One test: the store starts following at the first read, once per page.

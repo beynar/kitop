@@ -3,14 +3,15 @@
 // copy in Applications, which updates itself.
 //   UPDATE_E2E=<work dir> bun test --timeout 180000 tests/applications-real.test.ts
 // Skipped unless UPDATE_E2E is set (CI: .github/workflows/update-test.yml). It installs the app in this
-// Mac's own /Applications or ~/Applications, deletes the one that was there, and opens it: not on a
-// Mac someone uses.
+// Mac's own /Applications or ~/Applications, deletes it with its data, and opens it. So it refuses to
+// start anywhere but on a CI machine, or if the app or its data is already there.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative } from 'node:path';
 import { appDirs } from '../../../packages/shell/src/os.ts';
+import { assertDisposable } from '../../../packages/shell/src/updater/test-utils.ts';
 
 const W = process.env.UPDATE_E2E ?? '';
 const PORT = 47992;
@@ -22,6 +23,9 @@ const downloads = join(W, 'downloads');
 const probeFile = join(W, 'move-probe.log');
 const dirs = appDirs('dev.kitop.notes');
 const logFile = join(dirs.logs, 'app.log');
+const ACTIVE = !!W && process.platform === 'darwin';
+// Here, before any hook: even the first `clean()` deletes them.
+if (ACTIVE) assertDisposable([...places, dirs.data, dirs.logs]);
 
 const read = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8') : '');
 const probe = () => read(probeFile);
@@ -94,13 +98,13 @@ async function settled(version: string) {
 	return place;
 }
 
-describe.skipIf(!W || process.platform !== 'darwin')('opened from its .dmg', () => {
+describe.skipIf(!ACTIVE)('opened from its .dmg', () => {
 	let feed: ReturnType<typeof Bun.serve> | undefined;
 
 	async function clean() {
 		feed?.stop(true);
 		feed = undefined;
-		// By its exact name, and only on a CI runner: UPDATE_E2E is never set elsewhere.
+		// By its exact name, and only on a CI runner: see assertDisposable() above.
 		Bun.spawnSync(['pkill', '-9', '-x', 'SvelteNotes']);
 		await until('the app to be gone', () => !processes().length, 10_000);
 		if (Bun.spawnSync(['mount']).stdout.toString().includes(` on ${mount} (`)) await eject();

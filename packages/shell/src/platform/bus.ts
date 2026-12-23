@@ -19,7 +19,10 @@ export type PlatformErrorCode =
 	| 'unavailable'
 	| 'denied'
 	| 'undeclared' // a permission used without its desktop.config `permissions` entry
-	| 'internal';
+	| 'internal'
+	// Of `host.update`: a call that rejects, and an update that failed once the app had quit.
+	| import('../updater/errors.ts').UpdateErrorCode
+	| import('../updater/events.ts').UpdateFailureCode;
 
 export class NativeApiError extends Error {
 	readonly code: PlatformErrorCode;

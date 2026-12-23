@@ -42,18 +42,20 @@ export function createInstaller({ updater, publish, quit, helperGoneMs, everyMs 
 	let run: Run | null = null;
 	let toldAt = 0;
 
+	function hear(listener: (progress: UpdateProgress) => void, progress: UpdateProgress) {
+		try {
+			listener(progress);
+		} catch (err) {
+			console.error("[shell] update onProgress threw:", err);
+		}
+	}
+
 	function tell(to: Run, progress: UpdateProgress, always: boolean) {
 		to.progress = progress;
 		const now = performance.now();
 		if (!always && now - toldAt < everyMs) return;
 		toldAt = now;
-		for (const listener of to.listeners) {
-			try {
-				listener(progress);
-			} catch (err) {
-				console.error("[shell] update onProgress threw:", err);
-			}
-		}
+		for (const listener of to.listeners) hear(listener, progress);
 		publish({ progress });
 	}
 
@@ -104,13 +106,16 @@ export function createInstaller({ updater, publish, quit, helperGoneMs, everyMs 
 				mine = run = { stop: new AbortController(), listeners: new Set(), progress: null, quitting: false, done: Promise.resolve() };
 				mine.done = mine.done.then(() => go(mine!));
 			}
-			if (onProgress) mine.listeners.add(onProgress);
-			// Where it is, for the one who joins: the next event can be a while.
-			if (joined?.progress) tell(joined, joined.progress, true);
-			if (joined?.quitting) return void (await quit());
 			const abort = () => mine.stop.abort();
+			// Before anything is told: a listener can cancel from its first call.
 			signal?.addEventListener("abort", abort, { once: true });
 			try {
+				if (onProgress) {
+					mine.listeners.add(onProgress);
+					// Where it is, for the one who joins and no one else: the next event can be a while.
+					if (joined?.progress) hear(onProgress, joined.progress);
+				}
+				if (joined?.quitting) return void (await quit());
 				await mine.done;
 			} finally {
 				signal?.removeEventListener("abort", abort);

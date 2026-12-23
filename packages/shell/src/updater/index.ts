@@ -9,7 +9,7 @@ import { extractArchive } from "./archive.ts";
 import { downloadVerified, hasVerifiedFile, requireSecure, type DownloadProgress } from "./download.ts";
 import { UpdateError } from "./errors.ts";
 import type { UpdateFailure } from "./events.ts";
-import { HELPER_WAIT_SEC, helperCommand, psQuote, renderPs1Helper, renderShHelper, shQuote, windowsLauncher, type HelperPlan } from "./helper.ts";
+import { HELPER_WAIT_SEC, helperCommand, psQuote, renderPs1Helper, renderShHelper, shQuote, windowsLauncher, type HelperPlan, type PlannedMove } from "./helper.ts";
 import { isSemver, parseSignedManifest, type Artifact, type PlatformKey, type UpdateManifest } from "./manifest.ts";
 import { APP_FOLDER_MARKER, defaultDataDir, isCompiledBinary, locateInstall, platformKeyOf, type InstallLocation } from "./platform.ts";
 import { codeFiles, verifyMacUpdate, verifyWindowsUpdate } from "./signature.ts";
@@ -135,7 +135,7 @@ export interface Updater {
 	rollbackIfNeeded(): Promise<boolean>;
 	/** Current update state, if any. */
 	status(): Promise<UpdateState | null>;
-	/** The last update that failed or was rolled back. confirm() doesn't forget it: only dismissFailure() does, or running that version or a newer one. */
+	/** The last update that failed or was rolled back. confirm() doesn't forget it: only dismissFailure() does, or running that version or a newer one. A failed rollback leaves that version running: it's told until a confirm(). */
 	failure(): Promise<UpdateFailure | null>;
 	/** The user knows: failure() is null until another update fails. check() still skips a rolled-back version. */
 	dismissFailure(): Promise<void>;
@@ -192,6 +192,15 @@ export function createUpdater(options: UpdaterOptions): Updater {
 	const failurePath = join(dataDir, "failure.json");
 	/** What this run is downloading: confirm() leaves it alone. */
 	let staging: string | undefined;
+	/** One per update: a helper is only ever deleted by its own, or by itself. */
+	const helperPath = (version: string) => join(dataDir, `apply-helper-${version}.${platform === "win32" ? "ps1" : "sh"}`);
+	let turn: Promise<unknown> = Promise.resolve();
+	/** confirm() and the start of the next update, one after the other: they share state.json and the backups' names. */
+	function inTurn<T>(work: () => Promise<T>): Promise<T> {
+		const mine = turn.then(work);
+		turn = mine.catch(() => {});
+		return mine;
+	}
 
 	let cachedInstall: InstallLocation | undefined;
 	function install(): InstallLocation {
@@ -289,46 +298,40 @@ export function createUpdater(options: UpdaterOptions): Updater {
 		};
 	}
 
-	function planMoves(staged: Staged, loc: InstallLocation): Move[] {
+	function planMoves(staged: Staged, loc: InstallLocation): PlannedMove[] {
+		// Whatever the installed name: what the archive holds takes it.
+		const replace = (dest: string, entry: string): PlannedMove => ({ src: join(staged.payloadDir, entry), dest, backup: `${dest}.old`, existed: true, via: `${dest}.new` });
 		if (loc.kind === "app-bundle") {
 			const apps = staged.entries.filter((e) => e.endsWith(".app"));
 			if (apps.length !== 1 || staged.entries.length !== 1) {
 				throw new UpdateError("layout_invalid", `macOS archive must contain exactly one top-level .app, found: ${staged.entries.join(", ") || "(nothing)"}`);
 			}
-			return [{ src: join(staged.payloadDir, apps[0]!), dest: loc.target, backup: `${loc.target}.old`, existed: true }];
+			return [replace(loc.target, apps[0]!)];
 		}
 		const only = staged.entries.length === 1 ? statOf(join(staged.payloadDir, staged.entries[0]!)) : null;
-		// Whatever the installed name: the archive's folder or file takes it.
-		const swapWhole = (): Move[] => [{ src: join(staged.payloadDir, staged.entries[0]!), dest: loc.target, backup: `${loc.target}.old`, existed: true, via: `${loc.target}.new` }];
 		if (loc.kind === "app-folder") {
 			const exe = basename(loc.exe!);
 			const folder = only?.isDirectory() ? join(staged.payloadDir, staged.entries[0]!) : null;
 			if (!folder || !statOf(join(folder, exe))?.isFile() || !statOf(join(folder, APP_FOLDER_MARKER))) {
 				throw new UpdateError("layout_invalid", `archive must contain one app folder with the executable ${JSON.stringify(exe)} in it, found: ${staged.entries.join(", ") || "(nothing)"}`);
 			}
-			return swapWhole();
+			return [replace(loc.target, staged.entries[0]!)];
 		}
 		if (loc.kind === "appimage") {
 			if (!only?.isFile() || !(only.mode & 0o111)) {
 				throw new UpdateError("layout_invalid", `archive must contain one executable file (the AppImage), found: ${staged.entries.join(", ") || "(nothing)"}`);
 			}
-			return swapWhole();
+			return [replace(loc.target, staged.entries[0]!)];
 		}
 		const exe = basename(loc.target);
 		// A folder can't replace an executable: the archive is for an app folder, and this isn't one.
 		if (only?.isDirectory()) {
 			throw new UpdateError("layout_invalid", `archive holds the folder ${JSON.stringify(staged.entries[0])}, but ${loc.dir} is not an app folder from the build (no ${APP_FOLDER_MARKER}): install the new version by hand`);
 		}
-		let mapping: [string, string][];
-		if (staged.entries.includes(exe)) {
-			mapping = staged.entries.map((e) => [e, join(loc.dir, e)]);
-		} else if (staged.entries.length === 1) {
-			// Single-file archive: it is the executable, whatever the installed name.
-			mapping = [[staged.entries[0]!, loc.target]];
-		} else {
-			throw new UpdateError("layout_invalid", `archive must contain the executable ${JSON.stringify(exe)} at its top level, found: ${staged.entries.join(", ") || "(nothing)"}`);
-		}
-		return mapping.map(([entry, dest]) => ({ src: join(staged.payloadDir, entry), dest, backup: `${dest}.old`, existed: false }));
+		if (staged.entries.includes(exe)) return staged.entries.map((e) => replace(join(loc.dir, e), e));
+		// Single-file archive: it is the executable, whatever the installed name.
+		if (staged.entries.length === 1) return [replace(loc.target, staged.entries[0]!)];
+		throw new UpdateError("layout_invalid", `archive must contain the executable ${JSON.stringify(exe)} at its top level, found: ${staged.entries.join(", ") || "(nothing)"}`);
 	}
 
 	async function validatePayload(staged: Staged): Promise<void> {
@@ -435,6 +438,13 @@ export function createUpdater(options: UpdaterOptions): Updater {
 	}
 
 	async function apply(staged: Staged, opts: ApplyOptions = {}): Promise<ApplyHandle> {
+		const handle = await inTurn(() => launchHelper(staged, opts));
+		// Out of its turn: a clean quit waits for confirm().
+		if (!opts.dryRun && opts.quit !== false) await quitApp();
+		return handle;
+	}
+
+	async function launchHelper(staged: Staged, opts: ApplyOptions): Promise<ApplyHandle> {
 		const loc = install();
 		await assertWritable(loc);
 		const moves = planMoves(staged, loc);
@@ -467,7 +477,7 @@ export function createUpdater(options: UpdaterOptions): Updater {
 			relaunchCwd: loc.dir,
 		};
 		const isWin = platform === "win32";
-		const scriptPath = join(dataDir, isWin ? "apply-helper.ps1" : "apply-helper.sh");
+		const scriptPath = helperPath(staged.info.version);
 		// A BOM: without one Windows PowerShell reads the script as ANSI, and a path like C:\Users\Éric breaks.
 		await Bun.write(scriptPath, isWin ? `\uFEFF${renderPs1Helper(plan)}` : renderShHelper(plan));
 		if (!isWin) await chmod(scriptPath, 0o700);
@@ -484,9 +494,7 @@ export function createUpdater(options: UpdaterOptions): Updater {
 			await clearState(statePath);
 			throw new UpdateError("helper_failed", `cannot start update helper: ${(err as Error).message}`, { cause: err });
 		}
-		const handle: ApplyHandle = { scriptPath, command, moves, ...started };
-		if (opts.quit !== false) await quitApp();
-		return handle;
+		return { scriptPath, command, moves, ...started };
 	}
 
 	/** Starts a command that outlives the app. */
@@ -562,25 +570,32 @@ export function createUpdater(options: UpdaterOptions): Updater {
 		return restored;
 	}
 
-	async function confirm(): Promise<void> {
+	const confirm = () => inTurn(cleanUp);
+	async function cleanUp(): Promise<void> {
 		const state = await readState(statePath);
-		if (!state) return;
-		if (state.phase === "applied" && state.to === currentVersion) {
+		/** Not the next update's, which another process of the app can have started while the backups were deleted. */
+		const clearOwn = async () => {
+			const now = await readState(statePath);
+			if (now?.to === state?.to && now?.phase === state?.phase) await clearState(statePath);
+		};
+		if (state?.phase === "applied" && state.to === currentVersion) {
 			await cleanupLeftovers(state.moves, true);
 			await rmQuiet(state.stagingDir);
-			await rmQuiet(join(dataDir, "apply-helper.sh"));
-			await rmQuiet(join(dataDir, "apply-helper.ps1"));
-			await clearState(statePath);
-			await clearFailure(failurePath);
-		} else if (state.phase === "rolled-back" || state.phase === "failed") {
+			await rmQuiet(helperPath(state.to));
+			await clearOwn();
+		} else if (state?.phase === "rolled-back" || state?.phase === "failed") {
 			// Running the previous version healthily. Keep a rolled-back state so check() skips that version.
 			await cleanupLeftovers(state.moves, false);
 			if (state.stagingDir !== staging) await rmQuiet(state.stagingDir);
+			await rmQuiet(helperPath(state.to));
 			if (state.phase === "failed") {
 				await recordFailure();
-				await clearState(statePath);
+				await clearOwn();
 			}
 		}
+		// Settled by this version running well. A newer one's isn't.
+		const last = await readFailure(failurePath);
+		if (last && Bun.semver.order(last.version, currentVersion) <= 0) await clearFailure(failurePath);
 	}
 
 	/** From state.json to failure.json, once: a failure that was dismissed doesn't come back from there. */
@@ -602,8 +617,11 @@ export function createUpdater(options: UpdaterOptions): Updater {
 	async function failure(): Promise<UpdateFailure | null> {
 		await recordFailure();
 		const last = await readFailure(failurePath);
-		// That version or a newer one runs, by an update or installed by hand: nothing left to say.
-		return last && Bun.semver.order(last.version, currentVersion) > 0 ? last : null;
+		if (!last) return null;
+		const order = Bun.semver.order(last.version, currentVersion);
+		// That version or a newer one runs, by an update or installed by hand: nothing left to say. Unless
+		// it runs for want of a previous one to put back.
+		return order > 0 || (order === 0 && last.code === "rollback_failed") ? last : null;
 	}
 
 	async function dismissFailure(): Promise<void> {

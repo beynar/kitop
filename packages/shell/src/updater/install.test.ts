@@ -88,6 +88,36 @@ describe("one install for the whole app", () => {
 		expect(f.count).toMatchObject({ download: 1, apply: 1 });
 	});
 
+	test("where it is is told to the one who joins, and to no one else", async () => {
+		const f = fake();
+		const first: number[] = [];
+		const done = f.installer.install({ onProgress: (p) => first.push(p.received) });
+		const d = await f.downloading();
+		d.onStep!({ phase: "downloading", patch: false, total: ARCHIVE });
+		d.onProgress!({ received: 400, total: ARCHIVE, fraction: 0.4 });
+		const second: number[] = [];
+		const joined = f.installer.install({ onProgress: (p) => second.push(p.received) });
+		void f.installer.install();
+		expect([first, second, steps(f.events)]).toEqual([[0, 400], [400], ["downloading 0/1000", "downloading 400/1000"]]);
+		d.onProgress!({ received: 500, total: ARCHIVE, fraction: 0.5 });
+		expect([first, second]).toEqual([[0, 400, 500], [400, 500]]);
+		d.finish();
+		await Promise.all([done, joined]);
+	});
+
+	test("canceled from the first progress of the call that joins", async () => {
+		const f = fake();
+		const first = f.installer.install().catch((e) => e);
+		const d = await f.downloading();
+		d.onStep!({ phase: "downloading", patch: false, total: ARCHIVE });
+		const cancel = new AbortController();
+		const second = f.installer.install({ signal: cancel.signal, onProgress: () => cancel.abort() }).catch((e) => e);
+		await Bun.sleep(0);
+		d.finish(); // too late, if it was heard
+		expect([(await first)?.code, (await second)?.code]).toEqual(["aborted", "aborted"]);
+		expect(f.count.apply).toBe(0);
+	});
+
 	test("canceled through either call's signal: it stops, both reject with `aborted`, and the next one starts afresh", async () => {
 		const f = fake();
 		const cancel = new AbortController();

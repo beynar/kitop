@@ -59,6 +59,8 @@ The guides show how to build things with it ([windows](/ui/windows), [menus](/ui
 | `unknown` | No such operation |
 | `internal` | The operation failed |
 
+[`host.update`](/host/app/update) has codes of its own too, such as `aborted` or `not_writable`.
+
 ```ts
 try {
   await host.window.setSimpleFullscreen(true);

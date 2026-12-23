@@ -39,12 +39,12 @@ export type UpdateFailureCode =
 	| "helper_stopped"
 	/** The new version didn't start properly twice. The previous one is back, and check() skips that version. */
 	| "rolled_back"
-	/** The new version didn't start properly twice, and there was no previous copy to put back. */
+	/** The new version didn't start properly twice, and there was no previous copy to put back: it's still what runs. */
 	| "rollback_failed";
 
-/** An update that got as far as replacing the app, and isn't what runs now. */
+/** An update that got as far as replacing the app, and isn't what runs now, `rollback_failed` apart. */
 export interface UpdateFailure {
-	/** The version that isn't installed. */
+	/** The version of that update. */
 	readonly version: string;
 	readonly code: UpdateFailureCode;
 	/** For a log or a support request: in English, it can name files. */
@@ -56,7 +56,7 @@ export interface UpdateFailure {
 export interface UpdateStatus {
 	/** The install under way, started in any window or in server code. */
 	readonly progress: UpdateProgress | null;
-	/** The last update that failed or was rolled back, until dismissFailure() or a newer version runs. */
+	/** The last update that failed or was rolled back, until dismissFailure() or a newer version runs. With `rollback_failed`, until that version has started well. */
 	readonly failure: UpdateFailure | null;
 }
 

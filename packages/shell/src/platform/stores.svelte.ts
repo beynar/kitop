@@ -1260,7 +1260,7 @@ class UpdateNamespace extends PlatformNamespace {
 	get progress() { this.#follow(); return this.#progress; }
 	/** Why the last install seen by this page stopped; null once another starts, and when it was canceled. */
 	get installError() { this.#follow(); return this.#installError; }
-	/** The last update that failed or was rolled back, until dismissFailure() or a newer version runs. */
+	/** The last update that failed or was rolled back, until dismissFailure() or a newer version runs. With `rollback_failed`, until that version has started well. */
 	get failure() { this.#follow(); return this.#failure; }
 
 	#follow() {
