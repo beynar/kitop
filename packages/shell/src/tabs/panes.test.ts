@@ -17,6 +17,17 @@ test("a tab dropped on a side makes a pane there, and the focus follows", () => 
   expect(shape(l.root)).toBe("row([c] [a] [b])");
 });
 
+test("a size that changes nothing (held at the minimum) moves no view", () => {
+  const l = layout("a", "b");
+  l.moveBeside("b", "p0", "right");
+  l.resizeTo(l.root.id, 0, 0.1, 0.2);
+  const at = l.revision;
+  l.resizeTo(l.root.id, 0, 0.05, 0.2);
+  expect(l.revision).toBe(at);
+  l.resizeTo(l.root.id, 0, 0.3, 0.2);
+  expect(l.revision).toBe(at + 1);
+});
+
 test("the other direction nests a split in that pane; the same direction joins its parent", () => {
   const l = layout("a", "b", "c", "d");
   l.moveBeside("b", "p0", "right");

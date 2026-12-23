@@ -14,6 +14,7 @@
 	import Skeleton from '../navigation/Skeleton.svelte';
 	import { viewSkeletons, type Embedded } from '../navigation/pending.svelte.ts';
 	import { pointerDrag } from './pointer-drag.ts';
+	import { containerRules, crosses, widthsSeen } from './pane-queries.ts';
 	import { callPlatform } from '../platform/bus';
 	import { webview as webviewStore } from '../platform/stores.svelte';
 	import TabBar from './TabBar.svelte';
@@ -202,7 +203,16 @@
 	}
 	// A pane's body moved without the panes changing (its bar got taller): its view follows.
 	function observeBody(node: HTMLElement) {
-		const observer = new ResizeObserver(() => void panes.revision++);
+		const observer = new ResizeObserver(() => {
+			// The size `measure` found, and no view here to follow it: nothing to do again.
+			const pane = panes.pane(node.parentElement?.getAttribute('data-sd-pane') ?? '');
+			const at = pane && boxes[pane.id];
+			if (at && !(pane.shown && isolated(pane.shown))) {
+				const r = node.getBoundingClientRect();
+				if (r.width === at.width && r.height === at.height) return;
+			}
+			panes.revision++;
+		});
 		observer.observe(node);
 		return { destroy: () => observer.disconnect() };
 	}
@@ -220,10 +230,11 @@
 		const root = rootNode?.getBoundingClientRect();
 		if (!root || !tabs.retains) return;
 		const next: Record<string, Placed> = {};
-		for (const body of rootNode!.querySelectorAll('[data-sd-pane-body]')) {
-			const r = body.getBoundingClientRect();
+		for (const pane of panes.panes) {
+			// By its id: looking for it goes through every page.
+			const r = document.getElementById(`${tabs.id}-pane-body-${pane.id}`)?.getBoundingClientRect();
 			// Against its padding box, where it's positioned.
-			next[body.parentElement!.getAttribute('data-sd-pane')!] = { left: r.left - root.left - rootNode!.clientLeft, top: r.top - root.top - rootNode!.clientTop, width: r.width, height: r.height };
+			if (r) next[pane.id] = { left: r.left - root.left - rootNode!.clientLeft, top: r.top - root.top - rootNode!.clientTop, width: r.width, height: r.height };
 		}
 		if (JSON.stringify(next) !== JSON.stringify(boxes)) boxes = next;
 	};
@@ -234,11 +245,34 @@
 	const paneShowing = (id: string) => panes.panes.find((p) => p.shown === id);
 	/** Where it is, or was: a page out of sight keeps its size, and so its scroll. */
 	const last = new Map<string, Placed>();
-	function styleOf(t: RetainedTab | ServerTab): string {
+	function placeOf(t: RetainedTab | ServerTab): Placed | undefined {
 		const pane = paneShowing(t.id);
 		const box = (pane && boxes[pane.id]) ?? last.get(t.id);
 		if (box) last.set(t.id, box);
+		return box;
+	}
+	function styleOf(t: RetainedTab | ServerTab): string {
+		const box = placeOf(t);
 		return box ? `left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px` : '';
+	}
+	/** While a boundary is dragged, by tab: the width its container has, and those its page sees change (null: all). */
+	let held: Map<string, { width: number; seen: number[] | null }> | null = null;
+	function hold() {
+		held = new Map();
+		const rules = containerRules([...document.styleSheets, ...(document.adoptedStyleSheets ?? [])]);
+		for (const t of tabs.retained?.pages ?? []) {
+			const width = t.shown && last.get(t.id)?.width;
+			const container = document.getElementById(`${tabs.id}-panel-${t.id}`)?.closest('[data-sd-pane-container]');
+			if (width && container) held.set(t.id, { width, seen: widthsSeen(container, rules) });
+		}
+	}
+	/** Its container: as wide as its page, or as it was when nothing in the page would see it. */
+	function containerOf(t: RetainedTab | ServerTab): string {
+		const width = placeOf(t)?.width;
+		if (width === undefined) return '';
+		const was = resizing === null ? undefined : held?.get(t.id);
+		if (was && (!was.seen || crosses(was.width, width, was.seen))) was.width = width;
+		return `width:${was?.width ?? width}px`;
 	}
 	/** Something of a pane's page pressed or reached with the keyboard: it's the pane in focus, before the page hears of it. */
 	const entered = (id: string) => {
@@ -257,9 +291,30 @@
 		let start: { a: number; origin: number; length: number; flip: number; delta: number } | null = null;
 		// What the panes on each side need, nested ones included.
 		const min = (length: number) => panes.minShares(p.split, p.index, minPaneSize, gaps(), length);
+		// One size a frame, from where the pointer is then: several moves can come before it's drawn.
+		let delta = 0;
+		let frame = 0;
+		const follow = () => {
+			cancelAnimationFrame(frame); // called before it, at the release
+			frame = 0;
+			if (!start) return;
+			const length = lengthOf(p.split);
+			if (!length) return;
+			if (tabs.retains && !held) hold();
+			// The window resized meanwhile: on from where the boundary is now, at the new size.
+			if (length !== start.length) {
+				start.a = p.split.sizes[p.index]! - start.delta / length;
+				start.length = length;
+			}
+			start.delta = delta * start.flip;
+			panes.resizeTo(p.split.id, p.index, start.a + start.delta / length, min(length));
+		};
 		const stop = () => {
+			cancelAnimationFrame(frame);
+			frame = 0;
 			start = null;
 			resizing = null;
+			held = null;
 			document.documentElement.removeAttribute('data-sd-pane-resizing');
 		};
 		const off = pointerDrag(node, {
@@ -271,18 +326,12 @@
 				document.documentElement.setAttribute('data-sd-pane-resizing', p.split.direction);
 			},
 			onMove({ deltaX, deltaY }) {
-				if (!start) return;
-				const length = lengthOf(p.split);
-				if (!length) return;
-				// The window resized meanwhile: on from where the boundary is now, at the new size.
-				if (length !== start.length) {
-					start.a = p.split.sizes[p.index]! - start.delta / length;
-					start.length = length;
-				}
-				start.delta = (p.split.direction === 'row' ? deltaX : deltaY) * start.flip;
-				panes.resizeTo(p.split.id, p.index, start.a + start.delta / length, min(length));
+				delta = p.split.direction === 'row' ? deltaX : deltaY;
+				frame ||= requestAnimationFrame(follow);
 			},
 			onEnd() {
+				// Let go before the last move was drawn.
+				if (frame) follow();
 				stop();
 				// The press took the keyboard to the window's page: back to the pane in focus.
 				tabs.focus(panes.focusedId);
@@ -411,8 +460,10 @@
 		{#each tabs.retained?.pages ?? [SERVER_TAB] as t (t)}
 			<!-- What a page positions (fixed, z-index) stays in its pane; what it queries (@container) is its pane. -->
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
-			<div data-sd-pane-layer style={styleOf(t)} hidden={!t.shown} onpointerdowncapture={() => entered(t.id)} onfocusincapture={() => entered(t.id)}>
-				<RetainedPage tab={t} id={`${tabs.id}-panel-${t.id}`} aria-labelledby={`${tabs.id}-tab-${t.id}`} data-sd-pane-page>{@render page()}</RetainedPage>
+			<div data-sd-pane-container style={containerOf(t)} hidden={!t.shown} onpointerdowncapture={() => entered(t.id)} onfocusincapture={() => entered(t.id)}>
+				<div data-sd-pane-layer style={styleOf(t)}>
+					<RetainedPage tab={t} id={`${tabs.id}-panel-${t.id}`} aria-labelledby={`${tabs.id}-tab-${t.id}`} data-sd-pane-page>{@render page()}</RetainedPage>
+				</div>
 			</div>
 		{/each}
 	{/if}
@@ -492,11 +543,20 @@
 	:where([data-sd-panes][data-retain]) {
 		isolation: isolate;
 	}
-	:where([data-sd-pane-layer]) {
+	/* Around the page's box, only for its width: that doesn't change with each pixel of a drag. */
+	:where([data-sd-pane-container]) {
 		position: absolute;
 		inset: 0;
 		z-index: 1;
 		container: kitop-pane / inline-size;
+	}
+	:where([data-sd-pane-container][style*='width']) {
+		inset: 0 auto auto 0;
+		height: 0;
+	}
+	:where([data-sd-pane-layer]) {
+		position: absolute;
+		inset: 0;
 		contain: layout paint;
 		isolation: isolate;
 	}
@@ -510,12 +570,12 @@
 	:where([data-sd-panes][data-server] > [data-sd-pane]) {
 		flex: none;
 	}
-	:where([data-sd-panes][data-server]) > [data-sd-pane-layer] {
+	:where([data-sd-panes][data-server]) > [data-sd-pane-container] {
 		position: relative;
 		flex: 1 1 0;
 		min-height: 0;
 	}
-	[data-sd-pane-layer][hidden] {
+	[data-sd-pane-container][hidden] {
 		display: none;
 	}
 	:global(:where([data-sd-pane-page])) {

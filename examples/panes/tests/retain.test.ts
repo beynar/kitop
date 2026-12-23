@@ -337,6 +337,86 @@ describe('panes', () => {
 		expect(await kept('destroyed')).toEqual([]);
 	});
 
+	/** The line between the first two panes: `at(type, dx)` is the pointer on it, `frame()` a frame drawn. */
+	const line = <T>(code: string) =>
+		app.eval<T>(`(async () => {
+			const el = document.querySelector('[data-sd-splitter]'), from = el.getBoundingClientRect();
+			const at = (type, dx, buttons = 1) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 9, button: 0, buttons, clientX: from.left + dx, clientY: from.top + 40 }));
+			const moved = () => Math.round(el.getBoundingClientRect().left - from.left);
+			const frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+			const effects = async () => { for (let i = 0; i < 20; i++) await null; };
+			/** How far each page is from its pane's body: 0, without a gap or an overlap. */
+			const off = () => Math.max(...window.__tabs.panes.panes.flatMap((p) => {
+				const [a, b] = ['app-panel-' + p.shown, 'app-pane-body-' + p.id].map((id) => document.getElementById(id).getBoundingClientRect());
+				return ['left', 'top', 'width', 'height'].map((k) => Math.abs(a[k] - b[k]));
+			}));
+			${code}
+		})()`);
+
+	test('the line dragged: one size a frame, under the pointer, and the last one when it is let go', async () => {
+		const [a] = await two();
+		await inTab(a, `(el.scrollTop = 300, el.querySelector('.box').scrollTop = 111, el.querySelector('.text').value = 'typed', el.querySelector('.text').focus({ preventScroll: true }), true)`);
+		const r = await line<Record<string, unknown>>(`
+			let sizes = 0;
+			new MutationObserver((changes) => (sizes += changes.length)).observe(document.querySelector('[data-sd-pane-slot]'), { attributes: true, attributeFilter: ['style'] });
+			at('pointerdown', 0);
+			await frame();
+			// Several moves before the next frame, Svelte's effects run after each.
+			for (const dx of [-10, -20, -30, -40, -50]) at('pointermove', dx), await effects();
+			const before = sizes;
+			await frame();
+			const drawn = { before, sizes, moved: moved(), off: off() };
+			// Let go before the frame: at its last move, and nothing of it left for the next press.
+			at('pointermove', -90), at('pointerup', -90, 0);
+			await effects();
+			const released = { moved: moved(), off: off() };
+			at('pointerdown', -90);
+			await frame();
+			const again = moved();
+			// Canceled before the frame: where it was.
+			at('pointermove', -140), dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+			await frame();
+			return { drawn, released, again, canceled: moved() };
+		`);
+		expect(r).toEqual({ drawn: { before: 0, sizes: 1, moved: -50, off: 0 }, released: { moved: -90, off: 0 }, again: -90, canceled: -90 });
+		expect(await inTab(a, `[el.scrollTop, el.querySelector('.box').scrollTop, el.querySelector('.text').value, document.activeElement === el.querySelector('.text')]`)).toEqual([300, 111, 'typed', true]);
+	});
+
+	test('the line dragged: a page follows its pane, its container only when something in it would see it', async () => {
+		const [a, b] = await two();
+		await open('/kept/c', { split: 'bottom' });
+		await until(async () => (await shown()).length === 3, 'three pages');
+		for (const dir of ['ltr', 'rtl']) {
+			await app.eval(`(document.documentElement.dir = '${dir}', window.__tabs.panes.resetBoundary(window.__tabs.panes.root.id, 0), true)`);
+			await until(() => app.eval<boolean>(`window.__tabs.panes.rtl === ${dir === 'rtl'}`), dir);
+			// A's page, from 80 px over what its @container asks to 80 px under, and back.
+			const r = await line<{ steps: { width: number; container: number; small: boolean; off: number; late: number; wide: number }[]; end: number[] }>(`
+				const page = document.getElementById('app-panel-${a}'), other = document.getElementById('app-panel-${b}');
+				const wide = other.appendChild(Object.assign(document.createElement('div'), { style: 'width: 100cqw; height: 1px' }));
+				let container = page;
+				while (!getComputedStyle(container).containerName.includes('kitop-pane')) container = container.parentElement;
+				const width = () => page.getBoundingClientRect().width, start = width(), sign = ${dir === 'rtl' ? -1 : 1}, steps = [];
+				at('pointerdown', 0);
+				for (let i = 0; i <= 32; i++) {
+					const dx = Math.round(450 + 80 * Math.cos((i / 16) * Math.PI) - start) * sign;
+					at('pointermove', dx);
+					await frame();
+					steps.push({ width: width(), container: container.getBoundingClientRect().width, small: getComputedStyle(page.querySelector('h1')).fontSize === '11px', off: off(), late: moved() - dx, wide: wide.getBoundingClientRect().width - other.getBoundingClientRect().width });
+				}
+				at('pointermove', -20), at('pointerup', -20, 0);
+				await effects();
+				wide.remove();
+				return { steps, end: [container.getBoundingClientRect().width - width(), off()] };
+			`);
+			expect(r.steps.filter((s) => s.small !== s.width <= 450 || s.off || Math.abs(s.late) > 1 || s.wide)).toEqual([]);
+			expect(new Set(r.steps.map((s) => s.small)).size).toBe(2);
+			// Where it was, then once each way over the 450 px: not at each of the 33 steps.
+			expect(new Set(r.steps.map((s) => s.container)).size).toBeLessThanOrEqual(4);
+			expect(r.end).toEqual([0, 0]);
+		}
+		await app.eval(`(document.documentElement.dir = '', true)`);
+	});
+
 	test('one route in two panes: each its url, params, data and form, also once one has navigated', async () => {
 		const [a, b] = await two();
 		expect([await state(a), await state(b)]).toEqual([

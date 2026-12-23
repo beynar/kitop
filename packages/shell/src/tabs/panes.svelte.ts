@@ -214,6 +214,7 @@ export class PaneLayout {
 		const [minA, minB] = typeof min === 'number' ? [min, min] : min;
 		// No room for both: what they need, in proportion.
 		const next = minA + minB >= pair ? (minA + minB > 0 ? (pair * minA) / (minA + minB) : pair / 2) : Math.max(minA, Math.min(pair - minB, share));
+		if (next === s.sizes[index]) return; // held at the minimum, say
 		s.sizes[index] = next;
 		s.sizes[index + 1] = pair - next;
 		this.revision++;
