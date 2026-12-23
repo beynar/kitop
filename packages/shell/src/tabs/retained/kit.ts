@@ -299,7 +299,9 @@ export function tabForms(code: string, id: string): Edited {
   const source = new MagicString(code);
   const names = ["applyAction", "apply_action_navigation", "is_current_location", "refreshAll"];
   if (!names.every((name) => new RegExp(`import \\{[^}]*\\b${name}\\b[^}]*\\} from`).test(code))) throw new Unsupported("$app/forms doesn't use the router as it did");
-  const start = "export function enhance(form_element, submit = noop) {";
+  // Up to 3.6, then from 3.7 on, where `enhance` is an attachment too and both ways end there.
+  const start = ["export function enhance(form_element, submit = noop) {", "function enhance_form(form_element, submit = noop) {"].find((text) => code.includes(text));
+  if (!start) throw new Unsupported("$app/forms has no enhance() as it did");
   edit(source, code, start, `const kitop_window = { ${names.join(", ")} };\n${start}\n\tconst { ${names.join(", ")} } = globalThis.__desktopTabs?.form(form_element, kitop_window) ?? kitop_window;`);
   return finish(source, id);
 }

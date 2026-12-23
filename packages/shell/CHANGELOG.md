@@ -15,6 +15,7 @@ Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.d
 - macOS: an app opened from its `.dmg`, or run by macOS at an App Translocation address, can get to a place where it can update itself. Set `update: { moveToApplications: true }`. At launch, before any window, it copies itself to `/Applications`, else `~/Applications`, and opens again from there. An app that can be updated where it is never moves. Off by default. See [Opened from its .dmg](https://kitop.beynar.workers.dev/shipping/self-update#opened-from-its-dmg).
 - Dragging the line between two panes is smoother with `<WindowTabs split retain>`. WebKit computes the style of a whole page again each time the size container it's in changes width. The `kitop-pane` container now keeps its width during the drag until something in the page would see the difference: a `@container` rule that starts or stops applying, or a `cqw` unit. The page itself follows its pane at every frame, and nothing changes in what you write.
 - The panes are resized once per frame, from where the pointer is then, however many times it moved. This is also true without `retain`. When the line is let go, the last move always counts.
+- `<WindowTabs retain>` works with SvelteKit 3.7. That release rewrote `enhance` from `$app/forms`, and kitop turned `retain` off with it: the build said so, and the tabs loaded their page again. `{@attach enhance()}`, new in 3.7, goes to its tab as `use:enhance` does.
 
 ## 0.1.5
 

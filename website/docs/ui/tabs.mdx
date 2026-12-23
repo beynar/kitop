@@ -269,7 +269,7 @@ Media queries, `100vh`, `innerWidth` and `matchMedia` are about the window, not 
 - Two pages on screen can have the same `id`, when both panes show one route. Labels and `#fragment` links find the one in their own page. For what you look up yourself, use `$props.id()`, and give radio groups outside of a `<form>` distinct names.
 - All the pages share the window's process: a page that blocks its thread blocks them all. Give a heavy one a `keepAlive` view.
 - An error in a page shows its nearest `+error.svelte` in its own tab. Above the layout that has `<WindowTabs>`, it takes the whole window.
-- A `<form method="POST">` without `use:enhance` loads the whole window again, as does `location.reload()`. The other tabs then load when shown. What `snapshot()` saved doesn't survive that.
+- A `<form method="POST">` without `enhance` loads the whole window again, as does `location.reload()`. The other tabs then load when shown. What `snapshot()` saved doesn't survive that.
 - One remote `form()` used in two tabs is one form. Use `form.for(id)` to tell them apart.
 - The page the window starts with comes with its `<svelte:head>` already in the document: a `<style>` in it stays in effect until its tab closes.
 - In dev, editing the layout that has `<WindowTabs>` mounts it again: only the page in front is kept.
