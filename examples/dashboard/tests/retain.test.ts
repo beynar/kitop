@@ -100,7 +100,10 @@ test("a component's own state, what its containers and the layout's are scrolled
 	const calendar = await open('/calendar', '[data-slot], button');
 	// The layout's scroller is the same element for both: the calendar starts at its own top.
 	expect(await app.eval(`((el) => el?.scrollTop ?? 0)(${scroller})`)).toBe(0);
-	const inner = await inTab<number>(calendar, `((grid) => (window.__grid = grid, grid ? (grid.scrollTop = 77, grid.scrollTop) : -1))([...el.querySelectorAll('*')].find((e) => e.scrollHeight > e.clientHeight + 100 && /auto|scroll/.test(getComputedStyle(e).overflowY)))`);
+	// Its grid is drawn a little after its first button.
+	const grid = `[...el.querySelectorAll('*')].find((e) => e.scrollHeight > e.clientHeight + 100 && /auto|scroll/.test(getComputedStyle(e).overflowY))`;
+	await until(() => inTab<boolean>(calendar, `!!${grid}`), 'the calendar\'s grid');
+	const inner = await inTab<number>(calendar, `((grid) => (window.__grid = grid, grid ? (grid.scrollTop = 77, grid.scrollTop) : -1))(${grid})`);
 	expect(inner).toBe(77);
 	await Bun.sleep(100);
 	await press(form);
