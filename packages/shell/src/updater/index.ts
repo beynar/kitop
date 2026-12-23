@@ -206,16 +206,18 @@ export function createUpdater(options: UpdaterOptions): Updater {
 		return mine;
 	}
 
+	// Read before anything moves: on Linux it's where the running file is now, and a rollback puts that one aside.
+	const { execPath } = process;
 	let cachedInstall: InstallLocation | undefined;
 	function install(): InstallLocation {
 		if (cachedInstall) return cachedInstall;
 		if (!options.installPath && !isCompiledBinary()) {
 			throw new UpdateError(
 				"install_not_found",
-				`not running from a compiled app (process.execPath is ${process.execPath}); pass installPath to override`,
+				`not running from a compiled app (process.execPath is ${execPath}); pass installPath to override`,
 			);
 		}
-		cachedInstall = locateInstall(options.installPath ?? process.execPath, platform, options.env ?? process.env);
+		cachedInstall = locateInstall(options.installPath ?? execPath, platform, options.env ?? process.env);
 		return cachedInstall;
 	}
 
@@ -521,10 +523,15 @@ export function createUpdater(options: UpdaterOptions): Updater {
 	/** False when one of the previous files is nowhere, and then nothing has moved. */
 	async function restoreBackups(moves: Move[]): Promise<boolean> {
 		const back: Move[] = [];
+		const untouched: Move[] = [];
 		for (const m of moves) {
-			if (!m.existed || (await exists(m.backup))) back.push(m);
-			else if (!(await exists(m.dest)) || !(await waits(m))) return false;
+			const saved = await exists(m.backup);
+			// Its backup is made ahead, but without `via` the new file can be there in part.
+			if ((await exists(m.dest)) && (await waits(m)) && (m.via || !saved)) untouched.push(m);
+			else if (m.existed && !saved) return false;
+			else back.push(m);
 		}
+		for (const m of untouched) await rmQuiet(m.backup);
 		for (const m of back.reverse()) {
 			const bad = `${m.dest}.kitop-bad`;
 			await rmQuiet(bad);

@@ -7,6 +7,7 @@ import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readF
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { launch } from 'kitop/test';
+import { appDirs } from '../../src/os.ts';
 import { defaultDataDir } from '../../src/updater/platform.ts';
 
 const W = '/tmp/update';
@@ -18,6 +19,8 @@ const state = () => (existsSync(statePath) ? JSON.parse(readFileSync(statePath, 
 const probe = () => (existsSync(PROBE) ? readFileSync(PROBE, 'utf8') : '');
 const running = () => Bun.spawnSync(['pgrep', '-x', 'svelte-notes']).exitCode === 0;
 const helperLog = () => (existsSync(join(dataDir, 'helper.log')) ? readFileSync(join(dataDir, 'helper.log'), 'utf8') : '(no helper.log)');
+const appLogPath = join(appDirs('dev.kitop.notes').logs, 'app.log');
+const appLog = () => (existsSync(appLogPath) ? readFileSync(appLogPath, 'utf8').slice(-3000) : '(no app log)');
 const hasAppImage = existsSync(`${W}/a/app.AppImage`);
 // A plain container has no FUSE: the runtime then unpacks instead of mounting. Same $APPIMAGE, same $APPDIR contract.
 const appImageEnv: Record<string, string> = existsSync('/dev/fuse') ? {} : { APPIMAGE_EXTRACT_AND_RUN: '1' };
@@ -39,7 +42,7 @@ function digest(path: string): string {
 async function until(what: string, fn: () => unknown, timeoutMs = 60_000) {
 	const end = Date.now() + timeoutMs;
 	while (!(await fn())) {
-		if (Date.now() > end) throw new Error(`timed out waiting for ${what}\nprobe: ${probe()}\nstate: ${JSON.stringify(state())}\nhelper: ${helperLog()}`);
+		if (Date.now() > end) throw new Error(`timed out waiting for ${what}\nprobe: ${probe()}\nstate: ${JSON.stringify(state())}\nhelper: ${helperLog()}\nrunning: ${running()}\napp log: ${appLog()}`);
 		await Bun.sleep(100);
 	}
 }

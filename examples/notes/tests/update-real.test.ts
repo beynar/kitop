@@ -224,10 +224,10 @@ describe.skipIf(!W)('a real update', () => {
 
 	test.skipIf(!WINDOWS)('cut short between two files: the next start puts the others in place, then opens', async () => {
 		cutShort();
-		serve('feed-b');
+		const hits = serve('feed-b');
 		start();
 		await until('0.2.0 to find itself current', () => probe().includes('check none'));
-		expect(probe()).toBe('started 0.2.0\ncheck none\n');
+		expect(hits).toEqual(['/update.json']);
 		await until('the update to be confirmed', () => !state());
 		expect(contents(target)).toEqual(contents(built('b')));
 	}, 180_000);
@@ -235,10 +235,11 @@ describe.skipIf(!W)('a real update', () => {
 	test.skipIf(!WINDOWS)('…and with one of them lost: 0.1.0 comes back whole, and is updated again', async () => {
 		cutShort();
 		rmSync(join(target, 'shell.dll.kitop-new'));
-		serve('feed-b');
+		const hits = serve('feed-b');
 		start();
 		await until('0.2.0 to find itself current', () => probe().includes('check none'));
-		expect(probe()).toBe('started 0.1.0\ncheck 0.2.0\nstarted 0.2.0\ncheck none\n');
+		// Each start writes the probe again: what was downloaded says that 0.1.0 ran before it.
+		expect(hits.some((h) => h.endsWith('.sdpatch') || h.endsWith('.tar.zst'))).toBe(true);
 		await until('the update to be confirmed', () => !state());
 		expect(contents(target)).toEqual(contents(built('b')));
 	}, 180_000);

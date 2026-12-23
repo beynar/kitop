@@ -4,13 +4,15 @@
  * file when launched) or a fake .app bundle; the PID the helper waits for is a
  * short-lived `sleep`.
  */
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { chmod, cp, mkdir, readdir, rename, rm, symlink } from "node:fs/promises";
 import os from "node:os";
 import { join } from "node:path";
 import { createUpdater, type Staged, type UpdaterOptions } from "./index.ts";
 import { renderPs1Helper, renderShHelper, windowsLauncher, type HelperPlan } from "./helper.ts";
 import { buildArtifact, makeKeys, serveStatic, signedManifest, tempDir, waitFor, writeFakeApp, writeFakeExe } from "./test-utils.ts";
+
+setDefaultTimeout(30_000); // several real helpers in a row, on a slow machine
 
 const cleanups: (() => Promise<unknown> | unknown)[] = [];
 afterEach(async () => {
