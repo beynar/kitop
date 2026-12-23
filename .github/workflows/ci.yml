@@ -1,5 +1,6 @@
 # The shell on macOS and Linux, on every push and pull request. Windows has its own workflow, since
 # its build goes through a Docker toolchain and its e2e needs two jobs: windows.yml.
+# A tag, which publishes (publish.yml), runs on Intel Macs: the arm64 ones can take hours to be free.
 name: ci
 
 on:
@@ -21,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15]
+        os: ['ubuntu-latest', "${{ startsWith(github.ref, 'refs/tags/') && 'macos-15-intel' || 'macos-15' }}"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -64,7 +65,7 @@ jobs:
 
   macos-native:
     # Every native suite but Linux's, each in its own process and window, in the runner's logged-in session.
-    runs-on: macos-15
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -80,7 +81,7 @@ jobs:
   macos:
     # The built app, in the runner's logged-in session. What needs the user at the screen
     # (a real permission prompt, the keychain) stays out.
-    runs-on: macos-15
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
