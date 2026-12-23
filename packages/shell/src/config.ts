@@ -137,6 +137,10 @@ export interface DesktopConfig {
   };
   /** Deep-link URL schemes (CFBundleURLTypes). */
   schemes?: string[];
+  /** macOS Universal Links: the domains of your website whose https links open the app, as `openUrls`,
+   *  e.g. `['app.example.com']`. Needs a signed build whose `sign.provisioningProfile` has Associated
+   *  Domains, and an apple-app-site-association file on the domain. */
+  universalLinks?: string[];
   /** Resource schemes handled by host.protocol in the Bun Worker. Not http/https/file. */
   protocols?: string[];
   /** Document types the app opens (CFBundleDocumentTypes) → `openFiles` events. */
@@ -353,6 +357,11 @@ export function resolveConfig(root: string, config: Partial<DesktopConfig>, conf
   for (const scheme of config.protocols ?? []) {
     if (!isCustomProtocolScheme(scheme))
       throw new Error(`kitop: invalid or WebKit-reserved protocol "${scheme}"`);
+  }
+  for (const domain of config.universalLinks ?? []) {
+    // Apple's own suffix, for a domain its servers can't reach: app.example.com?mode=developer
+    if (!/^(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]{2,}(\?mode=(developer|managed|developer\+managed))?$/i.test(domain))
+      throw new Error(`kitop: universalLinks takes domains, such as "app.example.com", not "${domain}"`);
   }
   const nativeDir = config.native === false ? null : resolve(root, config.native ?? "native");
   // `KITOP_TARGET=windows vite build` / `KITOP_AOT=1 vite build` override without editing the config.

@@ -350,6 +350,18 @@ extern "C" void webview_sd_configure_app_delegate(void *cls) {
                     if (list.count) platform_deep_link_open(list);
                   }),
                   "v@:@@");
+  // Universal Links: an https link of a domain in `universalLinks` comes as an activity, not as a URL.
+  class_addMethod((__bridge Class)cls, @selector(application:willContinueUserActivityWithType:), imp_implementationWithBlock(^BOOL(id, NSApplication *, NSString *type) {
+                    return [type isEqualToString:NSUserActivityTypeBrowsingWeb];
+                  }),
+                  "c@:@@");
+  class_addMethod((__bridge Class)cls, @selector(application:continueUserActivity:restorationHandler:), imp_implementationWithBlock(^BOOL(id, NSApplication *, NSUserActivity *activity, id) {
+                    NSString *url = [activity.activityType isEqualToString:NSUserActivityTypeBrowsingWeb] ? activity.webpageURL.absoluteString : nil;
+                    if (!url.length) return NO;
+                    platform_deep_link_open(@[ url ]);
+                    return YES;
+                  }),
+                  "c@:@@@?");
 }
 
 static void install_app_delegate_hooks(void) {

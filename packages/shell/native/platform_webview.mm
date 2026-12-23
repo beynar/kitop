@@ -1329,6 +1329,15 @@ void platform_register_webview(void) {
       [del application:NSApp openURLs:urls];
       return [c ok:@{@"pageReady" : @(g_page_ready)}];
     }
+    if ([action isEqual:@"universalLink"]) {
+      NSUserActivity *activity = [[NSUserActivity alloc] initWithActivityType:[c string:@"type"] ?: NSUserActivityTypeBrowsingWeb];
+      if (NSString *url = [c string:@"url"]) activity.webpageURL = [NSURL URLWithString:url];
+      id<NSApplicationDelegate> del = NSApp.delegate;
+      if (![del respondsToSelector:@selector(application:continueUserActivity:restorationHandler:)]) return [c fail:@"unavailable" message:@"no activity hook"];
+      BOOL will = [del application:NSApp willContinueUserActivityWithType:activity.activityType];
+      BOOL done = [del application:NSApp continueUserActivity:activity restorationHandler:^(NSArray<id<NSUserActivityRestoring>> *) {}];
+      return [c ok:@{@"will" : @(will), @"continued" : @(done)}];
+    }
     if ([action isEqual:@"resetPageReady"]) {
       set_page_ready([c boolean:@"value" or:NO]);
       return [c ok:nil];

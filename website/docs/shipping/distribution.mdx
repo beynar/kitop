@@ -162,7 +162,7 @@ Bun's text is the one of the Bun version kitop is tested with, 1.5.0. Built with
     notaryProfile: { type: "string", default: "$NOTARY_PROFILE", description: "notarytool keychain profile. Notarizes and staples when set." },
     hardenedRuntime: { type: "boolean", default: "true unless ad-hoc", description: "Required for notarization." },
     entitlements: { type: "Record<string, boolean | string | string[]>", description: "Merged into the defaults Bun needs." },
-    provisioningProfile: { type: "string", description: "macOS .provisionprofile embedded in the bundle (Push Notifications)." },
+    provisioningProfile: { type: "string", description: "macOS .provisionprofile embedded in the bundle (Push Notifications, Universal Links)." },
     windows: { type: "{ command, certificateFile, password, timestampUrl }", description: "Authenticode." },
   }}
 />

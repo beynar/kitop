@@ -18,6 +18,7 @@ Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.d
 - macOS: fix links of the app's `schemes`, which never reached it. `open my-app://…` started the app or brought it to the front, and `openUrls` was never sent. This includes `host.oauth` with a scheme as its `redirect`. Opened documents weren't affected.
 - The link that starts the app is no longer lost when the page listens late. `openUrls` came while the page was loading, before `onMount`, on every platform. It's now kept for the first listener, and `host.deepLink.urls` has it. `host.deepLink.getInitialUrls()` gives it to a page loaded after the first one, for example after a sign-in. See [host.deepLink](https://kitop.beynar.workers.dev/host/app/deep-link#getinitialurls).
 - `<WindowTabs retain>` works with SvelteKit 3.7. That release rewrote `enhance` from `$app/forms`, and kitop turned `retain` off with it: the build said so, and the tabs loaded their page again. `{@attach enhance()}`, new in 3.7, goes to its tab as `use:enhance` does.
+- macOS: Universal Links. With `universalLinks: ['app.example.com']`, an `https` link of your website can open the app, and arrives as `openUrls`. It needs a signed build with an Associated Domains profile, and a file on the domain. macOS opens the browser until the user chooses the app for that domain. See [Universal Links](https://kitop.beynar.workers.dev/host/app/deep-link#universal-links).
 
 ## 0.1.5
 

@@ -3,7 +3,7 @@ import { appendFileSync, copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveConfig } from "../config.ts";
-import { dmgVolumeKB, entitlements, notarySubmit, verifyCodesign } from "./package.ts";
+import { associatedDomains, dmgVolumeKB, entitlements, notarySubmit, verifyCodesign } from "./package.ts";
 
 test("notarytool: no answer is tried again, a refusal isn't, and it stops somewhere", async () => {
   const replies = (...outs: string[]) => {
@@ -59,4 +59,17 @@ test("entitlements: AOT builds drop JIT/W^X entitlements while keeping library v
   expect(aot["com.apple.security.cs.disable-executable-page-protection"]).toBeUndefined();
   expect(aot["com.apple.security.cs.disable-library-validation"]).toBe(true);
   expect(aot["com.apple.security.device.camera"]).toBe(true);
+});
+
+test("universalLinks: domains only, next to the services the config's own entitlements add", () => {
+  const config = (universalLinks: string[], sign = {}) => resolveConfig(tmpdir(), { appName: "App", identifier: "com.example.app", universalLinks, sign });
+  expect(associatedDomains(config(["app.example.com", "*.example.org", "dev.example.com?mode=developer"]))).toEqual([
+    "applinks:app.example.com", "applinks:*.example.org", "applinks:dev.example.com?mode=developer",
+  ]);
+  const passkeys = { entitlements: { "com.apple.developer.associated-domains": ["webcredentials:example.com", "applinks:app.example.com"] } };
+  expect(associatedDomains(config(["app.example.com"], passkeys))).toEqual(["webcredentials:example.com", "applinks:app.example.com"]);
+  // Signed ad hoc, as here, macOS would kill an app that has it.
+  expect(entitlements(config(["app.example.com"]))["com.apple.developer.associated-domains"]).toBeUndefined();
+  for (const bad of ["https://app.example.com", "app.example.com/notes", "applinks:app.example.com", "localhost", "app.example.com:8080", ""])
+    expect(() => config([bad])).toThrow("universalLinks takes domains");
 });

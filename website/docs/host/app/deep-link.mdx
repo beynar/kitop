@@ -79,6 +79,41 @@ Incoming URLs work on all three platforms. On Linux and Windows, packaged launch
 
 A URL that starts the app waits for the first page to load. If nothing listens in the page yet, it's kept for the first listener, so you can listen in `onMount`. The same goes for any URL that comes while no listener is registered. `host.deepLink.urls` and `last` collect the URLs this page received (the 100 most recent). They start empty after a full page load and in a window opened later: use [`getInitialUrls()`](#getinitialurls) there.
 
+## Universal Links
+
+On macOS, an `https` link of your website can open the app, when the user chooses it. List the domains:
+
+```ts desktop.config.ts
+universalLinks: ['app.example.com'],
+sign: { provisioningProfile: 'signing/app.provisionprofile' },
+```
+
+They arrive as `openUrls`, like the links of your schemes. If the app and the website have the same routes, go to the link's path:
+
+```ts
+host.deepLink.onOpen(({ urls }) => {
+  const url = new URL(urls.at(-1)!);
+  if (url.host === 'app.example.com') goto(url.pathname + url.search + url.hash);
+});
+```
+
+Apple needs three things before a link opens the app:
+
+1. **The capability.** In your Apple developer account, turn on Associated Domains for the app's identifier, then generate a Developer ID or Mac App Store profile and set `sign.provisioningProfile`. A signed build without it stops with an error. A build that isn't signed goes without Universal Links.
+2. **A file on the domain**, at `https://app.example.com/.well-known/apple-app-site-association`, served over HTTPS with no redirect. With SvelteKit, that's `static/.well-known/apple-app-site-association` in the website. `appIDs` is your team ID, then the app's identifier:
+
+   ```json
+   { "applinks": { "details": [{ "appIDs": ["ABCDE12345.com.example.app"], "components": [{ "/": "/notes/*" }] }] } }
+   ```
+
+3. **A first launch**, from the Applications folder. macOS reads the file when it finds the app there, through Apple's own servers, which can keep an older copy for some time.
+
+Even then, macOS opens the link in the browser until the user chooses the app for that domain. They can do it in Safari, whose banner on the page opens the app, or by Control-clicking a link in an app such as Notes. Other browsers decide for themselves: Chrome can offer the app in its address bar. A link followed from a page of the same domain always stays in the browser.
+
+So don't count on it alone. To open the app from any browser, on every platform, put a link of one of your `schemes` in the page too, for example a button to `svelte-notes://note/1`.
+
+To check a domain on a Mac, paste one of its links in Notes and Control-click it: the menu names the app when everything is in place.
+
 ## Platform support
 
 | Method | macOS | Linux | Windows |
@@ -87,6 +122,7 @@ A URL that starts the app waits for the first page to load. If nothing listens i
 | `isDefault` | ✓ | ✓ | ✓ |
 | `getInitialUrls` | ✓ | ✓ | ✓ |
 | `init`, `dispose`, `on`, `once`, `onOpen` | ✓ | ✓ | ✓ |
+| `universalLinks` | ✓ | — | — |
 
 ## Example
 

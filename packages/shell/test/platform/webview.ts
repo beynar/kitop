@@ -245,6 +245,11 @@ export default async (t: Harness) => {
   ou = t.waitEvent("openUrls", 1000);
   await wv(t, "_test", { action: "openFiles", urls: ["harness-test://warm"] });
   t.check("a link with a page: event only", JSON.stringify((await ou)?.urls) === '["harness-test://warm"]' && (await t.call("deepLink", "getInitialUrls")).value?.length === 1);
+  ou = t.waitEvent("openUrls", 1000);
+  const universal = (await wv(t, "_test", { action: "universalLink", url: "https://app.example.com/notes/1?a=b#c" })).value;
+  t.check("a Universal Link → openUrls", universal?.will === true && universal.continued === true && JSON.stringify((await ou)?.urls) === '["https://app.example.com/notes/1?a=b#c"]', universal);
+  const handoff = (await wv(t, "_test", { action: "universalLink", type: "com.example.handoff" })).value;
+  t.check("another activity isn't taken", handoff?.will === false && handoff.continued === false, handoff);
   await wv(t, "_test", { action: "openFiles", paths: ["/tmp/warm.md"] });
   t.check("after a page is ready: event only, no queue", (await t.call("app", "getOpenedFiles")).value?.paths.length === 0);
   t.skip("double-click a document in Finder", "needs a bundled app with CFBundleDocumentTypes");

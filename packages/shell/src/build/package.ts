@@ -179,6 +179,14 @@ export function entitlements(c: ResolvedConfig, opts: { aot?: boolean } = {}): R
   return { ...e, ...c.sign?.entitlements };
 }
 
+const ASSOCIATED_DOMAINS = "com.apple.developer.associated-domains";
+
+/** `universalLinks` as the entitlement, next to the services the config's own entitlements add (webcredentials:…). */
+export function associatedDomains(c: ResolvedConfig): string[] {
+  const own = c.sign?.entitlements?.[ASSOCIATED_DOMAINS];
+  return [...new Set([...(Array.isArray(own) ? own : []), ...(c.universalLinks ?? []).map((domain) => `applinks:${domain}`)])];
+}
+
 /** push.apns environment: explicit, else what the profile grants. */
 function apsEnvironment(c: ResolvedConfig, granted: string): string {
   const apns = c.push?.apns;
@@ -231,7 +239,18 @@ async function signApp(app: string, exe: string, c: ResolvedConfig, work: string
         console.log(`  \x1b[33m!\x1b[0m push.apns: the provisioning profile has no aps-environment — enable Push Notifications for ${c.identifier}`);
       else ent["com.apple.developer.aps-environment"] = apsEnvironment(c, String(granted["com.apple.developer.aps-environment"]));
     }
-  } else if (c.push?.apns) {
+    if (c.universalLinks?.length) {
+      if (!granted[ASSOCIATED_DOMAINS])
+        throw new Error(`universalLinks: the provisioning profile has no Associated Domains. Turn the capability on for ${c.identifier} in your Apple developer account, then generate the profile again`);
+      ent[ASSOCIATED_DOMAINS] = associatedDomains(c);
+    }
+  } else if (c.universalLinks?.length) {
+    // An app with this entitlement and no profile is killed at launch: a build to try the app goes without it.
+    const why = "universalLinks needs sign.provisioningProfile, a profile with Associated Domains";
+    if (identity !== "-") throw new Error(why);
+    console.log(`  \x1b[33m!\x1b[0m ${why}, and a signed build: here the links open in the browser`);
+  }
+  if (!c.sign?.provisioningProfile && c.push?.apns) {
     console.log("  \x1b[33m!\x1b[0m push.apns: needs sign.provisioningProfile (a Developer ID or Mac App Store profile with Push Notifications) — host.push.register() will be unavailable");
   }
   await Bun.write(
