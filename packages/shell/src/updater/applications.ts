@@ -22,6 +22,8 @@ export interface MovingApp {
 	update: UpdateConfig;
 	/** What this launch was given, for the next one. */
 	args: string[];
+	/** The links and documents the system opens it with, for the next one too. Asked for once it's sure to leave. */
+	opened?: () => string[];
 }
 
 /** For the tests, which never touch the real folders nor open an app. */
@@ -193,7 +195,10 @@ export async function moveToApplications(app: MovingApp, seams: MoveSeams = {}):
 		const mine = await bundleAt(here, exec);
 		if (mine?.identifier !== app.identifier) throw new Error(`its Info.plist doesn't say ${app.identifier} and a semver version`);
 
-		const reopen = async (path: string, args: string[]) => {
+		/** `again`: a process of its own. Otherwise the one that's there comes forward. */
+		const reopen = async (path: string, again: boolean) => {
+			const opened = app.opened?.() ?? [];
+			const args = [...(again ? ["-n"] : []), ...(opened.length ? ["-a"] : []), path, ...opened, ...(again && app.args.length ? ["--args", ...app.args] : [])];
 			const updater = createUpdater({
 				manifestUrl: app.update.manifestUrl,
 				publicKey: app.update.publicKey,
@@ -227,7 +232,7 @@ export async function moveToApplications(app: MovingApp, seams: MoveSeams = {}):
 		for (const other of installed) {
 			if (!(await isOpen(other, exec))) continue;
 			console.log(`[shell] ${other.path} (${other.version}) is already open: bringing it forward instead of ${here} (${mine.version})`);
-			return await reopen(other.path, [other.path]);
+			return await reopen(other.path, false);
 		}
 
 		let destination: { path: string; replacing?: Bundle; copy: boolean } | undefined;
@@ -257,7 +262,7 @@ export async function moveToApplications(app: MovingApp, seams: MoveSeams = {}):
 		if (destination.copy) await putInPlace(here, destination.path, app.identifier, destination.replacing, exec);
 		remember(Date.now()); // if this can't be written, a loop would never stop: the app doesn't leave
 		console.log(`[shell] ${destination.copy ? `copied ${here} to ${destination.path}` : `${destination.path} is as recent as ${here}`}: opening it from there`);
-		return await reopen(destination.path, ["-n", destination.path, ...(app.args.length ? ["--args", ...app.args] : [])]);
+		return await reopen(destination.path, true);
 	} catch (error) {
 		console.error(`[shell] can't update itself from ${target}, and wasn't moved to Applications: ${messageOf(error)}`);
 		return false;

@@ -360,7 +360,7 @@ export function resolveConfig(root: string, config: Partial<DesktopConfig>, conf
   }
   for (const domain of config.universalLinks ?? []) {
     // Apple's own suffix, for a domain its servers can't reach: app.example.com?mode=developer
-    if (!/^(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]{2,}(\?mode=(developer|managed|developer\+managed))?$/i.test(domain))
+    if (!/^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])(\?mode=(developer|managed|developer\+managed))?$/i.test(domain))
       throw new Error(`kitop: universalLinks takes domains, such as "app.example.com", not "${domain}"`);
   }
   const nativeDir = config.native === false ? null : resolve(root, config.native ?? "native");

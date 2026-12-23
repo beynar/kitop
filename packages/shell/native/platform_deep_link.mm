@@ -4,24 +4,85 @@
 // when unbundled or undeclared. Incoming URLs arrive as `openUrls {urls}`
 // (application:openURLs:, installed by platform_core.mm).
 #include "platform_internal.h"
+#include "shell.h"
 
-// Links that came before any page: the one the app was started with. The event waits for the first page;
-// getInitialUrls keeps the answer, for a page that comes after it (a redirect to sign-in, a reload).
-static NSMutableArray<NSString *> *g_initial_urls, *g_pending_urls;
+// Each link goes to the server code, and to one page: the main window's. It's kept until that page says a
+// listener heard it. A page that goes away first (a reload, a redirect to sign-in) leaves it to the next one.
+@interface SDLink : NSObject
+@property(nonatomic) int seq;
+@property(nonatomic, copy) NSArray<NSString *> *urls;
+@property(nonatomic) int page; // who has it, 0 while it waits
+@end
+@implementation SDLink
+@end
 
-void platform_deep_link_open(NSArray<NSString *> *urls) {
-  if (platform_webview_page_ready()) return platform_emit(@"openUrls", @{@"urls" : urls});
-  if (!g_initial_urls) g_initial_urls = [NSMutableArray array];
-  if (!g_pending_urls) g_pending_urls = [NSMutableArray array];
-  [g_initial_urls addObjectsFromArray:urls];
-  [g_pending_urls addObjectsFromArray:urls];
+static NSMutableArray<SDLink *> *g_links;
+static NSMutableArray<NSArray<NSString *> *> *g_untold; // the server's thread isn't listening yet
+static NSArray<NSString *> *g_initial_urls;
+static NSMutableDictionary<NSString *, NSNumber *> *g_expected; // a sign-in's `state` → the page that waits for its link
+static BOOL g_started = NO; // a page of the app has loaded, once
+
+NSArray<NSString *> *platform_links_take_expected(NSArray<NSString *> *urls) {
+  NSMutableArray *others = [NSMutableArray array];
+  for (NSString *url in urls) {
+    int page = 0;
+    for (NSString *mark in g_expected)
+      if ([url containsString:mark]) page = g_expected[mark].intValue;
+    if (page) platform_deliver(page, @"openUrls", @{@"urls" : @[ url ]});
+    else [others addObject:url];
+  }
+  return others;
 }
 
-void platform_deep_link_page_ready(void) {
-  if (!g_pending_urls.count) return;
-  NSArray *urls = g_pending_urls;
-  g_pending_urls = nil;
-  platform_emit(@"openUrls", @{@"urls" : urls});
+void platform_links_expect(int page, NSString *mark, BOOL on) {
+  if (mark.length < 16) return; // it would match by accident
+  if (!g_expected) g_expected = [NSMutableDictionary dictionary];
+  g_expected[mark] = on ? @(page) : nil;
+}
+
+void platform_links_open(NSArray<NSString *> *urls) {
+  if (!urls.count) return;
+  static int seq = 0;
+  // What the app was started with comes in one go, before any page.
+  if (!g_started && !g_initial_urls) g_initial_urls = [urls copy];
+  if (!g_links) g_links = [NSMutableArray array], g_untold = [NSMutableArray array];
+  SDLink *link = [SDLink new];
+  link.seq = ++seq;
+  link.urls = urls;
+  [g_links addObject:link];
+  [g_untold addObject:urls];
+  platform_links_tell_server();
+  platform_links_flush();
+}
+
+void platform_links_tell_server(void) {
+  while (g_untold.count && shell_has_sink()) {
+    NSArray *urls = g_untold.firstObject;
+    [g_untold removeObjectAtIndex:0];
+    shell_emit(@{@"type" : @"platform", @"name" : @"openUrls", @"data" : @{@"urls" : urls}});
+  }
+}
+
+void platform_links_flush(void) {
+  int page = platform_window_ids().firstObject.intValue;
+  if (!page || !platform_page_ready(page)) return;
+  g_started = YES;
+  for (SDLink *link in g_links) {
+    if (link.page) continue;
+    link.page = page;
+    platform_deliver(page, @"openUrls", @{@"urls" : link.urls, @"seq" : @(link.seq)});
+  }
+}
+
+void platform_links_heard(int page, int seq) {
+  for (SDLink *link in [g_links copy])
+    if (link.page == page && link.seq == seq) [g_links removeObject:link];
+}
+
+void platform_links_page_gone(int page) {
+  for (SDLink *link in g_links)
+    if (link.page == page) link.page = 0;
+  [g_expected removeObjectsForKeys:[g_expected allKeysForObject:@(page)]];
 }
 
 static void on_main(dispatch_block_t block) {
@@ -84,7 +145,7 @@ static void register_scheme(PlatformCall *call) {
 
 void platform_register_deep_link(void) {
   platform_register_many(@"deepLink", @[ @"register", @"registerScheme" ], ^(PlatformCall *call) { register_scheme(call); });
-  platform_register(@"deepLink", @"getInitialUrls", ^(PlatformCall *call) { [call ok:[g_initial_urls copy] ?: @[]]; });
+  platform_register(@"deepLink", @"getInitialUrls", ^(PlatformCall *call) { [call ok:g_initial_urls ?: @[]]; });
   // Whether this app opens the scheme's URLs. Not an error from `bun` (`vite dev`): it doesn't.
   platform_register(@"deepLink", @"isDefault", ^(PlatformCall *call) {
     NSString *scheme = [call string:@"scheme"];
@@ -96,4 +157,47 @@ void platform_register_deep_link(void) {
     NSURL *handler = [NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:url];
     [call ok:@(mine.length && handler && [[NSBundle bundleWithURL:handler].bundleIdentifier isEqual:mine])];
   });
+}
+
+// ---------------------------------------------------------------------------
+// moveToApplications: this process leaves before its first window, and the copy in Applications has to get the
+// link or the documents it was opened with. The system only gives them to an app that finishes launching.
+
+@interface SDDeparture : NSObject <NSApplicationDelegate>
+@property(nonatomic, strong) NSMutableArray<NSString *> *urls;
+@property(nonatomic) BOOL launched, forSomething;
+@end
+@implementation SDDeparture
+- (void)application:(NSApplication *)app openURLs:(NSArray<NSURL *> *)urls {
+  for (NSURL *url in urls) [self.urls addObject:url.absoluteString];
+}
+- (BOOL)application:(NSApplication *)app continueUserActivity:(NSUserActivity *)activity restorationHandler:(void (^)(NSArray<id<NSUserActivityRestoring>> *))handler {
+  if (![activity.activityType isEqualToString:NSUserActivityTypeBrowsingWeb] || !activity.webpageURL) return NO;
+  [self.urls addObject:activity.webpageURL.absoluteString];
+  return YES;
+}
+- (void)applicationDidFinishLaunching:(NSNotification *)notification {
+  self.launched = YES;
+  NSNumber *plain = notification.userInfo[NSApplicationLaunchIsDefaultLaunchKey];
+  self.forSomething = plain && !plain.boolValue;
+}
+@end
+
+char *shell_opened_with(int timeout_ms) {
+  static SDDeparture *departure; // NSApp doesn't keep its delegate
+  departure = [SDDeparture new];
+  departure.urls = [NSMutableArray array];
+  NSApplication *app = NSApplication.sharedApplication;
+  app.delegate = departure;
+  NSDate *end = [NSDate dateWithTimeIntervalSinceNow:timeout_ms / 1000.0];
+  [app finishLaunching];
+  // Opened for nothing in particular, as almost always: it's known as soon as the app has launched.
+  while (end.timeIntervalSinceNow > 0 && !departure.urls.count && !(departure.launched && !departure.forSomething)) {
+    @autoreleasepool {
+      NSDate *next = [NSDate dateWithTimeIntervalSinceNow:0.05];
+      if (NSEvent *event = [app nextEventMatchingMask:NSEventMaskAny untilDate:next inMode:NSDefaultRunLoopMode dequeue:YES]) [app sendEvent:event];
+    }
+  }
+  NSData *json = [NSJSONSerialization dataWithJSONObject:departure.urls options:0 error:nil];
+  return strndup((const char *)json.bytes, json.length);
 }

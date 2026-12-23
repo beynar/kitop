@@ -103,6 +103,7 @@ static NSURL *url_from(PlatformCall *c) {
 // Once it's there: a response that turns out to be a download leaves the page where it is.
 - (void)webView:(WKWebView *)wv didCommitNavigation:(WKNavigation *)nav {
   self.provisional = NO;
+  platform_page_replaced(self.nativeId);
   platform_emit(@"viewUrl", @{@"id" : self.ident, @"url" : wv.URL.absoluteString ?: @""});
   platform_emit(@"viewNavigated", @{@"id" : self.ident, @"url" : wv.URL.absoluteString ?: @""});
 }
@@ -112,11 +113,13 @@ static NSURL *url_from(PlatformCall *c) {
 }
 - (void)webView:(WKWebView *)wv didFailProvisionalNavigation:(WKNavigation *)nav withError:(NSError *)error {
   self.provisional = NO;
+  platform_page_stays(self.nativeId);
   platform_lifecycle_emit(wv, @"failed", error, YES, nav);
   platform_emit(@"viewFailed", @{@"id" : self.ident, @"error" : error.localizedDescription ?: @""});
 }
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)wv {
   platform_page_unloaded(self.nativeId);
+  platform_page_replaced(self.nativeId);
   platform_lifecycle_emit(wv, @"terminated", nil, NO);
 }
 - (void)webView:(WKWebView *)wv didStartProvisionalNavigation:(WKNavigation *)nav {

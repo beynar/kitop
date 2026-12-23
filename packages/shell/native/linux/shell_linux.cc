@@ -179,6 +179,7 @@ void set_app_identifier_override(const std::string &i) { g_identifier_override =
 
 bool g_test_channel = false;
 static bool g_quit_on_last_window = true; // desktop.config quitOnLastWindowClosed
+bool g_windowless = false;
 
 void request_quit() {
   g_quit_requested = true;
@@ -481,6 +482,7 @@ static int create_window(const json &o) {
   // the running instance (openUrls / openFiles there) and leave before any window.
   if (g_order.empty() && o.value("singleInstance", false) && !claim_single_instance()) _exit(0);
   if (g_order.empty()) g_test_channel = o.value("testChannel", false);
+  if (g_order.empty()) g_windowless = o.value("windowless", false);
   if (g_order.empty() && o.contains("quitOnLastWindowClosed")) g_quit_on_last_window = o.value("quitOnLastWindowClosed", true);
   if (g_order.empty()) set_protocol_schemes(o.contains("protocols") ? o["protocols"] : json());
   bool validSession = false;
@@ -623,8 +625,7 @@ static std::string bridge_script(const std::string &nonce) {
          "window.__shell=Object.freeze({"
          "post:(req)=>raw({t:'call',req:typeof req==='string'?P(req):req}),"
          "setSink:(fn)=>{sink=fn;for(const [n,d] of q.splice(0))fn(n,d);},"
-         "deliver:(n,d)=>{sink?sink(n,d):q.push([n,d]);}});"
-         "document.addEventListener('DOMContentLoaded',()=>raw({t:'ready'}));" SD_WATCH_FRAME("raw") +
+         "deliver:(n,d)=>{sink?sink(n,d):q.push([n,d]);}," SD_BRIDGE_LINKS("raw") "});" SD_BRIDGE_READY("raw") SD_WATCH_FRAME("raw") +
          std::string(kDragListener) + "})();";
 }
 
@@ -709,11 +710,13 @@ void page_committed(int native_id, const char *uri) {
 }
 
 static void on_load_changed(WebKitWebView *wv, WebKitLoadEvent ev, gpointer data) {
+  if (ev == WEBKIT_LOAD_STARTED) links::page_leaving(GPOINTER_TO_INT(data));
   if (ev != WEBKIT_LOAD_COMMITTED) return;
   page_committed(GPOINTER_TO_INT(data), webkit_web_view_get_uri(wv));
 }
 
 static gboolean on_load_failed(WebKitWebView *, WebKitLoadEvent, gchar *uri, GError *err, gpointer data) {
+  links::page_stays(GPOINTER_TO_INT(data));
   if (!uri || internal_url(uri)) return FALSE;
   // Refused by the response policy above (already handed over) or cancelled.
   if (err && (err->domain == WEBKIT_POLICY_ERROR || g_error_matches(err, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED))) return TRUE;
@@ -776,6 +779,8 @@ void detach_webview(int native_id) {
     webkit_user_content_manager_unregister_script_message_handler(ucm, "__shell__");
   }
   g_pages.erase(it);
+  page_unloaded(native_id);
+  backend_run_on_main([] { links::window_closed(); }); // once it's out of the windows
 }
 
 std::string page_origin(int native_id) {

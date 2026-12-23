@@ -45,7 +45,7 @@ A scheme redirect uses these fields:
 | `scheme` | `string` | Required | App URL scheme declared in `schemes`; normalized to lowercase. |
 | `path` | `string` | `'oauth/callback'` | Callback path, with leading slashes normalized. |
 
-For example, `{ scheme: 'com.example.app', path: 'oauth' }` produces `com.example.app:/oauth`. Only a matching redirect URI with the current state completes the flow; unrelated deep links are ignored. Scheme redirects require the built app's OS registration and do not work in `vite dev`. See the [setup guide](/features/oauth#where-the-browser-comes-back) and [`host.deepLink`](/host/app/deep-link).
+For example, `{ scheme: 'com.example.app', path: 'oauth' }` produces `com.example.app:/oauth`. Only a matching redirect URI with the current state completes the flow, and that link goes to no `openUrls` listener. Other links reach [`host.deepLink`](/host/app/deep-link) as usual. Scheme redirects require the built app's OS registration and do not work in `vite dev`. See the [setup guide](/features/oauth#where-the-browser-comes-back).
 
 `AuthorizeResult` contains:
 

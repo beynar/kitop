@@ -8,7 +8,7 @@
 //     params: { client_id: 'Iv1.abc', scope: 'read:user' },
 //   });
 //   const tokens = await host.oauth.exchange({ url: 'https://github.com/login/oauth/access_token', clientId: 'Iv1.abc', code, codeVerifier, redirectUri });
-import { callPlatform, observePlatform, platformReady } from './bus';
+import { callPlatform, claimLink, platformReady } from './bus';
 
 export type AuthorizeOptions = {
 	/** The provider's authorization endpoint. */
@@ -120,14 +120,13 @@ export async function authorize(options: AuthorizeOptions): Promise<AuthorizeRes
 			// One of the app's URL schemes: the deep link to exactly this redirect URI, with our state.
 			redirectUri = schemeRedirect(options.redirect.scheme, options.redirect.path);
 			callback = new Promise((resolve) => {
-				const off = observePlatform<{ urls?: string[] }>('openUrls', (e) => {
-					for (const u of e?.urls ?? []) {
-						if (!sameRedirect(u, redirectUri)) continue;
-						const params = Object.fromEntries(new URL(u).searchParams);
-						if (params.state === state) return void resolve(params);
-					}
-				});
-				cleanups.push(off);
+				cleanups.push(claimLink(state, (u) => {
+					if (!sameRedirect(u, redirectUri)) return false;
+					const params = Object.fromEntries(new URL(u).searchParams);
+					if (params.state !== state) return false;
+					resolve(params);
+					return true;
+				}));
 			});
 		} else {
 			// Loopback: the app's server matches the callback to this sign-in by its state.

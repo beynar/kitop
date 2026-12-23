@@ -69,6 +69,16 @@ std::string title_bar_style(int native_id);
 bool page_loaded(int native_id);
 void page_unloaded(int native_id);
 
+/// Links the app is opened with → `openUrls` (core.cc). Main thread.
+namespace links {
+void open(const json &urls);
+/// Those a sign-in waits for go to its page, and are done with. Returns the others.
+json take_expected(const json &urls);
+void page_leaving(int native_id); // a navigation started: that page can't be counted on
+void page_stays(int native_id);   // …it ended: the page there is the one to count on
+void window_closed();             // another may be the main one now
+}
+
 /// JSON for `deliver(name, data)` into a page (used by emit and replies).
 std::string deliver_js(const std::string &name, const json &data);
 

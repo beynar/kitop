@@ -38,6 +38,20 @@ export function openNative(path: string): Native {
   return lib;
 }
 
+/** macOS, in a process that leaves without a window: the links and documents (file:) the system opened it with. */
+export function openedWith(path: string): string[] {
+  try {
+    const lib = dlopen(path, { shell_opened_with: { args: [i32], returns: ptr }, shell_free: symbols.shell_free }).symbols;
+    const json = lib.shell_opened_with(1000)!;
+    const urls = JSON.parse(new CString(json).toString());
+    lib.shell_free(json);
+    return urls;
+  } catch (error) {
+    console.error("[shell] can't tell what the app was opened with:", error);
+    return [];
+  }
+}
+
 /** NUL-terminated UTF-8 for `cstring` arguments. */
 export const cstr = (s: string) => Buffer.from(s + "\0", "utf8");
 

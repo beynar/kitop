@@ -2,7 +2,7 @@
 // native UI thread: once shell_run() is entered, this thread's JS event loop is
 // frozen until the run loop stops. Everything the app does happens in the Worker.
 import { dirname, resolve } from "node:path";
-import { openNative, cstr } from "./ffi.ts";
+import { openNative, openedWith, cstr } from "./ffi.ts";
 import { logCrash, logFilePath, redirectConsole, shouldLogToFile } from "./logging.ts";
 import { moveToApplications } from "./updater/applications.ts";
 import { isCompiledBinary } from "./updater/platform.ts";
@@ -22,7 +22,7 @@ async function run(opts: ShellOptions): Promise<never> {
   const logFile = shouldLogToFile() ? logFilePath(opts.identifier) : undefined;
   if (logFile) redirectConsole(logFile, "main");
   // Before the launch counts for an update, and before the server: a process that leaves now is neither a launch nor a crash.
-  if (opts.update?.moveToApplications && isCompiledBinary() && (await moveToApplications({ appName: opts.appName, identifier: opts.identifier, version: opts.version ?? "0.0.0", update: opts.update, args: process.argv.slice(2) }))) return new Promise<never>(() => {});
+  if (opts.update?.moveToApplications && isCompiledBinary() && (await moveToApplications({ appName: opts.appName, identifier: opts.identifier, version: opts.version ?? "0.0.0", update: opts.update, args: process.argv.slice(2), opened: () => openedWith(opts.lib) }))) return new Promise<never>(() => {});
   // Before anything that can crash: a version that dies in its native layer counts too.
   if (opts.update && isCompiledBinary() && (await countUpdateLaunch(shellUpdater(opts.update, opts.version ?? "0.0.0", opts.identifier)))) return new Promise<never>(() => {});
   // The server starts loading while the window is made (~200 ms); it waits for `init` to serve.
@@ -46,7 +46,7 @@ async function run(opts: ShellOptions): Promise<never> {
   const windowId = ui.shell_window_create(
     // `version`: app.getVersion on Linux/Windows (macOS reads Info.plist).
     // `args`/`cwd`: URLs and documents the app was opened with (Linux/Windows; macOS gets Apple events).
-    cstr(JSON.stringify({ title: opts.appName, appName: opts.appName, identifier: opts.identifier, version: opts.version, args: process.argv.slice(2), cwd: process.cwd(), singleInstance: opts.singleInstance ?? false, quitOnLastWindowClosed: opts.quitOnLastWindowClosed ?? true, appIcon: opts.appIcon, testChannel: opts.testChannel ?? false, usageDescriptions: opts.usageDescriptions, protocols: opts.protocols, ...win, splash })),
+    cstr(JSON.stringify({ title: opts.appName, appName: opts.appName, identifier: opts.identifier, windowless: opts.window === false, version: opts.version, args: process.argv.slice(2), cwd: process.cwd(), singleInstance: opts.singleInstance ?? false, quitOnLastWindowClosed: opts.quitOnLastWindowClosed ?? true, appIcon: opts.appIcon, testChannel: opts.testChannel ?? false, usageDescriptions: opts.usageDescriptions, protocols: opts.protocols, ...win, splash })),
   );
   if (windowId <= 0) {
     worker.terminate();

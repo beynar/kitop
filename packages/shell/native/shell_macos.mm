@@ -37,6 +37,7 @@ void shell_emit(NSDictionary *event) {
   buf[data.length] = 0;
   fn(buf); // receiver frees with shell_free
 }
+BOOL shell_has_sink(void) { return g_sink.load() != nullptr; }
 #define emit shell_emit
 
 static void on_main(void (^block)(void)) {
@@ -257,7 +258,11 @@ static bool same_origin(NSURL *url) {
 - (void)webView:(WKWebView *)wv didFinishNavigation:(WKNavigation *)nav {
   platform_lifecycle_emit(wv, @"loaded", nil, NO, nav);
 }
+- (void)webView:(WKWebView *)wv didCommitNavigation:(WKNavigation *)nav {
+  platform_page_replaced(self.windowId);
+}
 - (void)webView:(WKWebView *)wv didFailProvisionalNavigation:(WKNavigation *)nav withError:(NSError *)error {
+  platform_page_stays(self.windowId);
   platform_lifecycle_emit(wv, @"failed", error, YES, nav);
 }
 - (void)webView:(WKWebView *)wv didFailNavigation:(WKNavigation *)nav withError:(NSError *)error {
@@ -266,6 +271,7 @@ static bool same_origin(NSURL *url) {
 
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
   platform_page_unloaded(self.windowId);
+  platform_page_replaced(self.windowId);
   platform_lifecycle_emit(webView, @"terminated", nil, NO);
   emit(@{@"type" : @"webcontent-terminated", @"window" : @(self.windowId), @"gaveUp" : @(platform_webview_gave_up(webView))});
 }
@@ -604,12 +610,18 @@ NSString *platform_window_label(int id) {
   Window *w = find(id);
   return w ? w->label : nil;
 }
+BOOL platform_windowless(void) {
+  if ([g_main_opts[@"windowless"] boolValue]) return YES;
+  // A menu-bar app's window made hidden is the same (trayOnly in desktop.config).
+  return [[NSBundle.mainBundle objectForInfoDictionaryKey:@"LSUIElement"] boolValue] && g_main_opts[@"visible"] && ![g_main_opts[@"visible"] boolValue];
+}
 int platform_show_main_window(void) {
   // Hidden (the usual case): show it again, page and state intact.
   for (int id : g_order) {
     Window *w = find(id);
     if (!w) continue;
     if (w->window.miniaturized) [w->window deminiaturize:nil];
+    if (w->shown && w->window.alphaValue == 0) w->window.alphaValue = 1; // made with visible: false
     [w->window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
     return id;
@@ -933,5 +945,8 @@ int shell_dialog(int request_id, const char *opts_json) {
 // ---------------------------------------------------------------------------
 
 int shell_abi_version(void) { return kAbiVersion; }
-void shell_set_event_sink(shell_event_fn fn) { g_sink.store(fn); }
+void shell_set_event_sink(shell_event_fn fn) {
+  g_sink.store(fn);
+  if (fn) on_main(^{ platform_links_tell_server(); });
+}
 void shell_free(void *p) { free(p); }

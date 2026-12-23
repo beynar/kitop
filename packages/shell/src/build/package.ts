@@ -13,6 +13,7 @@ import { buildLanguagePlugins } from "./native-langs.ts";
 import { typeNativePlugins } from "./native-types.ts";
 import { bundlePython, machOFiles } from "./python.ts";
 import { buildAddons, buildNativePlugin } from "./native.ts";
+import { APPLICATION_IDENTIFIER, APS_ENVIRONMENT, ASSOCIATED_DOMAINS, applicationIdentifier, isRestricted, profileProblem, readProfile } from "./provisioning-profile.ts";
 
 const shellRoot = resolve(import.meta.dir, "../..");
 const log = (s: string) => console.log(`  \x1b[36m▸\x1b[0m ${s}`);
@@ -179,8 +180,6 @@ export function entitlements(c: ResolvedConfig, opts: { aot?: boolean } = {}): R
   return { ...e, ...c.sign?.entitlements };
 }
 
-const ASSOCIATED_DOMAINS = "com.apple.developer.associated-domains";
-
 /** `universalLinks` as the entitlement, next to the services the config's own entitlements add (webcredentials:…). */
 export function associatedDomains(c: ResolvedConfig): string[] {
   const own = c.sign?.entitlements?.[ASSOCIATED_DOMAINS];
@@ -213,46 +212,68 @@ export async function verifyCodesign(path: string): Promise<void> {
   if (r.exitCode !== 0) throw new Error(`${basename(path)} doesn't verify after signing:\n${r.stderr.toString()}`);
 }
 
+/** The entitlements only a provisioning profile can allow. Mutates `ent`, and returns the profile to put in the app. */
+export async function restrictedEntitlements(
+  ent: Record<string, unknown>,
+  c: ResolvedConfig,
+  sign: { identity: string; certificate?: string; work: string; warn(message: string): void; read?: typeof readProfile },
+): Promise<string | undefined> {
+  const wanted = Object.keys(ent).filter(isRestricted);
+  const links = !!c.universalLinks?.length, apns = !!c.push?.apns;
+  const file = c.sign?.provisioningProfile && resolve(c.root, c.sign.provisioningProfile);
+  if (sign.identity === "-") {
+    // macOS kills at launch an ad hoc app that has one, profile or not: a build to try the app goes without them.
+    for (const key of wanted) delete ent[key];
+    if (links) sign.warn("universalLinks needs a signed build: in this one, the links open in the browser");
+    if (apns) sign.warn("push.apns needs a signed build: in this one, host.push.register() isn't available");
+    const others = wanted.filter((key) => !(links && key === ASSOCIATED_DOMAINS) && !(apns && key === APS_ENVIRONMENT));
+    if (others.length) sign.warn(`sign.entitlements: ${others.join(", ")} left out. It needs a signed build and a provisioning profile`);
+    return;
+  }
+  if (!file) {
+    if (links) throw new Error("universalLinks needs sign.provisioningProfile, a profile with Associated Domains");
+    if (apns) sign.warn("push.apns: needs sign.provisioningProfile (a Developer ID or Mac App Store profile with Push Notifications) — host.push.register() will be unavailable");
+    if (wanted.length) sign.warn(`sign.entitlements: ${wanted.join(", ")} needs sign.provisioningProfile, or macOS won't open the app`);
+    return;
+  }
+  const profile = await (sign.read ?? readProfile)(file, sign.work);
+  const problem = profileProblem(profile, c.identifier, sign.certificate);
+  if (problem) throw new Error(`sign.provisioningProfile: ${problem}`);
+  const granted = profile.entitlements;
+  ent[APPLICATION_IDENTIFIER] = applicationIdentifier(profile, c.identifier);
+  const team = "com.apple.developer.team-identifier";
+  if (granted[team]) ent[team] = granted[team];
+  if (apns) {
+    if (!granted[APS_ENVIRONMENT]) sign.warn(`push.apns: the provisioning profile has no aps-environment — enable Push Notifications for ${c.identifier}`);
+    else ent[APS_ENVIRONMENT] = apsEnvironment(c, String(granted[APS_ENVIRONMENT]));
+  }
+  if (links) {
+    if (!granted[ASSOCIATED_DOMAINS])
+      throw new Error(`universalLinks: the provisioning profile has no Associated Domains. Turn the capability on for ${c.identifier} in your Apple developer account, then generate the profile again`);
+    ent[ASSOCIATED_DOMAINS] = associatedDomains(c);
+  }
+  const refused = wanted.filter((key) => granted[key] === undefined);
+  if (refused.length) sign.warn(`sign.entitlements: the provisioning profile has no ${refused.join(", ")}: macOS won't open the app`);
+  return file;
+}
+
 async function signApp(app: string, exe: string, c: ResolvedConfig, work: string, aot: boolean): Promise<"ad-hoc" | "identity"> {
   const identity = signIdentity(c);
+  let certificate: string | undefined;
   // Before the first file: a name two certificates share fails on every one of them. One that
   // isn't found is left to codesign, which can still sign with a certificate the keychain doesn't trust.
   if (identity !== "-") {
-    const { identityProblem, keychainIdentities } = await import("./signing-identity.ts");
-    const problem = identityProblem(identity, await keychainIdentities());
+    const { identityProblem, identityCertificate, keychainIdentities } = await import("./signing-identity.ts");
+    const ids = await keychainIdentities();
+    const problem = identityProblem(identity, ids);
     if (problem?.kind === "ambiguous") throw new Error(problem.message);
+    certificate = identityCertificate(identity, ids);
   }
   const runtime = c.sign?.hardenedRuntime ?? identity !== "-";
   const entFile = join(work, "entitlements.plist");
   const ent = entitlements(c, { aot });
-  // Restricted entitlements (push) need a provisioning profile, or AMFI kills the app at launch.
-  if (c.sign?.provisioningProfile) {
-    const profile = resolve(c.root, c.sign.provisioningProfile);
-    copyFileSync(profile, join(app, "Contents/embedded.provisionprofile"));
-    const decoded = (await $`security cms -D -i ${profile}`.quiet()).stdout.toString();
-    const plist = join(work, "profile.plist");
-    await Bun.write(plist, decoded);
-    const granted = JSON.parse((await $`plutil -extract Entitlements json -o - ${plist}`.quiet()).stdout.toString()) as Record<string, unknown>;
-    for (const k of ["com.apple.application-identifier", "com.apple.developer.team-identifier"]) if (granted[k]) ent[k] = granted[k];
-    if (c.push?.apns) {
-      if (!granted["com.apple.developer.aps-environment"])
-        console.log(`  \x1b[33m!\x1b[0m push.apns: the provisioning profile has no aps-environment — enable Push Notifications for ${c.identifier}`);
-      else ent["com.apple.developer.aps-environment"] = apsEnvironment(c, String(granted["com.apple.developer.aps-environment"]));
-    }
-    if (c.universalLinks?.length) {
-      if (!granted[ASSOCIATED_DOMAINS])
-        throw new Error(`universalLinks: the provisioning profile has no Associated Domains. Turn the capability on for ${c.identifier} in your Apple developer account, then generate the profile again`);
-      ent[ASSOCIATED_DOMAINS] = associatedDomains(c);
-    }
-  } else if (c.universalLinks?.length) {
-    // An app with this entitlement and no profile is killed at launch: a build to try the app goes without it.
-    const why = "universalLinks needs sign.provisioningProfile, a profile with Associated Domains";
-    if (identity !== "-") throw new Error(why);
-    console.log(`  \x1b[33m!\x1b[0m ${why}, and a signed build: here the links open in the browser`);
-  }
-  if (!c.sign?.provisioningProfile && c.push?.apns) {
-    console.log("  \x1b[33m!\x1b[0m push.apns: needs sign.provisioningProfile (a Developer ID or Mac App Store profile with Push Notifications) — host.push.register() will be unavailable");
-  }
+  const profile = await restrictedEntitlements(ent, c, { identity, certificate, work, warn: (message) => console.log(`  \x1b[33m!\x1b[0m ${message}`) });
+  if (profile) copyFileSync(profile, join(app, "Contents/embedded.provisionprofile"));
   await Bun.write(
     entFile,
     `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">${plistValue(ent)}</plist>\n`,

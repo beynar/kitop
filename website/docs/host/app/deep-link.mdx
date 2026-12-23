@@ -55,13 +55,13 @@ It resolves `false` in `vite dev`. An invalid scheme rejects with `invalid_args`
 
 ### `getInitialUrls()`
 
-Resolves `string[]`: the URLs the app was started with, or `[]`. The answer stays the same for as long as the app runs, in every page. The `openUrls` event says them once, to the first page. Call this in a page that comes after it, for example when a full page load takes the user to sign in and back:
+Resolves `string[]`: the URLs the app was started with, or `[]`. The answer stays the same for as long as the app runs, in every page, whether `openUrls` was heard or not. Most apps don't need it: a link [waits until a page listens](#which-page-gets-a-link).
 
 ```ts
 const [link] = await host.deepLink.getInitialUrls();
 ```
 
-Remember in your app that you've followed the link, or each reload follows it again.
+A page can call it with `deepLink.getInitialUrls` in [`bridge.allow`](/concepts/architecture#the-bridge). Remember in your app that you've followed the link, or each reload follows it again.
 
 ### `init()` and `dispose()`
 
@@ -77,7 +77,27 @@ kitop calls `init()` for you. It synchronously subscribes to `openUrls`, marks t
 
 Incoming URLs work on all three platforms. On Linux and Windows, packaged launch arguments and later launches forwarded through the single-instance mechanism supply the URLs.
 
-A URL that starts the app waits for the first page to load. If nothing listens in the page yet, it's kept for the first listener, so you can listen in `onMount`. The same goes for any URL that comes while no listener is registered. `host.deepLink.urls` and `last` collect the URLs this page received (the 100 most recent). They start empty after a full page load and in a window opened later: use [`getInitialUrls()`](#getinitialurls) there.
+### Which page gets a link
+
+A link goes to one page, the main window's, and is heard once. It waits there until something listens, so you can listen in `onMount`, or in a component that comes much later. If the page goes away first, the next one gets the link. When the app sends a signed-out user to `/login` and back, listen in the pages behind the sign-in: the link is still there.
+
+Reading `host.deepLink.urls` or `last` counts as listening. They collect the links this page received, the 100 most recent, and start empty after a full page load.
+
+With several windows, the main one is the first that was opened. If it's closed, that's the next one. To follow a link in another window, listen in the main one and open or [focus](/host/windows/window) the other from there.
+
+With [`<WindowTabs>`](/ui/tabs), listen in the root layout, where the tabs are. A tab in its own web view (`keepAlive`, or `split` without `retain`) runs the layout again, and gets no link there.
+
+The app's main window comes to the front with the link, even hidden or minimized. An app with `window: false` stays without a window.
+
+Server code gets every link too, as soon as it comes, even before a page is there:
+
+```ts src/hooks.server.ts
+host.ready(() => {
+  host.deepLink.onOpen(({ urls }) => console.log('opened with', urls));
+});
+```
+
+The link that ends a [`host.oauth`](/host/web/oauth) sign-in only goes to the page that started it. No listener gets it, and `urls` doesn't have it.
 
 ## Universal Links
 
@@ -85,7 +105,10 @@ On macOS, an `https` link of your website can open the app, when the user choose
 
 ```ts desktop.config.ts
 universalLinks: ['app.example.com'],
-sign: { provisioningProfile: 'signing/app.provisionprofile' },
+sign: {
+  identity: 'Developer ID Application: Example (ABCDE12345)',
+  provisioningProfile: 'signing/app.provisionprofile',
+},
 ```
 
 They arrive as `openUrls`, like the links of your schemes. If the app and the website have the same routes, go to the link's path:
@@ -99,20 +122,22 @@ host.deepLink.onOpen(({ urls }) => {
 
 Apple needs three things before a link opens the app:
 
-1. **The capability.** In your Apple developer account, turn on Associated Domains for the app's identifier, then generate a Developer ID or Mac App Store profile and set `sign.provisioningProfile`. A signed build without it stops with an error. A build that isn't signed goes without Universal Links.
-2. **A file on the domain**, at `https://app.example.com/.well-known/apple-app-site-association`, served over HTTPS with no redirect. With SvelteKit, that's `static/.well-known/apple-app-site-association` in the website. `appIDs` is your team ID, then the app's identifier:
+1. **The capability.** In your Apple developer account, turn on Associated Domains for the app's identifier, then generate a Developer ID or Mac App Store profile for it and set `sign.provisioningProfile`. The build stops with an error if the profile has expired, is for another app, has no Associated Domains or doesn't go with your signing certificate. A build that isn't signed goes without Universal Links.
+2. **A file on the domain**, at `https://app.example.com/.well-known/apple-app-site-association`, served over HTTPS with no redirect. With SvelteKit, that's `static/.well-known/apple-app-site-association` in the website. `appIDs` is the identifier's prefix, then the identifier. Your Apple developer account shows both on the identifier's page. The prefix is your team ID, except for some old identifiers:
 
    ```json
    { "applinks": { "details": [{ "appIDs": ["ABCDE12345.com.example.app"], "components": [{ "/": "/notes/*" }] }] } }
    ```
 
-3. **A first launch**, from the Applications folder. macOS reads the file when it finds the app there, through Apple's own servers, which can keep an older copy for some time.
+3. **The app in the Applications folder**, opened once. macOS then reads the file through Apple's own servers, which can keep an older copy for some time.
 
 Even then, macOS opens the link in the browser until the user chooses the app for that domain. They can do it in Safari, whose banner on the page opens the app, or by Control-clicking a link in an app such as Notes. Other browsers decide for themselves: Chrome can offer the app in its address bar. A link followed from a page of the same domain always stays in the browser.
 
 So don't count on it alone. To open the app from any browser, on every platform, put a link of one of your `schemes` in the page too, for example a button to `svelte-notes://note/1`.
 
-To check a domain on a Mac, paste one of its links in Notes and Control-click it: the menu names the app when everything is in place.
+To check a domain on a Mac, paste one of its links in Notes and Control-click it: the menu names the app when everything is in place. If it doesn't, `sudo swcutil dl -d app.example.com` shows the file as Apple's servers have it.
+
+For a website Apple's servers can't reach, such as a staging one, write `'staging.example.com?mode=developer'`. macOS then reads the file from the website itself, for an app signed with a development certificate and profile, on a Mac where you ran `sudo swcutil developer-mode -e true`.
 
 ## Platform support
 

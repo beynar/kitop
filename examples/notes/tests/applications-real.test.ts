@@ -7,7 +7,7 @@
 // Mac someone uses.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative } from 'node:path';
 import { appDirs } from '../../../packages/shell/src/os.ts';
@@ -26,6 +26,8 @@ const logFile = join(dirs.logs, 'app.log');
 const read = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8') : '');
 const probe = () => read(probeFile);
 const log = () => read(logFile);
+/** The links and documents the running app was given. */
+const opened = () => read(`${probeFile}.opened`).split('\n').filter(Boolean);
 
 function run(...argv: string[]) {
 	const { exitCode, stdout, stderr } = Bun.spawnSync(argv);
@@ -102,7 +104,7 @@ describe.skipIf(!W || process.platform !== 'darwin')('opened from its .dmg', () 
 		Bun.spawnSync(['pkill', '-9', '-x', 'SvelteNotes']);
 		await until('the app to be gone', () => !processes().length, 10_000);
 		if (Bun.spawnSync(['mount']).stdout.toString().includes(` on ${mount} (`)) await eject();
-		for (const path of [...places, downloads, dirs.data, dirs.logs, probeFile]) rmSync(path, { recursive: true, force: true });
+		for (const path of [...places, downloads, dirs.data, dirs.logs, probeFile, `${probeFile}.opened`]) rmSync(path, { recursive: true, force: true });
 		for (const name of ['NOTES_UPDATE_PROBE', 'NOTES_UPDATE_PROBE_LOG']) Bun.spawnSync(['launchctl', 'unsetenv', name]);
 	}
 	beforeEach(clean);
@@ -140,6 +142,22 @@ describe.skipIf(!W || process.platform !== 'darwin')('opened from its .dmg', () 
 		await Bun.sleep(5000); // a second one would have started by now
 		expect(processes()).toEqual([before!]);
 		expect(contents(places[0]!)).toEqual(contents(join(W, 'b/app.app')));
+		await eject();
+	}, 180_000);
+
+	test('what it was opened with goes to the one in Applications', async () => {
+		probing(false);
+		const app = insert('a'), link = 'svelte-notes://note/1?from=mail&q=%22a%20b%22#top';
+		run('open', '-a', app, link);
+		await settled('0.1.0');
+		await until('the link', () => opened().includes(link), 20_000);
+		// Started from there by a document this time, with the first one still running.
+		const doc = join(W, 'a note.md');
+		writeFileSync(doc, '# hello\n');
+		run('open', '-n', '-a', app, doc);
+		await until('the document', () => opened().includes(doc), 20_000);
+		expect(opened()).toEqual([link, doc]);
+		await until('it to be the only one', () => processes().length === 1);
 		await eject();
 	}, 180_000);
 

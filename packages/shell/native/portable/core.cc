@@ -1,5 +1,6 @@
 #include "core.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -7,6 +8,7 @@
 #include <mutex>
 #include <set>
 #include <thread>
+#include <utility>
 
 #include "../include/kitop.h"
 #include "../shell.h"
@@ -105,7 +107,7 @@ static std::atomic<shell_event_fn> g_sink{nullptr};
 void emit_raw(const json &event) {
   shell_event_fn fn = g_sink.load();
   if (!fn) return;
-  std::string s = event.dump();
+  std::string s = event.dump(-1, ' ', false, json::error_handler_t::replace); // what came with the launch can be any bytes
   char *buf = static_cast<char *>(malloc(s.size() + 1));
   memcpy(buf, s.c_str(), s.size() + 1);
   fn(buf); // receiver frees with shell_free
@@ -115,7 +117,7 @@ void emit_raw(const json &event) {
 std::string deliver_js(const std::string &name, const json &data) {
   std::string origin = app_origin();
   std::string guard = origin.empty() ? "" : "location.origin===" + json(origin).dump() + "&&";
-  return guard + "window.__shell&&window.__shell.deliver(" + json(name).dump() + "," + data.dump() + ")";
+  return guard + "window.__shell&&window.__shell.deliver(" + json(name).dump() + "," + data.dump(-1, ' ', false, json::error_handler_t::replace) + ")";
 }
 
 void emit(const std::string &name, const json &data) {
@@ -127,6 +129,84 @@ void emit(const std::string &name, const json &data) {
   if (backend_is_main_thread()) send();
   else backend_run_on_main(send);
 }
+
+// ---------------------------------------------------------------------------
+// Links (`openUrls`). Each goes to the server code, and to one page: the main window's. It's kept until that
+// page says a listener heard it. A page that goes away first (a reload, a redirect to sign-in) leaves it to the
+// next one. As on macOS (platform_deep_link.mm).
+
+namespace links {
+
+struct Link {
+  int seq;
+  json urls;
+  int page; // who has it, 0 while it waits
+};
+static std::vector<Link> g_links;
+static std::vector<json> g_untold;            // the server's thread isn't listening yet
+static std::map<std::string, int> g_expected; // a sign-in's `state` → the page that waits for its link
+static std::set<int> g_leaving;               // another document is on its way there
+
+static void tell_server() {
+  if (!g_sink.load()) return;
+  for (auto &urls : std::exchange(g_untold, {})) emit_raw(json{{"type", "platform"}, {"name", "openUrls"}, {"data", {{"urls", urls}}}});
+}
+
+static void flush() {
+  int page = backend_native_window_id(0);
+  if (!page || !page_loaded(page) || g_leaving.count(page)) return;
+  for (auto &l : g_links) {
+    if (l.page) continue;
+    l.page = page;
+    backend_eval_in_page(page, deliver_js("openUrls", json{{"urls", l.urls}, {"seq", l.seq}}));
+  }
+}
+
+void open(const json &urls) {
+  if (urls.empty()) return;
+  static int seq = 0;
+  g_links.push_back({++seq, urls, 0});
+  g_untold.push_back(urls);
+  tell_server();
+  flush();
+}
+
+json take_expected(const json &urls) {
+  json others = json::array();
+  for (auto &url : urls) {
+    int page = 0;
+    for (auto &[mark, waiting] : g_expected)
+      if (url.get<std::string>().find(mark) != std::string::npos) page = waiting;
+    if (page) backend_eval_in_page(page, deliver_js("openUrls", json{{"urls", json::array({url})}}));
+    else others.push_back(url);
+  }
+  return others;
+}
+
+static void expect(int page, const std::string &mark, bool on) {
+  if (mark.size() < 16) return; // it would match by accident
+  if (on) g_expected[mark] = page;
+  else g_expected.erase(mark);
+}
+
+static void heard(int page, int seq) {
+  g_links.erase(std::remove_if(g_links.begin(), g_links.end(), [&](const Link &l) { return l.page == page && l.seq == seq; }), g_links.end());
+}
+
+static void page_gone(int page) {
+  g_leaving.erase(page);
+  for (auto &l : g_links)
+    if (l.page == page) l.page = 0;
+  for (auto it = g_expected.begin(); it != g_expected.end();) it = it->second == page ? g_expected.erase(it) : std::next(it);
+}
+
+void page_leaving(int page) { g_leaving.insert(page); }
+void page_stays(int page) {
+  if (g_leaving.erase(page)) flush();
+}
+void window_closed() { flush(); }
+
+} // namespace links
 
 // ---------------------------------------------------------------------------
 // Origin + permissions
@@ -168,8 +248,7 @@ const char *const kBridgeScript =
     "window.__shell=Object.freeze({"
     "post:(req)=>raw({t:'call',req:typeof req==='string'?JSON.parse(req):req}),"
     "setSink:(fn)=>{sink=fn;for(const [n,d] of q.splice(0))fn(n,d);},"
-    "deliver:(n,d)=>{sink?sink(n,d):q.push([n,d]);}});"
-    "document.addEventListener('DOMContentLoaded',()=>raw({t:'ready'}));" SD_DRAG_LISTENER
+    "deliver:(n,d)=>{sink?sink(n,d):q.push([n,d]);}," SD_BRIDGE_LINKS("raw") "});" SD_BRIDGE_READY("raw") SD_DRAG_LISTENER
     SD_WATCH_FRAME("raw")
     // No elastic overscroll (rubber band): zero specificity, so the app's CSS can bring it back.
     "const os=()=>{const s=document.createElement('style');s.textContent=':where(html,body){overscroll-behavior:none}';(document.head||document.documentElement).prepend(s);};document.documentElement?os():addEventListener('DOMContentLoaded',os,{once:true});" "})();";
@@ -214,7 +293,10 @@ bool page_loaded(int native_id) {
   g_loaded.erase(native_id); // destroyed
   return false;
 }
-void page_unloaded(int native_id) { g_loaded.erase(native_id); }
+void page_unloaded(int native_id) {
+  g_loaded.erase(native_id);
+  links::page_gone(native_id);
+}
 
 void on_bridge_message(int native_id, const std::string &body, const std::string &origin, bool main_frame) {
   json msg = json::parse(body, nullptr, false);
@@ -230,7 +312,16 @@ void on_bridge_message(int native_id, const std::string &body, const std::string
         styled = g_styles.count(native_id) > 0;
       }
       if (styled) publish_chrome(native_id); // every new document
+      links::page_stays(native_id);
+      links::flush();
     }
+    return;
+  }
+  if (t == "heard" || t == "expect") {
+    std::string appOrigin = app_origin();
+    if (!main_frame || appOrigin.empty() || origin != appOrigin) return;
+    if (t == "heard" && msg.contains("seq") && msg["seq"].is_number_integer()) links::heard(native_id, msg["seq"].get<int>());
+    if (t == "expect" && msg.contains("mark") && msg["mark"].is_string()) links::expect(native_id, msg["mark"].get<std::string>(), msg.contains("on") && msg["on"] == true);
     return;
   }
   if (t == "painted") {
@@ -321,7 +412,10 @@ using sd::json;
 
 extern "C" {
 SHELL_API int shell_abi_version(void) { return 2; }
-SHELL_API void shell_set_event_sink(shell_event_fn fn) { sd::g_sink.store(fn); }
+SHELL_API void shell_set_event_sink(shell_event_fn fn) {
+  sd::g_sink.store(fn);
+  if (fn) sd::backend_run_on_main([] { sd::links::tell_server(); });
+}
 SHELL_API void shell_free(void *p) { free(p); }
 
 SHELL_API int shell_set_app_origin(const char *origin) {

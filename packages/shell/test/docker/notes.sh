@@ -10,6 +10,7 @@ tar -cf - --exclude=node_modules --exclude=.desktop --exclude=.svelte-kit --excl
   packages/shell examples/notes | tar -xf - -C /work
 cd /work/examples/notes
 echo "── bun install (linux-$(uname -m))"
+(cd /work/packages/shell && bun install >/dev/null 2>&1)
 bun install 2>&1 | tail -3
 SESSION_SH=/work/packages/shell/test/docker/session.sh . /work/packages/shell/test/docker/session.sh
 echo "── vite build"

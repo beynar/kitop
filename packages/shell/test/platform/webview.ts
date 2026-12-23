@@ -232,24 +232,13 @@ export default async (t: Harness) => {
 
   // -- open files (through the real application:openURLs: hook)
   await wv(t, "_test", { action: "resetPageReady", value: false }); // as on a cold launch
-  const of = t.waitEvent("openFiles"), early = t.waitEvent("openUrls", 500);
+  const of = t.waitEvent("openFiles"), ou = t.waitEvent("openUrls", 1000);
   await wv(t, "_test", { action: "openFiles", paths: ["/tmp/a.md", "/tmp/b c.md"], urls: ["harness-test://open"] });
   t.check("openFiles {paths}", JSON.stringify((await of)?.paths) === '["/tmp/a.md","/tmp/b c.md"]');
-  t.check("a link before any page waits for one", !(await early.catch(() => null)));
+  t.check("scheme URLs go to openUrls, without the files (the rest: links.ts)", JSON.stringify((await ou)?.urls) === '["harness-test://open"]');
   t.check("app.getOpenedFiles returns the cold-launch queue", JSON.stringify((await t.call("app", "getOpenedFiles")).value?.paths) === '["/tmp/a.md","/tmp/b c.md"]');
   t.check("…and clears it", (await t.call("app", "getOpenedFiles")).value?.paths.length === 0);
-  let ou = t.waitEvent("openUrls", 1000);
   await wv(t, "_test", { action: "resetPageReady", value: true });
-  t.check("scheme URLs go to openUrls, without the files", JSON.stringify((await ou)?.urls) === '["harness-test://open"]');
-  t.check("deepLink.getInitialUrls: what came before a page", JSON.stringify((await t.call("deepLink", "getInitialUrls")).value) === '["harness-test://open"]');
-  ou = t.waitEvent("openUrls", 1000);
-  await wv(t, "_test", { action: "openFiles", urls: ["harness-test://warm"] });
-  t.check("a link with a page: event only", JSON.stringify((await ou)?.urls) === '["harness-test://warm"]' && (await t.call("deepLink", "getInitialUrls")).value?.length === 1);
-  ou = t.waitEvent("openUrls", 1000);
-  const universal = (await wv(t, "_test", { action: "universalLink", url: "https://app.example.com/notes/1?a=b#c" })).value;
-  t.check("a Universal Link → openUrls", universal?.will === true && universal.continued === true && JSON.stringify((await ou)?.urls) === '["https://app.example.com/notes/1?a=b#c"]', universal);
-  const handoff = (await wv(t, "_test", { action: "universalLink", type: "com.example.handoff" })).value;
-  t.check("another activity isn't taken", handoff?.will === false && handoff.continued === false, handoff);
   await wv(t, "_test", { action: "openFiles", paths: ["/tmp/warm.md"] });
   t.check("after a page is ready: event only, no queue", (await t.call("app", "getOpenedFiles")).value?.paths.length === 0);
   t.skip("double-click a document in Finder", "needs a bundled app with CFBundleDocumentTypes");

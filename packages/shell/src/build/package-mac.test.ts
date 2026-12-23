@@ -3,7 +3,8 @@ import { appendFileSync, copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveConfig } from "../config.ts";
-import { associatedDomains, dmgVolumeKB, entitlements, notarySubmit, verifyCodesign } from "./package.ts";
+import { applicationIdentifier, parseProfile, profileProblem, type ProvisioningProfile } from "./provisioning-profile.ts";
+import { associatedDomains, dmgVolumeKB, entitlements, notarySubmit, restrictedEntitlements, verifyCodesign } from "./package.ts";
 
 test("notarytool: no answer is tried again, a refusal isn't, and it stops somewhere", async () => {
   const replies = (...outs: string[]) => {
@@ -68,8 +69,59 @@ test("universalLinks: domains only, next to the services the config's own entitl
   ]);
   const passkeys = { entitlements: { "com.apple.developer.associated-domains": ["webcredentials:example.com", "applinks:app.example.com"] } };
   expect(associatedDomains(config(["app.example.com"], passkeys))).toEqual(["webcredentials:example.com", "applinks:app.example.com"]);
-  // Signed ad hoc, as here, macOS would kill an app that has it.
-  expect(entitlements(config(["app.example.com"]))["com.apple.developer.associated-domains"]).toBeUndefined();
-  for (const bad of ["https://app.example.com", "app.example.com/notes", "applinks:app.example.com", "localhost", "app.example.com:8080", ""])
+  for (const bad of ["https://app.example.com", "app.example.com/notes", "applinks:app.example.com", "localhost", "app.example.com:8080", "", "test.--", "app.-example.com", `${"a".repeat(64)}.com`, "10.0.0.1"])
     expect(() => config([bad])).toThrow("universalLinks takes domains");
+  config(["xn--bcher-kva.example", `${"a".repeat(63)}.com`, "app.example.xn--p1ai"]);
+});
+
+const DOMAINS = "com.apple.developer.associated-domains", APS = "com.apple.developer.aps-environment", APP_ID = "com.apple.application-identifier";
+const CERTIFICATE = "A".repeat(40);
+const profile = (over: Partial<ProvisioningProfile> = {}, granted: Record<string, unknown> = {}): ProvisioningProfile => ({
+  name: "App profile", expires: new Date("2044-01-01"), certificates: [CERTIFICATE],
+  entitlements: { [APP_ID]: "ABCDE12345.com.example.app", "com.apple.developer.team-identifier": "TEAM123456", [DOMAINS]: "*", [APS]: "production", ...granted },
+  ...over,
+});
+
+test("a provisioning profile: what macOS would refuse is said by the build", () => {
+  const app = "com.example.app", now = new Date("2026-06-01");
+  expect(profileProblem(profile(), app, CERTIFICATE.toLowerCase(), now)).toBeUndefined();
+  expect(profileProblem(profile(), app, undefined, now)).toBeUndefined(); // the keychain doesn't list every certificate
+  expect(profileProblem(profile({ expires: new Date("2026-05-31") }), app, CERTIFICATE, now)).toContain("expired on 2026-05-31");
+  expect(profileProblem(profile(), "com.example.other", CERTIFICATE, now)).toContain("is for ABCDE12345.com.example.app, and this app is com.example.other");
+  expect(profileProblem(profile({}, { [APP_ID]: undefined }), app, CERTIFICATE, now)).toContain("isn't for a Mac app");
+  expect(profileProblem(profile(), app, "B".repeat(40), now)).toContain("doesn't go with the certificate");
+  // A wildcard one signs the app with its own identifier.
+  expect(applicationIdentifier(profile({}, { [APP_ID]: "ABCDE12345.*" }), app)).toBe("ABCDE12345.com.example.app");
+  expect(applicationIdentifier(profile({}, { [APP_ID]: "ABCDE12345.com.example.*" }), app)).toBe("ABCDE12345.com.example.app");
+  expect(applicationIdentifier(profile({}, { [APP_ID]: "ABCDE12345.com.other.*" }), app)).toBeUndefined();
+  const parsed = parseProfile(`<dict><key>Name</key><string>P</string><key>DeveloperCertificates</key>\n<array>\n<data>\nYWJj\n</data><data>eA==</data>\n</array><key>ExpirationDate</key>\n<date>2027-12-23T13:27:11Z</date></dict>`, {});
+  expect(parsed).toEqual({ name: "P", expires: new Date("2027-12-23T13:27:11Z"), entitlements: {}, certificates: ["A9993E364706816ABA3E25717850C26C9CD0D89D", "11F6AD8EC52A2984ABAAFD7C3B516503785C2072"] });
+});
+
+test("restricted entitlements: only in a signed build, and as its profile allows them", async () => {
+  const run = async (identity: string, over: Record<string, unknown>, read = profile()) => {
+    const c = resolveConfig(tmpdir(), { appName: "App", identifier: "com.example.app", ...over });
+    const ent = entitlements(c), warned: string[] = [];
+    const file = await restrictedEntitlements(ent, c, { identity, certificate: CERTIFICATE, work: "", warn: (m) => warned.push(m), read: async () => read });
+    return { file, warned, ent: Object.fromEntries(Object.entries(ent).filter(([key]) => !key.startsWith("com.apple.security."))) };
+  };
+  const signed = { provisioningProfile: "app.provisionprofile" }, links = { universalLinks: ["app.example.com"] };
+  const own = { "com.apple.application-identifier": "ABCDE12345.com.example.app", "com.apple.developer.team-identifier": "TEAM123456" };
+  // Ad hoc, macOS kills an app that has one, whatever its profile says.
+  const adHoc = await run("-", { ...links, push: { apns: true }, sign: { ...signed, entitlements: { [DOMAINS]: ["webcredentials:example.com"], "com.apple.developer.kernel.increased-memory-limit": true } } });
+  expect(adHoc.ent).toEqual({});
+  expect(adHoc.file).toBeUndefined();
+  expect(adHoc.warned.length).toBe(3);
+  expect(adHoc.warned[2]).toContain("sign.entitlements: com.apple.developer.kernel.increased-memory-limit left out");
+  expect((await run("-", {})).warned).toEqual([]);
+
+  const ok = await run("Developer ID", { ...links, push: { apns: true }, sign: signed });
+  expect(ok).toEqual({ file: expect.stringContaining("app.provisionprofile"), warned: [], ent: { ...own, [DOMAINS]: ["applinks:app.example.com"], [APS]: "production" } });
+  await expect(run("Developer ID", links)).rejects.toThrow("universalLinks needs sign.provisioningProfile");
+  await expect(run("Developer ID", { ...links, sign: signed }, profile({}, { [DOMAINS]: undefined }))).rejects.toThrow("no Associated Domains");
+  await expect(run("Developer ID", { sign: signed }, profile({ expires: new Date(0) }))).rejects.toThrow("sign.provisioningProfile: the provisioning profile \"App profile\" expired");
+  const byHand = { entitlements: { [DOMAINS]: ["webcredentials:example.com"] } };
+  expect((await run("Developer ID", { sign: byHand })).warned[0]).toContain("needs sign.provisioningProfile, or macOS won't open the app");
+  expect((await run("Developer ID", { sign: { ...signed, ...byHand } }, profile({}, { [DOMAINS]: undefined }))).warned[0]).toContain("macOS won't open the app");
+  expect((await run("Developer ID", { sign: { ...signed, ...byHand } })).warned).toEqual([]);
 });

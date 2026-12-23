@@ -71,6 +71,7 @@ struct Window {
 // ---- windows (shell_linux.cc) ---------------------------------------------
 Window *find_window(int native_id);
 std::vector<int> window_ids();              // native ids, creation order
+extern bool g_windowless;                  // `window: false`: the main window is never for the user
 int primary_window();                       // native id of the primary window, 0 if none
 int public_id(int native_id);               // 0 = primary
 /// Resolves args.windowId (public id) → native id; else the caller window, the

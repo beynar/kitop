@@ -812,7 +812,7 @@ static void setup_controller(View *v, ICoreWebView2Controller *ctl) {
           finish_if_canceled();
           return S_OK;
         }
-        if (is_internal_url(url)) return S_OK;
+        if (is_internal_url(url)) return links::page_leaving(id), S_OK;
         args->put_Cancel(TRUE);
         finish_if_canceled();
         open_external(id, url);
@@ -828,7 +828,10 @@ static void setup_controller(View *v, ICoreWebView2Controller *ctl) {
         if (!sv) return S_OK;
         BOOL isNew = TRUE;
         args->get_IsNewDocument(&isNew);
-        if (!isNew) sv->load.sameDocument();
+        if (!isNew) {
+          sv->load.sameDocument();
+          links::page_stays(id);
+        }
         if (!sv->browserView.empty()) {
           LPWSTR source = nullptr;
           sender->get_Source(&source);
@@ -857,6 +860,7 @@ static void setup_controller(View *v, ICoreWebView2Controller *ctl) {
   auto *onContent = new Cb<ICoreWebView2ContentLoadingEventHandler, ICoreWebView2 *, ICoreWebView2ContentLoadingEventArgs *>(
       IID_ICoreWebView2ContentLoadingEventHandler, [id](ICoreWebView2 *wv, ICoreWebView2ContentLoadingEventArgs *args) -> HRESULT {
         quit_page_unloaded(id); // its document is gone, and with it the guards it set
+        page_unloaded(id);      // until the new one's bridge reports ready
         View *bv = find_view(id);
         if (bv) {
           UINT64 navId = 0;
@@ -893,6 +897,7 @@ static void setup_controller(View *v, ICoreWebView2Controller *ctl) {
         done->get_NavigationId(&navId);
         View *v = find_view(id);
         if (v) v->load.finish(navId);
+        links::page_stays(id);
         if (v && url_scheme(url) != "about") v->lastUrl = url;
         if (v && !v->browserView.empty()) {
           BOOL success = TRUE;
@@ -1142,6 +1147,8 @@ void view_apply_visibility(View *v) {
 
 void view_destroy(View *v) {
   quit_page_unloaded(v->id);
+  page_unloaded(v->id);
+  backend_run_on_main([] { links::window_closed(); }); // once it's out of the windows
   web_policy_forget(v->id);
   web_control_detach(v->id);
   web_sessions_detach(v);
@@ -1323,8 +1330,8 @@ static void recover_after_browser_exit(const std::string &key) {
 
 static std::map<int, Window *> g_windows;
 static std::vector<int> g_order;
+bool g_windowless = false;
 static int g_next_id = 1;
-static bool g_first_ready = false;
 
 static Window *find_window_unchecked(int id) {
   auto it = g_windows.find(id);
@@ -1774,7 +1781,12 @@ static int create_window(const json &o) {
   // Opening a document or a link from Explorer starts a new process: hand it to the
   // running instance (openUrls / openFiles there) and leave before any window.
   if (g_order.empty() && jbool(o, "singleInstance", false) && !claim_single_instance()) ExitProcess(0);
-  if (g_order.empty()) g_test_channel = jbool(o, "testChannel", false);
+  if (g_order.empty()) {
+    g_test_channel = jbool(o, "testChannel", false);
+    g_windowless = jbool(o, "windowless", false);
+    static bool launched = false;
+    if (!std::exchange(launched, true)) open_launch_args();
+  }
   if (g_order.empty() && o.contains("quitOnLastWindowClosed")) g_quit_on_last_window = jbool(o, "quitOnLastWindowClosed", true);
   if (g_order.empty()) set_protocol_schemes(o.contains("protocols") ? o["protocols"] : json());
   std::string session;
@@ -1923,10 +1935,8 @@ static void page_ready(int id) {
   } else if (!sheet_page_ready(id)) {
     popover_page_ready(id);
   }
-  if (!g_first_ready) {
-    g_first_ready = true;
-    on_first_page_ready();
-  }
+  // A window's page: a popover loaded in advance can come before it, and isn't what a document is for.
+  if (find_window(id) || g_order.empty()) flush_open_requests();
 }
 
 static BOOL WINAPI console_handler(DWORD type) {

@@ -148,8 +148,36 @@ void platform_emit_targeted(NSString *name, NSDictionary *data, int target) {
   else dispatch_async(dispatch_get_main_queue(), send);
 }
 
+void platform_deliver(int native_id, NSString *name, NSDictionary *data) {
+  auto it = g_webviews.find(native_id);
+  if (it == g_webviews.end()) return;
+  if (WKWebView *wv = it->second) deliver_to_page(wv, name, data);
+}
+
+BOOL platform_page_ready(int native_id) { return g_ready_pages.count(native_id) > 0; }
+
+// A new document is on its way: the page there can't be counted on. It's back if the new one never comes, for
+// example when it was a download.
+static std::set<int> g_leaving;
+
+void platform_page_stays(int native_id) {
+  // The one that replaces a navigation given up starts right after it.
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    auto it = g_webviews.find(native_id);
+    if (!g_leaving.count(native_id) || it == g_webviews.end() || it->second.loading) return;
+    g_leaving.erase(native_id);
+    g_ready_pages.insert(native_id);
+    platform_links_flush();
+  });
+}
+
+void platform_page_replaced(int native_id) {
+  g_leaving.erase(native_id);
+  platform_links_page_gone(native_id);
+}
+
 void platform_page_unloaded(int native_id) {
-  g_ready_pages.erase(native_id);
+  if (g_ready_pages.erase(native_id)) g_leaving.insert(native_id);
   platform_app_page_unloaded(native_id);
   platform_sessions_page_unloaded(native_id);
 }
@@ -181,9 +209,7 @@ static NSString *const kBridgeScript =
      "window.__shell=Object.freeze({"
      "post:(req)=>post({t:'call',req:typeof req==='string'?JSON.parse(req):req}),"
      "setSink:(fn)=>{sink=fn;for(const [n,d] of q.splice(0))fn(n,d);},"
-     "deliver:(n,d)=>{sink?sink(n,d):q.push([n,d]);}});"
-     "document.addEventListener('DOMContentLoaded',()=>post({t:'ready'}));"
-     SD_WATCH_FRAME("post")
+     "deliver:(n,d)=>{sink?sink(n,d):q.push([n,d]);}," SD_BRIDGE_LINKS("post") "});" SD_BRIDGE_READY("post") SD_WATCH_FRAME("post")
      // No elastic overscroll (rubber band): zero specificity, so the app's CSS can bring it back.
      // CSS materials (src/host/materials.ts): html[data-desktop-materials] for the page's CSS, and
      // the properties not inherited, so only the element that declares one carries it.
@@ -248,9 +274,17 @@ static BOOL origin_allowed(WKFrameInfo *frame) {
   NSString *t = msg[@"t"];
   if ([t isEqual:@"ready"]) {
     if (message.frameInfo.isMainFrame) {
+      g_leaving.erase(self.windowId);
       g_ready_pages.insert(self.windowId);
       shell_on_page_ready(self.windowId);
+      platform_links_flush();
     }
+    return;
+  }
+  if ([t isEqual:@"heard"] || [t isEqual:@"expect"]) {
+    if (!message.frameInfo.isMainFrame || !origin_allowed(message.frameInfo)) return;
+    if ([t isEqual:@"heard"] && [msg[@"seq"] isKindOfClass:NSNumber.class]) platform_links_heard(self.windowId, [msg[@"seq"] intValue]);
+    if ([t isEqual:@"expect"] && [msg[@"mark"] isKindOfClass:NSString.class]) platform_links_expect(self.windowId, msg[@"mark"], [msg[@"on"] boolValue]);
     return;
   }
   if ([t isEqual:@"painted"]) {
@@ -310,6 +344,8 @@ void platform_detach_webview(int native_id) {
   if (WKWebView *wv = it->second) [wv.configuration.userContentController removeScriptMessageHandlerForName:@"__shell__"];
   g_webviews.erase(it);
   g_ready_pages.erase(native_id);
+  platform_page_replaced(native_id);
+  dispatch_async(dispatch_get_main_queue(), ^{ platform_links_flush(); }); // another window may be the main one now
 }
 
 // ---------------------------------------------------------------------------
@@ -339,6 +375,25 @@ int shell_platform_call(const char *request_json) {
 void (^platform_on_reopen)(BOOL) = nil;
 NSMenu *_Nullable (^platform_dock_menu)(void) = nil;
 
+// The user opens a link or a document with the app: its main window comes in front, hidden, minimized or behind
+// others, as on the other systems. NO when no page can hear of it yet: the app is starting, or that window is
+// made again.
+static BOOL show_for_what_opens(void) {
+  if (!platform_webview_page_ready()) return NO;
+  if (platform_windowless()) return YES;
+  BOOL there = platform_window_ids().count > 0;
+  if (platform_show_main_window() <= 0 || there) return YES;
+  platform_webview_wait_for_page();
+  return NO;
+}
+
+static void open_links(NSArray<NSString *> *urls) {
+  urls = platform_links_take_expected(urls); // that page brings its own window back
+  if (!urls.count) return;
+  show_for_what_opens();
+  platform_links_open(urls);
+}
+
 // Called by the webview library before NSApp gets its delegate. AppKit only takes links (kAEGetURL) when the
 // delegate answers application:openURLs: as the app finishes launching, inside the first window's creation:
 // added later, the method is never called with one. Files don't have that limit.
@@ -346,8 +401,8 @@ extern "C" void webview_sd_configure_app_delegate(void *cls) {
   class_addMethod((__bridge Class)cls, @selector(application:openURLs:), imp_implementationWithBlock(^(id, NSApplication *, NSArray<NSURL *> *urls) {
                     NSMutableArray *list = [NSMutableArray array], *files = [NSMutableArray array];
                     for (NSURL *u in urls) u.isFileURL ? [files addObject:u] : [list addObject:u.absoluteString];
-                    if (files.count) platform_webview_open_files(files); // documents → openFiles
-                    if (list.count) platform_deep_link_open(list);
+                    if (files.count) platform_webview_open_files(files, show_for_what_opens()); // documents → openFiles
+                    open_links(list);
                   }),
                   "v@:@@");
   // Universal Links: an https link of a domain in `universalLinks` comes as an activity, not as a URL.
@@ -358,7 +413,7 @@ extern "C" void webview_sd_configure_app_delegate(void *cls) {
   class_addMethod((__bridge Class)cls, @selector(application:continueUserActivity:restorationHandler:), imp_implementationWithBlock(^BOOL(id, NSApplication *, NSUserActivity *activity, id) {
                     NSString *url = [activity.activityType isEqualToString:NSUserActivityTypeBrowsingWeb] ? activity.webpageURL.absoluteString : nil;
                     if (!url.length) return NO;
-                    platform_deep_link_open(@[ url ]);
+                    open_links(@[ url ]);
                     return YES;
                   }),
                   "c@:@@@?");

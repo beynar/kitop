@@ -72,13 +72,18 @@ self.onmessage = async (e: MessageEvent) => {
             ...(url.searchParams.has("slow") ? { "content-length": String(chunk.length * 10) } : {}) },
         });
       }
+      // A page, or none (204), that takes its time.
+      if (url.searchParams.has("ms")) await Bun.sleep(Number(url.searchParams.get("ms")));
+      if (url.pathname === "/nothing") return new Response(null, { status: 204 });
       return new Response(
         `<!doctype html><title>harness</title><body style="font:13px system-ui;padding:1em"><h3>platform harness</h3><pre id=log></pre>
 <script>
   // Minimal page-side bus over the native bridge.
   const pending = new Map(); let id = 1;
+  window.links = []; // what openUrls gave this page
   window.__shell.setSink((name, data) => {
     if (name === 'platformResult') { pending.get(data.id)?.(data); pending.delete(data.id); }
+    if (name === 'openUrls') { links.push(...data.urls); if (data.seq && !sessionStorage.deaf) __shell.heard(data.seq); }
   });
   window.pcall = (service, op, args = {}) => new Promise((res) => {
     const n = id++; pending.set(n, res); window.__shell.post({ id: n, service, op, args });

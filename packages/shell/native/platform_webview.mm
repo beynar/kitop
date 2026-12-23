@@ -74,10 +74,7 @@ static NSString *g_download_dir = nil;          // nil → ~/Downloads
 static NSMutableArray<NSString *> *g_opened_files; // queued until a page is ready / getOpenedFiles
 static BOOL g_page_ready = NO;
 BOOL platform_webview_page_ready(void) { return g_page_ready; }
-static void set_page_ready(BOOL ready) {
-  g_page_ready = ready;
-  if (ready) platform_deep_link_page_ready();
-}
+void platform_webview_wait_for_page(void) { g_page_ready = NO; }
 static char kStateKey;
 
 static NSMapTable<NSNumber *, SDWebViewState *> *states(void) {
@@ -168,7 +165,9 @@ static NSString *print_view(SDWebViewState *s, BOOL silent, NSString *pdfPath, N
   if ([t isEqual:@"ready"]) {
     if (platform_test_channel()) self.permissionFrame = message.frameInfo;
     NSString *app = platform_app_origin();
-    if (app && [origin_string(message.frameInfo.securityOrigin) isEqualToString:app]) set_page_ready(YES);
+    // A window's page: a popover loaded in advance can come before it, and isn't what a document is for.
+    BOOL window = platform_window(self.nativeId) || !platform_window_ids().count;
+    if (app && window && [origin_string(message.frameInfo.securityOrigin) isEqualToString:app]) g_page_ready = YES;
   } else if ([t isEqual:@"print"]) {
     if (NSString *e = print_view(self, NO, nil, nil, nil, nil)) NSLog(@"[shell] window.print(): %@", e);
   } else if ([t isEqual:@"close"]) {
@@ -720,14 +719,14 @@ WKNavigationResponsePolicy platform_webview_response_policy(WKNavigationResponse
 // ---------------------------------------------------------------------------
 // Open files (application:openURLs: with file URLs, split out by platform_core.mm)
 
-void platform_webview_open_files(NSArray<NSURL *> *files) {
+void platform_webview_open_files(NSArray<NSURL *> *files, BOOL page) {
   NSMutableArray *paths = [NSMutableArray array];
   for (NSURL *u in files)
     if (u.isFileURL && u.path) [paths addObject:u.path];
   if (!paths.count) return;
   if (!g_opened_files) g_opened_files = [NSMutableArray array];
   // Cold launch (double-clicked document): no page can listen yet → queue for app.getOpenedFiles.
-  if (!g_page_ready) [g_opened_files addObjectsFromArray:paths];
+  if (!page) [g_opened_files addObjectsFromArray:paths];
   platform_emit(@"openFiles", @{@"paths" : paths});
 }
 
@@ -1339,7 +1338,7 @@ void platform_register_webview(void) {
       return [c ok:@{@"will" : @(will), @"continued" : @(done)}];
     }
     if ([action isEqual:@"resetPageReady"]) {
-      set_page_ready([c boolean:@"value" or:NO]);
+      g_page_ready = [c boolean:@"value" or:NO];
       return [c ok:nil];
     }
     SDWebViewState *s = resolve(c);

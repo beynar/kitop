@@ -229,7 +229,7 @@ void view_reveal(int native_id); // asks the window's page to show it (viewRevea
 int create_app_window(const json &opts);
 /// No window left (quitOnLastWindowClosed: false): reopen the first window's options. 0 when
 /// windows exist (or none was ever created), else the new native id.
-int show_main_window();
+int show_main_window(); // 0 when a window is visible already
 void reveal_window(Window *w);
 /// `parent` owns `w` (nullptr: nothing does). false, and no change, for a cycle. (svc_window.cc)
 bool set_window_parent(Window *w, Window *parent);
@@ -350,10 +350,11 @@ std::string popover_id_of(int nativeId);
 View *popover_view(const std::string &id);
 /// Escape in a popover page (closeOnEscape). true = handled.
 bool popover_key(int nativeId, UINT vk);
-/// Open-file / deep-link arguments (svc_app.cc): argv of this or a second instance.
-void handle_open_args(const std::vector<std::wstring> &args);
-/// The first page became ready: flush the startup argv (svc_app.cc).
-void on_first_page_ready();
+/// The app's own links and documents, before any window (svc_app.cc).
+void open_launch_args();
+extern bool g_windowless; // `window: false`: the main window is never for the user
+/// A window's page became ready: the documents the app was opened with before it (svc_app.cc).
+void flush_open_requests();
 /// Theme (svc_theme.cc): apply the effective appearance to a new web view / window.
 void theme_apply_window(Window *w);
 void theme_apply_view(View *v);
@@ -500,6 +501,7 @@ void apply_app_look(Window *w);
 /// Route dialogs (svc_dialog.cc).
 bool sheet_page_ready(int native_id);
 bool sheet_key(int native_id, UINT vk); // Escape cancels. true = handled.
+bool is_jump_task(const std::vector<std::wstring> &args);
 /// A jump list task's arguments (svc_menu.cc). true: they were one, and it ran.
 bool jump_task_args(const std::vector<std::wstring> &args);
 } // namespace sd::win

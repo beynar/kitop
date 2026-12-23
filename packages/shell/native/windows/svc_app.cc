@@ -13,7 +13,11 @@
 #include <cmath>
 #include <map>
 #include <set>
+#include <utility>
 
+namespace sd::notif {
+void bring_to_front(int native_id); // svc_notifications.cc
+}
 
 namespace sd::win {
 
@@ -101,20 +105,54 @@ static void split_open_args(const std::vector<std::wstring> &args, json &urls, j
   }
 }
 
-void handle_open_args(const std::vector<std::wstring> &args) {
+// Documents that come before a window's page is there wait for it (links: core.cc).
+static json g_pending_files = json::array();
+static bool g_page_ready = false;
+
+/// Launched again, by the user or for a link: the main window in front, hidden, minimized or behind others.
+static void show_app() {
+  if (g_windowless) return;
+  if (window_order().empty()) {
+    if (show_main_window() > 0) g_page_ready = false; // made again: its page isn't there yet
+  } else if (g_page_ready) { // or the app is starting: its launch shows the window
+    notif::bring_to_front(window_order().front());
+  }
+}
+
+/// `running`: from an instance started since. Otherwise the app's own arguments.
+void handle_open_args(const std::vector<std::wstring> &args, bool running) {
   json urls = json::array(), files = json::array();
   split_open_args(args, urls, files);
+  if (running) {
+    json others = links::take_expected(urls); // a sign-in's page brings its own window back
+    if (!others.empty() || urls.empty()) show_app();
+    urls = others;
+  }
+  links::open(urls);
   for (auto &f : files) g_opened_files.push_back(f.get<std::string>());
-  if (!urls.empty()) emit("openUrls", json{{"urls", urls}});
+  if (!g_page_ready) {
+    for (auto &f : files) g_pending_files.push_back(f);
+    return;
+  }
   if (!files.empty()) emit("openFiles", json{{"paths", files}});
 }
 
-void on_first_page_ready() {
+void open_launch_args() {
   if (!packaged()) return; // `bun vite dev` argv is not ours
   auto args = command_line_args();
   if (!args.empty()) args.erase(args.begin());
-  if (jump_task_args(args)) return;
-  handle_open_args(args);
+  if (!is_jump_task(args)) handle_open_args(args, false);
+}
+
+void flush_open_requests() {
+  g_page_ready = true;
+  static bool started = false;
+  if (!std::exchange(started, true) && packaged()) {
+    auto args = command_line_args();
+    if (!args.empty()) args.erase(args.begin());
+    jump_task_args(args);
+  }
+  if (json files = std::exchange(g_pending_files, json::array()); !files.empty()) emit("openFiles", json{{"paths", files}});
 }
 
 // ---------------------------------------------------------------------------
@@ -344,13 +382,13 @@ static const ULONG_PTR kCopyDataTag = 0x53445349; // 'SDSI'
 static bool acquire_single_instance() {
   if (g_instance_mutex) return true;
   std::wstring name = L"Local\\" + wide(app_identifier()) + L".singleInstance";
-  HANDLE m = CreateMutexW(nullptr, TRUE, name.c_str());
-  DWORD err = GetLastError();
-  if (m && err != ERROR_ALREADY_EXISTS) {
-    g_instance_mutex = m;
-    return true;
-  }
-  if (m) CloseHandle(m);
+  auto take = [&] {
+    HANDLE m = CreateMutexW(nullptr, TRUE, name.c_str());
+    if (m && GetLastError() != ERROR_ALREADY_EXISTS) g_instance_mutex = m;
+    else if (m) CloseHandle(m);
+    return g_instance_mutex != nullptr;
+  };
+  if (take()) return true;
   json argv = json::array();
   bool toastLaunch = false;
   for (auto &a : command_line_args()) {
@@ -369,18 +407,25 @@ static bool acquire_single_instance() {
   HWND holder = nullptr;
   DWORD pid = 0;
   std::wstring title = wide(app_identifier());
-  for (HWND h = FindWindowExW(nullptr, nullptr, kHiddenClass, title.c_str()); h; h = FindWindowExW(nullptr, h, kHiddenClass, title.c_str())) {
-    GetWindowThreadProcessId(h, &pid);
-    if (pid != GetCurrentProcessId()) {
-      holder = h;
-      break;
+  // It may have just started, with no window yet, or be on its way out: up to 5 seconds.
+  for (int i = 0; i < 100 && !holder; i++) {
+    if (i) {
+      Sleep(50);
+      if (take()) return true;
+    }
+    for (HWND h = FindWindowExW(nullptr, nullptr, kHiddenClass, title.c_str()); h; h = FindWindowExW(nullptr, h, kHiddenClass, title.c_str())) {
+      GetWindowThreadProcessId(h, &pid);
+      if (pid != GetCurrentProcessId()) {
+        holder = h;
+        break;
+      }
     }
   }
   if (holder) {
     AllowSetForegroundWindow(pid); // let the holder bring its window forward
     COPYDATASTRUCT cds{kCopyDataTag, (DWORD)payload.size(), payload.data()};
     DWORD_PTR result = 0;
-    SendMessageTimeoutW(holder, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cds), SMTO_ABORTIFHUNG, 3000, &result);
+    SendMessageTimeoutW(holder, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cds), SMTO_ABORTIFHUNG, 10000, &result);
   }
   return false;
 }
@@ -652,10 +697,9 @@ void register_app() {
       emit("secondInstance", json{{"argv", argv}, {"cwd", jstr(d, "cwd")}});
       std::wstring cwd = wide(jstr(d, "cwd")), prev = current_dir();
       if (!cwd.empty()) SetCurrentDirectoryW(cwd.c_str()); // resolve relative paths against the sender's cwd
-      handle_open_args(args);
-      SetCurrentDirectoryW(prev.c_str());
       if (d.contains("toast")) toast_activation_forwarded(d["toast"]);
-      else show_main_window(); // quitOnLastWindowClosed: false: the hidden window comes back
+      else handle_open_args(args, true);
+      SetCurrentDirectoryW(prev.c_str());
     }
     *result = TRUE;
     return true;

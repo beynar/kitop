@@ -17,6 +17,13 @@ export async function keychainIdentities(): Promise<SigningIdentity[]> {
   return parseIdentities(await $`security find-identity -v -p codesigning`.nothrow().quiet().text());
 }
 
+/** The SHA-1 of the one certificate `identity` names, if the keychain has it. */
+export function identityCertificate(identity: string, ids: SigningIdentity[]): string | undefined {
+  if (/^[0-9A-Fa-f]{40}$/.test(identity)) return identity.toUpperCase();
+  const found = new Set(ids.filter((i) => i.name.includes(identity)).map((i) => i.sha1));
+  return found.size === 1 ? [...found][0] : undefined;
+}
+
 export interface IdentityProblem {
   /** missing: no valid certificate matches (codesign may still take one the keychain doesn't trust). */
   kind: "missing" | "ambiguous";

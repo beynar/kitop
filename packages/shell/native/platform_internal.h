@@ -42,12 +42,20 @@ void platform_register_many(NSString *service, NSArray<NSString *> *ops, Platfor
 void platform_emit(NSString *name, NSDictionary *_Nullable data);
 /// Same, with `target: true` only in the page of window `target` (native id), false in the others.
 void platform_emit_targeted(NSString *name, NSDictionary *_Nullable data, int target);
+/// To one page only, not to the server code.
+void platform_deliver(int native_id, NSString *name, NSDictionary *data);
+/// The page has loaded, and no other is on its way.
+BOOL platform_page_ready(int native_id);
 /// The window whose page should handle a user response: `preferred` if open and loaded, else the
 /// key/main window, else the first loaded one. 0 when no page is loaded (cold start).
 int platform_target_window(int preferred);
 /// The window's document is going away (navigation started, web process died): not a target until
 /// its next page reports ready.
 void platform_page_unloaded(int native_id);
+/// …it never came: the page is still the one there.
+void platform_page_stays(int native_id);
+/// …it's there, or the page is gone for good: what it was given and didn't hear goes to another.
+void platform_page_replaced(int native_id);
 /// Scroll over a transparent title bar: swallow it (the gesture began there)? shell_macos.mm.
 bool platform_title_bar_scroll_filter(NSWindow *w, NSPoint locationInWindow, NSEventPhase phase, NSEventPhase momentum);
 
@@ -74,6 +82,8 @@ NSString *_Nullable platform_window_label(int native_id);
 int platform_create_window(NSDictionary *opts);
 /// quitOnLastWindowClosed: false — show the (hidden) main window, or create it if it was closed. Native id or 0.
 int platform_show_main_window(void);
+/// `window: false` in desktop.config: the main window is there for the run loop, never for the user.
+BOOL platform_windowless(void);
 NSString *_Nullable platform_app_origin(void);
 /// The first window's testChannel option (build/test-channel-policy.ts).
 void platform_set_test_channel(BOOL on);
@@ -138,6 +148,7 @@ NS_ASSUME_NONNULL_END
 NS_ASSUME_NONNULL_BEGIN
 /// Send a raw event object to the Worker sink (shell.h event stream).
 void shell_emit(NSDictionary *event);
+BOOL shell_has_sink(void);
 /// Called by the bridge when a page's DOMContentLoaded arrives.
 void shell_on_page_ready(int native_id);
 void shell_on_page_painted(int native_id);
@@ -207,12 +218,22 @@ void platform_register_webview(void);
 WKNavigationResponsePolicy platform_webview_response_policy(WKNavigationResponse *response);
 void platform_webview_download_started(int nativeId, WKDownload *download);
 /// File URLs from application:openURLs: (documents opened with the app).
-void platform_webview_open_files(NSArray<NSURL *> *files);
-/// Whether a page of the app has loaded, once: what the app was opened with before that waits for it.
+/// `page`: a window's page can hear of them. If not, they wait for one (getOpenedFiles).
+void platform_webview_open_files(NSArray<NSURL *> *files, BOOL page);
+/// Whether a window's page of the app has loaded, once: what the app was opened with before that waits for it.
 BOOL platform_webview_page_ready(void);
-/// Links from application:openURLs: → `openUrls`, once a page of the app has loaded.
-void platform_deep_link_open(NSArray<NSString *> *urls);
-void platform_deep_link_page_ready(void);
+/// The app's window is made again: the same wait, for its page.
+void platform_webview_wait_for_page(void);
+/// Links → `openUrls` (platform_deep_link.mm). Main thread.
+void platform_links_open(NSArray<NSString *> *urls);
+/// Those a sign-in waits for go to its page, and are done with. Returns the others.
+NSArray<NSString *> *platform_links_take_expected(NSArray<NSString *> *urls);
+void platform_links_expect(int page, NSString *mark, BOOL on);
+void platform_links_heard(int page, int seq);
+void platform_links_page_gone(int page);
+/// To the page, and to the server code: what waits for them.
+void platform_links_flush(void);
+void platform_links_tell_server(void);
 
 // Always on top at a level: `floating` (default, under the menu bar), `statusBar` (over it, as status
 // items), `popUpMenu` or `screenSaver`. Levels over the menu bar also show over full-screen apps.

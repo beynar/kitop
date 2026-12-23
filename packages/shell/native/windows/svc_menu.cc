@@ -636,16 +636,16 @@ static void set_dock_menu(CallPtr c) {
   c->ok();
 }
 
+// Alone on the command line: a link opened with a quote in it could add an argument of its own.
+bool is_jump_task(const std::vector<std::wstring> &args) { return args.size() == 1 && args[0].rfind(kJumpTask, 0) == 0; }
+
 bool jump_task_args(const std::vector<std::wstring> &args) {
-  for (auto &a : args) {
-    if (a.rfind(kJumpTask, 0) != 0) continue;
-    std::string value;
-    if (!base64_decode(utf8(a.substr(wcslen(kJumpTask))), value)) return true;
-    if (value.rfind("role:", 0) == 0) perform_role(value.substr(5), 0, false);
-    else emit("menuAction", json{{"id", value}});
-    return true;
-  }
-  return false;
+  if (!is_jump_task(args)) return false;
+  std::string value;
+  if (!base64_decode(utf8(args[0].substr(wcslen(kJumpTask))), value)) return true;
+  if (value.rfind("role:", 0) == 0) perform_role(value.substr(5), 0, false);
+  else emit("menuAction", json{{"id", value}});
+  return true;
 }
 
 void register_menu() {

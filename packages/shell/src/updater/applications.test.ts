@@ -29,6 +29,7 @@ describe.if(process.platform === "darwin")("moveToApplications", () => {
 	let disk: string;
 	let data: string;
 	let opened: string;
+	let asked = 0;
 	let quits: number;
 	let logs: string[];
 	const console_ = { log: console.log, error: console.error };
@@ -60,9 +61,9 @@ describe.if(process.platform === "darwin")("moveToApplications", () => {
 	const inSystem = () => join(system, `${NAME}.app`);
 	const inUser = () => join(user, `${NAME}.app`);
 
-	const launch = (app: string, seams: MoveSeams = {}, args: string[] = []) =>
+	const launch = (app: string, seams: MoveSeams = {}, args: string[] = [], opened?: string[]) =>
 		moveToApplications(
-			{ appName: NAME, identifier: ID, version: version(app), update: { manifestUrl: "https://example.com/update.json", publicKey: "AAAA", moveToApplications: true }, args },
+			{ appName: NAME, identifier: ID, version: version(app), update: { manifestUrl: "https://example.com/update.json", publicKey: "AAAA", moveToApplications: true }, args, opened: opened && (() => (asked++, opened)) },
 			// A pid that isn't there: this process has already left, as far as the one it leaves behind can tell.
 			{ execPath: join(app, "Contents/MacOS", EXE), folders: [system, user], dataDir: data, open: join(root, "open"), quit: () => void quits++, waitForPid: 99_999_999, ...seams },
 		);
@@ -149,6 +150,17 @@ describe.if(process.platform === "darwin")("moveToApplications", () => {
 		expect(existsSync(join(data, ".move-to-applications"))).toBe(true);
 		expect(await launch(inSystem())).toBe(false);
 		expect(readdirSync(data)).toEqual([]);
+	});
+
+	test("the links and documents it was opened with go to the one that opens, new or already there", async () => {
+		const app = onDisk("1.0.0"), links = ["my-app://note/1?a=b c&d='e'#f", "file:///Users/me/a%20note.md"];
+		expect(await launch(app, {}, ["--flag"], links)).toBe(true);
+		await openedWith("-n", "-a", inSystem(), ...links, "--args", "--flag");
+		expect(await launch(app, {}, ["--flag"], [])).toBe(true);
+		await openedWith("-n", inSystem(), "--args", "--flag");
+		// Not asked for when it stays: they're for this one, then.
+		expect(await launch(inSystem(), {}, [], links)).toBe(false);
+		expect(asked).toBe(2);
 	});
 
 	test("it opens again only once this process has left", async () => {
@@ -430,18 +442,21 @@ describe.if(process.platform === "darwin")("moveToApplications", () => {
 
 	// The real thing: main.ts in a compiled app, on a read-only image, at an App Translocation address.
 	test("a built app on a .dmg leaves before its server, and runs from Applications", async () => {
-		const [image, mount, started] = [join(root, "app.dmg"), join(root, "AppTranslocation/6E5A/d"), join(root, "started")];
+		const [image, mount, started, lib] = [join(root, "app.dmg"), join(root, "AppTranslocation/6E5A/d"), join(root, "started"), join(root, "libstub.dylib")];
 		const home = join(root, "home");
 		const entry = join(root, "entry.ts");
 		writeFileSync(
 			entry,
 			`import { appendFileSync } from "node:fs";
 			import { runShell } from ${JSON.stringify(join(import.meta.dir, "../main.ts"))};
-			await runShell({ appName: ${JSON.stringify(NAME)}, identifier: ${JSON.stringify(ID)}, version: "1.0.0", lib: "/nonexistent",
+			await runShell({ appName: ${JSON.stringify(NAME)}, identifier: ${JSON.stringify(ID)}, version: "1.0.0", lib: ${JSON.stringify(lib)},
 				update: { manifestUrl: "https://example.com/update.json", publicKey: "AAAA", moveToApplications: process.env.MOVE !== "0" },
 				// As far as it goes here: the server, had it stayed.
 				createWorker() { appendFileSync(${JSON.stringify(started)}, process.execPath + "\\n"); process.exit(7); } });`,
 		);
+		// In place of the native library, which would wait for the system here.
+		writeFileSync(join(root, "stub.c"), `#include <string.h>\n#include <stdlib.h>\nchar *shell_opened_with(int ms) { return strdup("[\\"my-app://\u00e9\\"]"); }\nvoid shell_free(void *p) { free(p); }\n`);
+		run("/usr/bin/cc", "-dynamiclib", "-o", lib, join(root, "stub.c"));
 		const binary = join(root, "binary");
 		const built = await Bun.build({
 			entrypoints: [entry],
@@ -482,7 +497,7 @@ describe.if(process.platform === "darwin")("moveToApplications", () => {
 			rmSync(started);
 
 			expect(await start(there)).toBe(0);
-			await openedWith("-n", inSystem(), "--args", "a b");
+			await openedWith("-n", "-a", inSystem(), "my-app://é", "--args", "a b");
 			expect(existsSync(started)).toBe(false); // no server, so nothing to mistake for a crash
 			expect(readFileSync(log, "utf8")).toContain(`copied ${there} to ${inSystem()}`);
 			expect(readFileSync(log, "utf8")).not.toMatch(/fatal|error/);

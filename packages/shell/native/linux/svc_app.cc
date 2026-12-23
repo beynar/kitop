@@ -84,7 +84,7 @@ static gboolean on_instance_connection(GSocketService *, GSocketConnection *conn
   GInputStream *in = g_io_stream_get_input_stream(G_IO_STREAM(conn));
   std::string body;
   char buf[4096];
-  for (int i = 0; i < 256; i++) { // ≤1 MB
+  for (int i = 0; i < 2048; i++) { // ≤8 MB, more than a command line can hold
     gssize n = g_input_stream_read(in, buf, sizeof buf, nullptr, nullptr);
     if (n <= 0) break;
     body.append(buf, (size_t)n);
@@ -92,8 +92,6 @@ static gboolean on_instance_connection(GSocketService *, GSocketConnection *conn
   json msg = json::parse(body, nullptr, false);
   if (msg.is_object()) {
     emit("secondInstance", json{{"argv", msg.value("argv", json::array())}, {"cwd", msg.value("cwd", std::string())}});
-    // Launched again: show the app (its window may be hidden, quitOnLastWindowClosed: false).
-    if (int w = primary_window()) sd::notif::bring_to_front(w);
     // argv[0] is the executable; the rest may be URLs (scheme handler) or documents.
     json args = json::array();
     json argv = msg.value("argv", json::array());
@@ -108,7 +106,7 @@ static gboolean on_instance_connection(GSocketService *, GSocketConnection *conn
 // (MimeType) → openUrls {urls} / openFiles {paths}, as Apple events do on macOS.
 
 static json g_opened_files = json::array(), g_initial_urls = json::array();
-static json g_pending_files = json::array(), g_pending_urls = json::array();
+static json g_pending_files = json::array();
 static bool g_page_ready = false;
 
 static void split_args(const json &args, const std::string &cwd, json &urls, json &files) {
@@ -117,14 +115,14 @@ static void split_args(const json &args, const std::string &cwd, json &urls, jso
     std::string arg = a.get<std::string>();
     if (arg.empty() || arg[0] == '-') continue;
     gchar *scheme = g_uri_parse_scheme(arg.c_str());
-    if (scheme && std::string(scheme) != "file") {
+    if (scheme && g_ascii_strcasecmp(scheme, "file") != 0) {
       urls.push_back(arg);
       g_free(scheme);
       continue;
     }
     g_free(scheme);
     std::string path = arg;
-    if (arg.rfind("file://", 0) == 0) {
+    if (g_ascii_strncasecmp(arg.c_str(), "file://", 7) == 0) {
       gchar *p = g_filename_from_uri(arg.c_str(), nullptr, nullptr);
       if (!p) continue;
       path = p;
@@ -142,28 +140,29 @@ static void split_args(const json &args, const std::string &cwd, json &urls, jso
 
 void set_launch_args(const json &args, const std::string &cwd) {
   split_args(args, cwd, g_initial_urls, g_opened_files);
-  for (const auto &u : g_initial_urls) g_pending_urls.push_back(u);
+  links::open(g_initial_urls);
   for (const auto &f : g_opened_files) g_pending_files.push_back(f);
 }
 
 void handle_open_args(const json &args, const std::string &cwd) {
   json urls = json::array(), files = json::array();
   split_args(args, cwd, urls, files);
+  json others = links::take_expected(urls); // a sign-in's page brings its own window back
+  // Launched again, by the user or for a link: the main window in front, hidden, minimized or behind others.
+  // While the app starts, its launch shows it.
+  if (int w = primary_window(); w && g_page_ready && !g_windowless && (others.size() || urls.empty())) sd::notif::bring_to_front(w);
+  links::open(others);
   for (const auto &f : files) g_opened_files.push_back(f);
   if (!g_page_ready) {
-    for (const auto &u : urls) g_pending_urls.push_back(u);
     for (const auto &f : files) g_pending_files.push_back(f);
     return;
   }
-  if (!urls.empty()) emit("openUrls", json{{"urls", urls}});
   if (!files.empty()) emit("openFiles", json{{"paths", files}});
 }
 
 void flush_open_requests() {
   g_page_ready = true;
-  if (!g_pending_urls.empty()) emit("openUrls", json{{"urls", g_pending_urls}});
   if (!g_pending_files.empty()) emit("openFiles", json{{"paths", g_pending_files}});
-  g_pending_urls = json::array();
   g_pending_files = json::array();
 }
 
@@ -179,7 +178,18 @@ static int acquire_single_instance() {
   gchar *cwd = g_get_current_dir();
   std::string here = cwd;
   g_free(cwd);
-  if (flock(fd, LOCK_EX | LOCK_NB) == 0) {
+  GSocketConnection *conn = nullptr;
+  bool mine = false;
+  // The holder may have just taken the lock and not be listening yet, or be on its way out: up to 5 seconds.
+  for (int i = 0; i < 100 && !conn && !(mine = flock(fd, LOCK_EX | LOCK_NB) == 0); i++) {
+    if (i) g_usleep(50 * 1000);
+    GSocketClient *client = g_socket_client_new();
+    GSocketAddress *addr = g_unix_socket_address_new(sock.c_str());
+    conn = g_socket_client_connect(client, G_SOCKET_CONNECTABLE(addr), nullptr, nullptr);
+    g_object_unref(addr);
+    g_object_unref(client);
+  }
+  if (mine) {
     g_lock_fd = fd;
     unlink(sock.c_str()); // stale socket of a crashed holder (we hold the lock now)
     g_instance_service = g_socket_service_new();
@@ -196,18 +206,14 @@ static int acquire_single_instance() {
     return 1;
   }
   close(fd);
-  // Tell the holder (best effort), then report that we didn't get the lock.
-  GSocketClient *client = g_socket_client_new();
-  GSocketAddress *addr = g_unix_socket_address_new(sock.c_str());
-  GSocketConnection *conn = g_socket_client_connect(client, G_SOCKET_CONNECTABLE(addr), nullptr, nullptr);
+  // Tell the holder, then report that we didn't get the lock.
+  if (!conn) g_warning("[shell] single instance: the running app doesn't answer, and didn't get what this launch was for");
   if (conn) {
-    std::string msg = json{{"argv", own_argv()}, {"cwd", here}}.dump();
+    std::string msg = json{{"argv", own_argv()}, {"cwd", here}}.dump(-1, ' ', false, json::error_handler_t::replace);
     g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(conn)), msg.data(), msg.size(), nullptr, nullptr, nullptr);
     g_io_stream_close(G_IO_STREAM(conn), nullptr, nullptr);
     g_object_unref(conn);
   }
-  g_object_unref(addr);
-  g_object_unref(client);
   return 0;
 }
 

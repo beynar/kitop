@@ -74,6 +74,12 @@ SHELL_API int shell_set_page_permissions(const char *rules_json);
 // kind "open" | "save" | "message"; result arrives as {"type":"dialog","requestId",...}.
 SHELL_API int shell_dialog(int request_id, const char *opts_json);
 
+#ifdef __APPLE__
+// Main thread, instead of shell_window_create and just before the process leaves: the URLs (file: for documents)
+// the system opens the app with, as a JSON array. Waits for them, at most `timeout_ms`. Free with shell_free.
+SHELL_API char *shell_opened_with(int timeout_ms);
+#endif
+
 #ifdef __cplusplus
 }
 #endif
