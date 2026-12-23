@@ -342,15 +342,22 @@ export class RetainedTab {
 		this.router = null;
 		this.result = null;
 		this.ready = false;
+		this.#left++;
 		this.stale = null;
 		this.#navigation = null;
 		this.#inside.clear();
 		this.#fresh();
 	}
 
-	/** Closed, or its page let go (`max`): what that page still asks for is for no other. Before the routers, the window's is its. */
-	get gone(): boolean {
-		return this.closed || (this.group.ready && !this.router);
+	/** How many times its page was let go. */
+	#left = 0;
+	/** What its page of now calls, also after an `await`: its router's, the window's before there's one, and nothing
+	 *  (`none`) once the tab is closed or that page let go (`max`), whatever page the tab has by then. */
+	calls(name: string, original: Fn, { none, own = true }: { none?: unknown; own?: boolean } = {}): Fn {
+		const left = this.#left;
+		const call = (...args: unknown[]) => (this.closed || left !== this.#left ? none : own && this.router ? this.router[name](...args) : original(...args));
+		// A form's answer: the window's router would show it on the page it had, which this tab has taken.
+		return (...args) => (!this.group.ready && name.startsWith('apply') ? this.group.connected.then(() => call(...args)) : call(...args));
 	}
 
 	close(): void {

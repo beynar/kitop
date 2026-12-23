@@ -172,7 +172,7 @@ function setupUpdater(msg: InitMessage) {
   // Server code calls it here (platform/index.ts); pages go through updater/routes.ts.
   (globalThis as any)[Symbol.for("kitop.updater")] = installer;
   // Bundled builds only: a bare binary under `bun` has nothing to roll back/confirm.
-  if (isCompiledBinary()) updateHealth = confirmWhenHealthy(updater);
+  if (isCompiledBinary()) updateHealth = confirmWhenHealthy(installer);
   return installer;
 }
 

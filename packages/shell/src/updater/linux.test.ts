@@ -104,13 +104,13 @@ describe.if(posix)("the app folder", () => {
 		expect(read(join(s.folder, "lib", "libshell.so"))).toBe("shell-2.0.0");
 		expect(existsSync(join(s.folder, "new-only.txt"))).toBe(true);
 		expect(existsSync(join(s.folder, "old-only.txt"))).toBe(false); // not merged: what the old version had is gone
-		expect(read(join(`${s.folder}.old`, "myapp"))).toContain("1.0.0");
-		expect(existsSync(`${s.folder}.new`)).toBe(false);
+		expect(read(join(`${s.folder}.kitop-old`, "myapp"))).toContain("1.0.0");
+		expect(existsSync(`${s.folder}.kitop-new`)).toBe(false);
 		expect(await waitFor(() => existsSync(s.marker) && read(s.marker).trim())).toBe("2.0.0"); // relaunched: the executable, not the folder
 
 		expect(await s.v2.rollbackIfNeeded()).toBe(false);
 		await s.v2.confirm();
-		expect(existsSync(`${s.folder}.old`)).toBe(false);
+		expect(existsSync(`${s.folder}.kitop-old`)).toBe(false);
 		expect(existsSync(staged.stagingDir)).toBe(false);
 		expect(await s.v2.status()).toBeNull();
 	});
@@ -123,8 +123,8 @@ describe.if(posix)("the app folder", () => {
 		expect(read(join(s.folder, "myapp"))).toContain("1.0.0");
 		expect(existsSync(join(s.folder, "old-only.txt"))).toBe(true);
 		expect(existsSync(join(s.folder, "new-only.txt"))).toBe(false);
-		expect(existsSync(`${s.folder}.old`)).toBe(false);
-		expect(existsSync(`${s.folder}.bad`)).toBe(false);
+		expect(existsSync(`${s.folder}.kitop-old`)).toBe(false);
+		expect(existsSync(`${s.folder}.kitop-bad`)).toBe(false);
 		expect(await s.v1.status()).toMatchObject({ phase: "rolled-back", to: "2.0.0" });
 		expect(await s.v1.check()).toBeNull();
 	});
@@ -134,8 +134,8 @@ describe.if(posix)("the app folder", () => {
 		const { code } = await update(s.v1, { relaunch: true, beforeExit: (payload) => rmSync(payload, { recursive: true }) });
 		expect(code).toBe(1);
 		expect(read(join(s.folder, "myapp"))).toContain("1.0.0");
-		expect(existsSync(`${s.folder}.old`)).toBe(false);
-		expect(existsSync(`${s.folder}.new`)).toBe(false);
+		expect(existsSync(`${s.folder}.kitop-old`)).toBe(false);
+		expect(existsSync(`${s.folder}.kitop-new`)).toBe(false);
 		expect(await s.v1.status()).toMatchObject({ phase: "failed" });
 		expect(await waitFor(() => existsSync(s.marker) && read(s.marker).trim())).toBe("1.0.0");
 	});
@@ -148,13 +148,13 @@ describe.if(posix)("the app folder", () => {
 		expect(statSync(dataDir).dev).not.toBe(statSync(s.parent).dev);
 		expect((await update(s.v1, { relaunch: false })).code).toBe(0);
 		expect(read(join(s.folder, "myapp"))).toContain("2.0.0");
-		expect(read(join(`${s.folder}.old`, "myapp"))).toContain("1.0.0");
+		expect(read(join(`${s.folder}.kitop-old`, "myapp"))).toContain("1.0.0");
 		expect(statSync(join(s.folder, "myapp")).mode & 0o111).toBeGreaterThan(0);
 	});
 
 	test.skipIf(isRoot)("a stale backup that can't be removed stops the update: it must not take the install's place", async () => {
 		const s = await folderScenario();
-		const stuck = join(`${s.folder}.old`, "stuck");
+		const stuck = join(`${s.folder}.kitop-old`, "stuck");
 		mkdirSync(stuck, { recursive: true });
 		writeFileSync(join(stuck, "file"), "from an older update");
 		chmodSync(stuck, 0o555);
@@ -241,7 +241,7 @@ describe.if(posix)("installs that can't be replaced", () => {
 		chmodSync(s.folder, 0o555);
 		cleanups.push(() => chmodSync(s.folder, 0o755));
 		expect((await s.v1.download((await s.v1.check())!).catch((e) => e)).code).toBe("not_writable");
-		expect(existsSync(`${s.folder}.old`)).toBe(false);
+		expect(existsSync(`${s.folder}.kitop-old`)).toBe(false);
 	});
 
 	test.skipIf(isRoot)("permissions that change after the download: not_writable from apply(), nothing started", async () => {
@@ -271,12 +271,12 @@ describe.if(posix)("the AppImage", () => {
 		expect(code).toBe(0);
 		expect(read(s.image)).toContain("2.0.0");
 		expect(statSync(s.image).mode & 0o111).toBeGreaterThan(0);
-		expect(statSync(`${s.image}.old`).ino).toBe(before);
-		expect(existsSync(`${s.image}.new`)).toBe(false);
+		expect(statSync(`${s.image}.kitop-old`).ino).toBe(before);
+		expect(existsSync(`${s.image}.kitop-new`)).toBe(false);
 		expect(await waitFor(() => existsSync(s.marker) && read(s.marker).trim())).toBe("2.0.0");
 		expect(await s.v2.rollbackIfNeeded()).toBe(false);
 		await s.v2.confirm();
-		expect(existsSync(`${s.image}.old`)).toBe(false);
+		expect(existsSync(`${s.image}.kitop-old`)).toBe(false);
 	});
 
 	// A filesystem without hard links, then one that runs out of space while copying: a fake `ln` and `cp`.
@@ -296,10 +296,10 @@ describe.if(posix)("the AppImage", () => {
 		const before = statSync(s.image).ino;
 		expect(await updateWithTools(s, { ln: "exit 1" })).toBe(0);
 		expect(read(s.image)).toContain("2.0.0");
-		expect(read(`${s.image}.old`)).toContain("1.0.0");
-		expect(statSync(`${s.image}.old`).ino).not.toBe(before);
-		expect(statSync(`${s.image}.old`).mode & 0o111).toBeGreaterThan(0);
-		expect(existsSync(`${s.image}.old.tmp`)).toBe(false);
+		expect(read(`${s.image}.kitop-old`)).toContain("1.0.0");
+		expect(statSync(`${s.image}.kitop-old`).ino).not.toBe(before);
+		expect(statSync(`${s.image}.kitop-old`).mode & 0o111).toBeGreaterThan(0);
+		expect(existsSync(`${s.image}.kitop-old.tmp`)).toBe(false);
 	});
 
 	test("no hard links and a copy that fails half way: the partial backup never replaces the install", async () => {
@@ -307,9 +307,9 @@ describe.if(posix)("the AppImage", () => {
 		// As a full disk would: part of the file written to the target, then an error.
 		expect(await updateWithTools(s, { ln: "exit 1", cp: 'echo partial > "$3"; exit 1' })).toBe(1);
 		expect(read(s.image)).toContain("1.0.0");
-		expect(existsSync(`${s.image}.old`)).toBe(false);
-		expect(existsSync(`${s.image}.old.tmp`)).toBe(false);
-		expect(existsSync(`${s.image}.new`)).toBe(false);
+		expect(existsSync(`${s.image}.kitop-old`)).toBe(false);
+		expect(existsSync(`${s.image}.kitop-old.tmp`)).toBe(false);
+		expect(existsSync(`${s.image}.kitop-new`)).toBe(false);
 		expect(await s.v1.status()).toMatchObject({ phase: "failed" });
 	});
 
@@ -319,7 +319,7 @@ describe.if(posix)("the AppImage", () => {
 		expect(await s.v2.rollbackIfNeeded()).toBe(false);
 		expect(await s.v2.rollbackIfNeeded()).toBe(true);
 		expect(read(s.image)).toContain("1.0.0");
-		expect(existsSync(`${s.image}.old`)).toBe(false);
+		expect(existsSync(`${s.image}.kitop-old`)).toBe(false);
 		expect(await s.v1.check()).toBeNull();
 	});
 
@@ -328,7 +328,7 @@ describe.if(posix)("the AppImage", () => {
 		const { code } = await update(s.v1, { relaunch: false, beforeExit: (payload) => rmSync(payload, { recursive: true }) });
 		expect(code).toBe(1);
 		expect(read(s.image)).toContain("1.0.0");
-		expect(existsSync(`${s.image}.old`)).toBe(false);
+		expect(existsSync(`${s.image}.kitop-old`)).toBe(false);
 	});
 
 	test("an archive with a folder in it, or a file that can't run, is refused", async () => {

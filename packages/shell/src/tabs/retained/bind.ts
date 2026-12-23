@@ -10,10 +10,7 @@ function bound(tab: RetainedTab, original: unknown, name: string): unknown {
 	if (name === 'page') return tab.page;
 	if (name === 'navigating') return tab.navigating;
 	if (!ROUTED.has(name)) return original; // the others find their tab, or are the window's
-	return (...args: unknown[]) => {
-		if (tab.gone) return Promise.resolve();
-		return tab.router ? tab.router[name](...args) : (original as Fn)(...args);
-	};
+	return tab.calls(name, original as Fn, { none: Promise.resolve() });
 }
 
 export function bindTab<T>(original: T, name?: string): T {

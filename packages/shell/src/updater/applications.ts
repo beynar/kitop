@@ -198,7 +198,10 @@ async function putInPlace(from: string, path: string, identifier: string, replac
 	}
 	for (const name of await readdir(folder).catch(() => [])) {
 		const left = join(folder, name);
-		if (name.startsWith(prefix) && Date.now() - (statSync(left, { throwIfNoEntry: false })?.mtimeMs ?? Infinity) > STALE_COPY_MS) await rm(left, { recursive: true, force: true }).catch(() => {});
+		if (!name.startsWith(prefix) || Date.now() - (statSync(left, { throwIfNoEntry: false })?.mtimeMs ?? Infinity) <= STALE_COPY_MS) continue;
+		// A copy that was stopped. Stopped right after the swap, it can have an app that came there meanwhile.
+		const app = await bundleAt(join(left, "copy.app"), exec);
+		if (!app || app.identifier === identifier) await rm(left, { recursive: true, force: true }).catch(() => {});
 	}
 }
 
@@ -207,6 +210,8 @@ interface Departure {
 	version: string;
 	at: number;
 	returns: number;
+	/** The system refused to open the other one. */
+	opens?: false;
 }
 
 function lastDeparture(file: string, version: string): Departure | null {
@@ -241,8 +246,11 @@ export async function moveToApplications(app: MovingApp, seams: MoveSeams = {}):
 			const folder = await mkdtemp(join(tmpdir(), "kitop-open-")); // this account's only
 			const script = join(folder, "open.sh");
 			const opens = (links: string[]) => {
-				const command = [seams.open ?? "/usr/bin/open", ...(again ? ["-n"] : []), ...(links.length ? ["-a"] : []), path, ...links, ...(again && app.args.length ? ["--args", ...app.args] : [])];
-				writeFileSync(`${script}.new`, `rm -rf ${shQuote(folder)}\nexec ${command.map(shQuote).join(" ")}\n`);
+				const open = (what: string) => [seams.open ?? "/usr/bin/open", ...(again ? ["-n"] : []), ...(links.length ? ["-a"] : []), what, ...links, ...(again && app.args.length ? ["--args", ...app.args] : [])].map(shQuote).join(" ");
+				// It doesn't open, for this macOS is too old for it or something else: this one comes back, to stay.
+				const stay = JSON.stringify({ version: app.version, at: Date.now(), returns: MAX_RETURNS, opens: false } satisfies Departure);
+				const back = again ? ` || { printf %s ${shQuote(stay)} >${shQuote(departure)}; ${open(target)}; }` : "";
+				writeFileSync(`${script}.new`, `rm -rf ${shQuote(folder)}\n${open(path)}${back}\n`);
 				renameSync(`${script}.new`, script);
 			};
 			try {
@@ -309,11 +317,11 @@ export async function moveToApplications(app: MovingApp, seams: MoveSeams = {}):
 		const last = lastDeparture(departure, mine.version);
 		const returns = last ? last.returns + (Math.abs(Date.now() - last.at) < RETURN_MS ? 1 : 0) : 0;
 		const remember = (at: number) => {
-			writeFileSync(departure, JSON.stringify({ version: mine.version, at, returns } satisfies Departure));
+			writeFileSync(departure, JSON.stringify({ version: mine.version, at, returns, ...(last?.opens === false && { opens: false }) } satisfies Departure));
 		};
 		if (last && returns >= MAX_RETURNS) {
 			remember(last.at);
-			throw new Error(`it was opened from ${destination.path} ${MAX_RETURNS} times and came back here`);
+			throw new Error(last.opens === false ? `${destination.path} doesn't open` : `it was opened from ${destination.path} ${MAX_RETURNS} times and came back here`);
 		}
 
 		if (destination.copy) await putInPlace(here, destination.path, app.identifier, destination.replacing, exec);

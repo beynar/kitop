@@ -244,7 +244,8 @@ function enhance_form(form_element, submit = noop) {`;
     return false;
   }]));
   const kit = { Props: class { constructor(props: object) { Object.assign(this, props); } }, RenderNode: class {}, props: { tree: {} } };
-  const group = { kit, ready: true, create: () => asked("tab") as unknown as Router };
+  let connected = Promise.withResolvers<void>();
+  const group = { kit, ready: true, create: () => asked("tab") as unknown as Router, get connected() { return connected.promise; } };
   (globalThis as any).__desktopTabs = { form: RetainedTabs.prototype.form };
   try {
     for (const code of sources) {
@@ -257,11 +258,13 @@ function enhance_form(form_element, submit = noop) {`;
         ...asked("window"), DEV: false, noop() {}, notify_version() {}, deserialize: JSON.parse, resolve_url: (url: string) => new URL(url, location.href), handle_error: (error: unknown) => error,
       });
       /** The form sent, the answer coming once `then` was done to its tab. */
-      const send = async (on: (form: Form, submit: unknown) => unknown, result: object, then: (tab: RetainedTab) => void) => {
+      const send = async (on: (form: Form, submit: unknown) => unknown, result: object, then: (tab: RetainedTab) => void, routed = true) => {
         const form = new Form();
         const tab = new RetainedTab(group as unknown as RetainedTabs, "a", new URL(form.action));
         tab.ready = true;
-        tab.connect();
+        connected = Promise.withResolvers<void>();
+        void connected.promise.then(() => tab.connect());
+        if (routed) tab.connect();
         claim(form as unknown as Element, tab);
         const { promise, resolve } = Promise.withResolvers<void>();
         on(form, () => async ({ update }: { update(): Promise<void> }) => {
@@ -288,6 +291,11 @@ function enhance_form(form_element, submit = noop) {`;
           expect(await send(on, result, () => {})).toEqual([...wanted]);
           expect(await send(on, result, (tab) => tab.close())).toEqual([]);
           expect(await send(on, result, (tab) => tab.unload())).toEqual([]);
+          // Shown again before the answer: it has another page, which didn't ask.
+          expect(await send(on, result, (tab) => (tab.unload(), (tab.ready = true), tab.connect()))).toEqual([]);
+          // An answer before the tabs have their routers: the window's would show it on the page it had.
+          group.ready = false;
+          expect(await send(on, result, () => void setTimeout(() => ((group.ready = true), connected.resolve()), 5), false)).toEqual([...wanted]);
         }
       }
     }

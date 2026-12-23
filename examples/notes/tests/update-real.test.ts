@@ -57,7 +57,7 @@ function contents(root: string): Record<string, string> {
 }
 
 /** What runs, without the backups an update keeps next to it on Windows. */
-const active = () => Object.fromEntries(Object.entries(contents(target)).filter(([file]) => !/^[^/]*\.old(\/|$)/.test(file)));
+const active = () => Object.fromEntries(Object.entries(contents(target)).filter(([file]) => !/^[^/]*\.kitop-old(\/|$)/.test(file)));
 
 /** The backups of an update, each under the name it had. */
 function kept(moves: { dest: string; backup: string }[]) {
@@ -162,8 +162,8 @@ describe.skipIf(!W)('a real update', () => {
 
 		// A page stays up: healthy, and the backup goes.
 		await until('the update to be confirmed', () => !state());
-		expect(existsSync(`${target}.old`)).toBe(false);
-		expect(existsSync(`${target}.new`)).toBe(false);
+		expect(existsSync(`${target}.kitop-old`)).toBe(false);
+		expect(existsSync(`${target}.kitop-new`)).toBe(false);
 		console.log('[update] helper', helperLog());
 		// Whole, byte for byte: nothing left of 0.1.0.
 		expect(contents(target)).toEqual(contents(built('b')));

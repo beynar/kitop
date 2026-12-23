@@ -93,7 +93,7 @@ The same app is one with the same `identifier`. To be opened or brought forward,
 
 - **Whole or not at all.** The copy is made next to its destination, without the quarantine attribute, and its signature is checked. Then it takes its place in one step. If anything fails, the app runs from where it is and `app.log` says why.
 - **Nobody else's copy is lost.** When the app is opened twice at once, one launch moves it, then the other sees what's there. If anything else was put in its place during the copy, a newer version or another app, that stays, and the app runs from where it is.
-- **No loop.** An app that opened its copy twice, and twice found itself back at the wrong place within a minute, stops trying with that version. It runs from where it is.
+- **No loop.** An app that opened its copy twice, and twice found itself back at the wrong place within a minute, stops trying with that version. It runs from where it is. The same goes when the copy in Applications doesn't open, for example because it needs a newer macOS: this one opens again.
 - **What it was opened with.** Links and documents are passed on, and so are command-line arguments, unless the app was already open.
 - **What stays behind.** The disk image stays mounted, and a downloaded copy stays where it was.
 - **Managed Macs.** A standard user can't change an app that an administrator put in `/Applications`. With the option on, opening it makes a copy in `~/Applications`, which can update itself. Leave the option off if you don't want that.
@@ -106,8 +106,8 @@ A Linux release has two artifacts per architecture, and a running copy takes the
 
 | Install | Manifest key | It knows because | The swap |
 | --- | --- | --- | --- |
-| The app folder from the `.tar.gz` | `linux-x64`, `linux-arm64` | `.kitop-app` is next to its executable | The whole folder moves to `<folder>.old` and the new one takes its name. Nothing of the old version stays. |
-| AppImage | `appimage-x64`, `appimage-arm64` | `$APPIMAGE`, with its executable under `$APPDIR` | `<file>` is kept as `<file>.old`, and one rename replaces it. |
+| The app folder from the `.tar.gz` | `linux-x64`, `linux-arm64` | `.kitop-app` is next to its executable | The whole folder moves to `<folder>.kitop-old` and the new one takes its name. Nothing of the old version stays. |
+| AppImage | `appimage-x64`, `appimage-arm64` | `$APPIMAGE`, with its executable under `$APPDIR` | `<file>` is kept as `<file>.kitop-old`, and one rename replaces it. |
 
 - **Installed names stay.** A folder or AppImage the user renamed keeps its name, so `notes-1.4.0.AppImage` still has that name after updating to 1.5.0. Links and `.desktop` files keep working. The executable's name inside the folder has to stay the same from one release to the next, so changing `appName` means a manual install.
 - **The folder belongs to the app.** Nothing kept inside it survives an update. App data is elsewhere already.
@@ -142,14 +142,14 @@ With a previous release in `release/`, `vite build` also writes a `.sdpatch`: pe
 
 ## Install and rollback
 
-The install is swapped by a helper after the app exits, and the previous copy is kept as `.old`. Each launch of a new version counts before anything else runs, and the version is confirmed once its first page has stayed up for 5 seconds, or at a clean quit after that page. If it doesn't get there twice, the shell restores the previous copy, starts it, and skips that version in future checks. So a version that crashes in its native layer or never shows a page is replaced, and so is one whose server dies before it's confirmed, since the app [restarting after a crash](/concepts/architecture#when-something-crashes) is a launch too. A crash after that doesn't undo the confirmation. A page that loads but misbehaves counts as healthy: the shell can't tell, so test your releases. If the executable can't be launched by the OS at all, nothing of it runs, so nothing is restored.
+The install is swapped by a helper after the app exits, and the previous copy is kept as `.kitop-old`. Each launch of a new version counts before anything else runs, and the version is confirmed once its first page has stayed up for 5 seconds, or at a clean quit after that page. If it doesn't get there twice, the shell restores the previous copy, starts it, and skips that version in future checks. So a version that crashes in its native layer or never shows a page is replaced, and so is one whose server dies before it's confirmed, since the app [restarting after a crash](/concepts/architecture#when-something-crashes) is a launch too. A crash after that doesn't undo the confirmation. A page that loads but misbehaves counts as healthy: the shell can't tell, so test your releases. If the executable can't be launched by the OS at all, nothing of it runs, so nothing is restored.
 
 If the helper can't replace the files, or can't write down that it did (a full disk), it puts the previous copy back and starts it. The user then sees the same version as before, after a restart. Tell them: `host.update.failure` has the version, a code and a message, for that and for a rollback. It stays, across launches, until you call `host.update.dismissFailure()` or a newer version runs. See [Failed and rolled-back updates](/host/app/update#failed-and-rolled-back-updates).
 
-**If the machine stops during the swap.** What can fail or take time comes first, with the install untouched: the new version goes next to it, as `<name>.new`, which is a real copy if the updater's data is on another filesystem, and the record of the update is written. After that there are only renames, one right after the other. That leaves these cases uncovered:
+**If the machine stops during the swap.** What can fail or take time comes first, with the install untouched: the new version goes next to it, as `<name>.kitop-new`, which is a real copy if the updater's data is on another filesystem, and the record of the update is written. After that there are only renames, one right after the other. That leaves these cases uncovered:
 
-- **A `.app` or a Linux app folder is two renames.** Between them, for an instant, nothing has the app's name. A power cut right there leaves the previous version whole at `<name>.old`, and that's the one to rename by hand. An AppImage is a single rename: the file is always there.
-- **An install made of several files** (Windows, or a bare executable with files next to it) is replaced one file after the other. A cut in the middle leaves some of the new version and some of the old one, whose files are at `<file>.old`. On Windows each file is two renames, so one can be missing.
+- **A `.app` or a Linux app folder is two renames.** Between them, for an instant, nothing has the app's name. A power cut right there leaves the previous version whole at `<name>.kitop-old`, and that's the one to rename by hand. An AppImage is a single rename: the file is always there.
+- **An install made of several files** (Windows, or a bare executable with files next to it) is replaced one file after the other. A cut in the middle leaves some of the new version and some of the old one, whose files are at `<file>.kitop-old`. On Windows each file is two renames, so one can be missing.
 - **Nothing is flushed to the disk.** What the filesystem hadn't written yet when the power went can be missing from the new version, even if the swap was over.
 - **A rollback** is two renames too, for an AppImage as well.
 

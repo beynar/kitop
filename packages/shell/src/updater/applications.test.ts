@@ -522,12 +522,14 @@ describe.if(process.platform === "darwin")("moveToApplications", () => {
 	});
 
 	test("a copy cut short an hour ago goes, a recent one may still be at work", async () => {
-		const [stale, recent, other] = [`.${ID}.move-aaaaaa`, `.${ID}.move-bbbbbb`, ".com.example.move-aaaaaa"].map((name) => join(system, name));
+		const [stale, whole, recent, other, displaced] = [`.${ID}.move-aaaaaa`, `.${ID}.move-cccccc`, `.${ID}.move-bbbbbb`, ".com.example.move-aaaaaa", `.${ID}.move-dddddd`].map((name) => join(system, name));
 		for (const folder of [stale!, recent!, other!]) mkdirSync(join(folder, "copy.app"), { recursive: true });
-		for (const folder of [stale!, other!]) utimesSync(folder, 0, 0);
+		makeApp(whole!, "0.9.0", { name: "copy" });
+		makeApp(displaced!, "3.0.0", { name: "copy", id: "com.example.other" }); // it came there just before the swap, and the power went
+		for (const folder of [stale!, whole!, other!, displaced!]) utimesSync(folder, 0, 0);
 		expect(await launch(onDisk("1.0.0"))).toBe(true);
 		await openedWith("-n", inSystem());
-		expect(readdirSync(system).sort()).toEqual([basename(recent!), basename(other!), basename(inSystem())].sort());
+		expect(readdirSync(system).sort()).toEqual([basename(recent!), basename(other!), basename(displaced!), basename(inSystem())].sort());
 	});
 
 	test("opened at the wrong place again and again: it stops trying, for this version", async () => {
@@ -548,6 +550,19 @@ describe.if(process.platform === "darwin")("moveToApplications", () => {
 		expect(await launch(onDisk("1.1.0"))).toBe(true);
 		await openedWith("-n", inSystem());
 		expect(version(inSystem())).toBe("1.1.0");
+	});
+
+	test("the one there doesn't open, for a newer macOS for example: this one comes back with its links, and stays", async () => {
+		const newer = makeApp(system, "2.0.0"), app = onDisk("1.0.0"), link = "my-app://note/1?a='b'";
+		const open = join(root, "refuses");
+		writeFileSync(open, `#!/bin/sh\n'${join(root, "open")}' "$@"\ncase "$*" in *'${newer}'*) exit 1;; esac\n`);
+		chmodSync(open, 0o755);
+		expect(await launch(app, { open }, ["--flag"], [link])).toBe(true);
+		await waitFor(() => openings().length === 2);
+		expect(openings()).toEqual([newer, app].map((path) => ["-n", "-a", path, link, "--args", "--flag"]));
+		rmSync(opened);
+		quits = 0;
+		for (let i = 0; i < 2; i++) await stays(launch(app, { open }), /\.app doesn't open/);
 	});
 
 	test("opened from the disk image now and then: no loop to see there", async () => {

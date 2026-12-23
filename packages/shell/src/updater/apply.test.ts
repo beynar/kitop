@@ -109,23 +109,23 @@ async function runUpdate(s: Awaited<ReturnType<typeof scenario>>, opts: { relaun
 const sh = process.platform !== "win32";
 
 describe.if(sh)("apply: bare executable + sibling files (Linux/Windows layout)", () => {
-	test("waits for the PID, swaps, keeps .old, relaunches, then confirm() cleans up", async () => {
+	test("waits for the PID, swaps, keeps .kitop-old, relaunches, then confirm() cleans up", async () => {
 		const s = await scenario("exe");
 		let sawOldWhileRunning = false;
 		const { code, staged, handle } = await runUpdate(s, {
 			relaunch: true,
 			beforeExit: async () => {
 				// The app is still "running": nothing may have been touched yet.
-				sawOldWhileRunning = (await read(s.installPath)).includes("1.0.0") && !(await exists(`${s.installPath}.old`));
+				sawOldWhileRunning = (await read(s.installPath)).includes("1.0.0") && !(await exists(`${s.installPath}.kitop-old`));
 			},
 		});
 		expect(code).toBe(0);
 		expect(sawOldWhileRunning).toBe(true);
 
 		expect(await read(s.installPath)).toContain("2.0.0");
-		expect(await read(`${s.installPath}.old`)).toContain("1.0.0");
+		expect(await read(`${s.installPath}.kitop-old`)).toContain("1.0.0");
 		expect(await read(join(s.installDir, "libnative.so"))).toBe("native-2");
-		expect(await read(join(s.installDir, "libnative.so.old"))).toBe("native-1");
+		expect(await read(join(s.installDir, "libnative.so.kitop-old"))).toBe("native-1");
 		expect(await read(join(s.installDir, "resources.dat"))).toBe("added-in-2");
 		expect((await launchedVersion(s.marker))).toBe("2.0.0");
 
@@ -138,8 +138,8 @@ describe.if(sh)("apply: bare executable + sibling files (Linux/Windows layout)",
 		expect((await s.v2.status())!.attempts).toBe(1);
 		await s.v2.confirm();
 		expect(await s.v2.status()).toBeNull();
-		expect(await exists(`${s.installPath}.old`)).toBe(false);
-		expect(await exists(join(s.installDir, "libnative.so.old"))).toBe(false);
+		expect(await exists(`${s.installPath}.kitop-old`)).toBe(false);
+		expect(await exists(join(s.installDir, "libnative.so.kitop-old"))).toBe(false);
 		expect(await dirExists(staged.stagingDir)).toBe(false);
 		expect(await s.v2.check()).toBeNull();
 	});
@@ -155,8 +155,8 @@ describe.if(sh)("apply: bare executable + sibling files (Linux/Windows layout)",
 		expect(await read(s.installPath)).toContain("1.0.0");
 		expect(await read(join(s.installDir, "libnative.so"))).toBe("native-1");
 		expect(await exists(join(s.installDir, "resources.dat"))).toBe(false); // file added by 2.0.0 removed
-		expect(await exists(`${s.installPath}.old`)).toBe(false);
-		expect(await exists(`${s.installPath}.bad`)).toBe(false);
+		expect(await exists(`${s.installPath}.kitop-old`)).toBe(false);
+		expect(await exists(`${s.installPath}.kitop-bad`)).toBe(false);
 		expect((await s.v1.status())).toMatchObject({ phase: "rolled-back", to: "2.0.0", attempts: 2 });
 
 		// Back on 1.0.0: start + confirm keep the rolled-back marker so 2.0.0 isn't re-offered.
@@ -186,8 +186,8 @@ describe.if(sh)("apply: bare executable + sibling files (Linux/Windows layout)",
 		expect(code).toBe(1);
 		expect(await read(s.installPath)).toContain("1.0.0");
 		expect(await read(join(s.installDir, "libnative.so"))).toBe("native-1");
-		expect(await exists(`${s.installPath}.old`)).toBe(false);
-		expect(await exists(join(s.installDir, "libnative.so.old"))).toBe(false);
+		expect(await exists(`${s.installPath}.kitop-old`)).toBe(false);
+		expect(await exists(join(s.installDir, "libnative.so.kitop-old"))).toBe(false);
 		expect(await s.v1.status()).toMatchObject({ phase: "failed" });
 		// Relaunched the restored old version.
 		expect((await launchedVersion(s.marker))).toBe("1.0.0");
@@ -300,7 +300,7 @@ describe.if(sh)("the last failure", () => {
 	/** 2.0.0 didn't start properly twice, and what it replaced is gone: it's still what runs. */
 	async function failedRollback(s: Awaited<ReturnType<typeof scenario>>) {
 		await runUpdate(s, { relaunch: false });
-		await rm(`${s.installPath}.old`);
+		await rm(`${s.installPath}.kitop-old`);
 		await s.v2.rollbackIfNeeded();
 		expect(await s.v2.rollbackIfNeeded()).toBe(false);
 		expect(await read(s.installPath)).toContain("2.0.0");
@@ -371,7 +371,7 @@ describe.if(sh)("confirm() while the next update is applied", () => {
 		const { staged } = await runUpdate(s, { relaunch: false });
 		await s.v2.rollbackIfNeeded();
 		// A backup and a staging folder that take a while to delete.
-		for (const dir of [`${s.installPath}.old`, staged.stagingDir]) {
+		for (const dir of [`${s.installPath}.kitop-old`, staged.stagingDir]) {
 			await rm(dir, { recursive: true });
 			for (let i = 0; i < 600; i++) await Bun.write(join(dir, `${i % 10}`, `${i}`), "");
 		}
@@ -393,7 +393,7 @@ describe.if(sh)("confirm() while the next update is applied", () => {
 			s.app.kill();
 			expect(await s.handle.exited!).toBe(0);
 			expect(await read(s.installPath)).toContain("3.0.0");
-			expect(await read(`${s.installPath}.old`)).toContain("2.0.0");
+			expect(await read(`${s.installPath}.kitop-old`)).toContain("2.0.0");
 			expect(await s.v2.status()).toMatchObject({ phase: "applied", to: "3.0.0" });
 		}, 20_000);
 	}
@@ -441,9 +441,9 @@ describe.if(sh)("a helper that stops half way", () => {
 		for await (const s of stops("exe")) {
 			const version = await versionOf(s.installPath);
 			seen.push(version);
-			if (version === "2.0.0") expect(await versionOf(`${s.installPath}.old`)).toBe("1.0.0");
+			if (version === "2.0.0") expect(await versionOf(`${s.installPath}.kitop-old`)).toBe("1.0.0");
 			// Not one of them is replaced before all of the new ones are there.
-			if (version === "1.0.0" && !(await exists(join(s.installDir, "resources.dat.new")))) expect(await exists(join(s.installDir, "libnative.so.old"))).toBe(false);
+			if (version === "1.0.0" && !(await exists(join(s.installDir, "resources.dat.kitop-new")))) expect(await exists(join(s.installDir, "libnative.so.kitop-old"))).toBe(false);
 		}
 		expect(new Set(seen)).toEqual(new Set(["1.0.0", "2.0.0"]));
 	});
@@ -453,7 +453,7 @@ describe.if(sh)("a helper that stops half way", () => {
 		for await (const s of stops("app")) {
 			const app = join(s.installDir, "MyApp.app");
 			const at = (path: string) => versionOf(join(path, "Contents/MacOS/MyApp"));
-			seen.push([await at(app), await at(`${app}.old`), await at(`${app}.new`)]);
+			seen.push([await at(app), await at(`${app}.kitop-old`), await at(`${app}.kitop-new`)]);
 		}
 		expect(seen).toEqual([
 			["1.0.0", null, "2.0.0"],
@@ -462,6 +462,24 @@ describe.if(sh)("a helper that stops half way", () => {
 			["2.0.0", "1.0.0", null], // the state is in place
 		]);
 	});
+
+	for (const layout of ["exe", "app"] as const) {
+		test(`${layout}: stopped once the new version is in place, before that's written down, its starts count all the same`, async () => {
+			for await (const s of stops(layout)) {
+				const applied = join(s.dir, "data/state.json.next");
+				const app = layout === "app" ? join(s.installDir, "MyApp.app/Contents/MacOS/MyApp") : s.installPath;
+				if (!(await exists(applied)) || (await readdir(s.installDir)).some((name) => name.endsWith(".kitop-new"))) continue;
+				expect(await versionOf(app)).toBe("2.0.0");
+				await Bun.write(join(s.dir, "data/state.json"), JSON.stringify({ ...JSON.parse(await read(applied)), phase: "applying" })); // as before the helper
+				expect(await s.v2.rollbackIfNeeded()).toBe(false);
+				expect(await s.v2.rollbackIfNeeded()).toBe(true);
+				expect(await versionOf(app)).toBe("1.0.0");
+				expect(await s.v1.failure()).toMatchObject({ version: "2.0.0", code: "rolled_back" });
+				return;
+			}
+			throw new Error("it never stopped there");
+		});
+	}
 });
 
 describe.if(sh)("the state can't be written", () => {
@@ -498,20 +516,20 @@ describe.if(sh)("the state can't be written", () => {
 });
 
 describe.if(sh)("apply: macOS .app bundle", () => {
-	test("swaps <App>.app -> <App>.app.old, relaunches, confirm() deletes .old", async () => {
+	test("swaps <App>.app -> <App>.app.kitop-old, relaunches, confirm() deletes .kitop-old", async () => {
 		const s = await scenario("app");
 		const app = join(s.installDir, "MyApp.app");
 		const { code, handle } = await runUpdate(s, { relaunch: true });
 		expect(code).toBe(0);
 		expect(handle.moves).toEqual([
-			{ src: expect.stringContaining("payload/MyApp.app"), dest: app, backup: `${app}.old`, existed: true, via: `${app}.new` },
+			{ src: expect.stringContaining("payload/MyApp.app"), dest: app, backup: `${app}.kitop-old`, existed: true, via: `${app}.kitop-new` },
 		]);
 		expect(await read(join(app, "Contents", "Info.plist"))).toContain("2.0.0");
-		expect(await read(join(`${app}.old`, "Contents", "MacOS", "MyApp"))).toContain("1.0.0");
+		expect(await read(join(`${app}.kitop-old`, "Contents", "MacOS", "MyApp"))).toContain("1.0.0");
 		expect((await launchedVersion(s.marker))).toBe("2.0.0");
 		expect(await s.v2.rollbackIfNeeded()).toBe(false);
 		await s.v2.confirm();
-		expect(await dirExists(`${app}.old`)).toBe(false);
+		expect(await dirExists(`${app}.kitop-old`)).toBe(false);
 		expect(await s.v2.status()).toBeNull();
 	});
 
@@ -522,8 +540,8 @@ describe.if(sh)("apply: macOS .app bundle", () => {
 		expect(await s.v2.rollbackIfNeeded()).toBe(false);
 		expect(await s.v2.rollbackIfNeeded()).toBe(true);
 		expect(await read(join(app, "Contents", "Info.plist"))).toContain("1.0.0");
-		expect(await dirExists(`${app}.old`)).toBe(false);
-		expect(await dirExists(`${app}.bad`)).toBe(false);
+		expect(await dirExists(`${app}.kitop-old`)).toBe(false);
+		expect(await dirExists(`${app}.kitop-bad`)).toBe(false);
 	});
 
 	test("archive with more than one top-level entry is rejected", async () => {
@@ -545,7 +563,7 @@ describe("helper scripts", () => {
 	const plan: HelperPlan = {
 		waitPid: 4242,
 		waitTimeoutSec: 60,
-		moves: [{ src: "C:\\Users\\O'Brien\\AppData\\Local\\My App\\updates\\staging\\2.0.0\\payload\\myapp.exe", dest: "C:\\Users\\O'Brien\\Programs\\My App\\myapp.exe", backup: "C:\\Users\\O'Brien\\Programs\\My App\\myapp.exe.old", existed: true, via: "C:\\Users\\O'Brien\\Programs\\My App\\myapp.exe.new" }],
+		moves: [{ src: "C:\\Users\\O'Brien\\AppData\\Local\\My App\\updates\\staging\\2.0.0\\payload\\myapp.exe", dest: "C:\\Users\\O'Brien\\Programs\\My App\\myapp.exe", backup: "C:\\Users\\O'Brien\\Programs\\My App\\myapp.exe.kitop-old", existed: true, via: "C:\\Users\\O'Brien\\Programs\\My App\\myapp.exe.kitop-new" }],
 		statePath: "C:\\Users\\O'Brien\\AppData\\Local\\My App\\updates\\state.json",
 		logPath: "C:\\Users\\O'Brien\\AppData\\Local\\My App\\updates\\helper.log",
 		appliedJson: JSON.stringify({ phase: "applied", note: "it's" }),
@@ -558,7 +576,7 @@ describe("helper scripts", () => {
 	test("PowerShell helper (Windows) renders with escaped literals (not executed on this host)", () => {
 		const ps1 = renderPs1Helper(plan);
 		expect(ps1).toContain("$TargetPid = 4242");
-		expect(ps1).toContain("Move-Retry 'C:\\Users\\O''Brien\\Programs\\My App\\myapp.exe' 'C:\\Users\\O''Brien\\Programs\\My App\\myapp.exe.old'");
+		expect(ps1).toContain("Move-Retry 'C:\\Users\\O''Brien\\Programs\\My App\\myapp.exe' 'C:\\Users\\O''Brien\\Programs\\My App\\myapp.exe.kitop-old'");
 		expect(ps1).toContain(`WriteAllText("$StatePath.next", '{"phase":"applied","note":"it''s"}')`);
 		expect(ps1).toContain("Start-Process -FilePath 'C:\\Users\\O''Brien\\Programs\\My App\\myapp.exe' -WorkingDirectory");
 		// No unescaped single quote inside any literal: every quote run has even length except the delimiters.
@@ -566,14 +584,14 @@ describe("helper scripts", () => {
 	});
 
 	test("PowerShell helper: every new file and the state are there before the first rename", () => {
-		const move = (name: string) => ({ src: `S:\\${name}`, dest: `D:\\${name}`, backup: `D:\\${name}.old`, existed: true, via: `D:\\${name}.new` });
+		const move = (name: string) => ({ src: `S:\\${name}`, dest: `D:\\${name}`, backup: `D:\\${name}.kitop-old`, existed: true, via: `D:\\${name}.kitop-new` });
 		const ps1 = renderPs1Helper({ ...plan, moves: [move("a.exe"), move("b.dll")] });
 		const swap = ps1.slice(ps1.lastIndexOf("try {\n  # Everything"));
 		const at = (text: string) => {
 			expect(swap).toContain(text);
 			return swap.indexOf(text);
 		};
-		const order = ["Remove-Path 'D:\\b.dll.old'", "Move-Retry 'S:\\a.exe' 'D:\\a.exe.new'", "Move-Retry 'S:\\b.dll' 'D:\\b.dll.new'", 'WriteAllText("$StatePath.next"', "Move-Retry 'D:\\a.exe' 'D:\\a.exe.old'", "Move-Retry 'D:\\a.exe.new' 'D:\\a.exe'", "Move-Retry 'D:\\b.dll' 'D:\\b.dll.old'", "Move-Retry 'D:\\b.dll.new' 'D:\\b.dll'", 'Put-State "$StatePath.next"', "} catch {"].map(at);
+		const order = ["Remove-Path 'D:\\b.dll.kitop-old'", "Move-Retry 'S:\\a.exe' 'D:\\a.exe.kitop-new'", "Move-Retry 'S:\\b.dll' 'D:\\b.dll.kitop-new'", 'WriteAllText("$StatePath.next"', "Move-Retry 'D:\\a.exe' 'D:\\a.exe.kitop-old'", "Move-Retry 'D:\\a.exe.kitop-new' 'D:\\a.exe'", "Move-Retry 'D:\\b.dll' 'D:\\b.dll.kitop-old'", "Move-Retry 'D:\\b.dll.kitop-new' 'D:\\b.dll'", 'Put-State "$StatePath.next"', "} catch {"].map(at);
 		expect(order).toEqual([...order].sort((a, b) => a - b));
 	});
 
@@ -587,7 +605,7 @@ describe("helper scripts", () => {
 		const script = renderShHelper({
 			...plan,
 			waitPid: 999999,
-			moves: [{ src: join(weird, "new"), dest: join(weird, "cur"), backup: join(weird, "cur.old"), existed: true, via: join(weird, "cur.new") }],
+			moves: [{ src: join(weird, "new"), dest: join(weird, "cur"), backup: join(weird, "cur.kitop-old"), existed: true, via: join(weird, "cur.kitop-new") }],
 			statePath: join(weird, "state.json"),
 			logPath: join(weird, "log"),
 			relaunch: null,
@@ -598,7 +616,7 @@ describe("helper scripts", () => {
 		const proc = Bun.spawn(["/bin/sh", scriptPath], { cwd: dir });
 		expect(await proc.exited).toBe(0);
 		expect(await read(join(weird, "cur"))).toBe("2");
-		expect(await read(join(weird, "cur.old"))).toBe("1");
+		expect(await read(join(weird, "cur.kitop-old"))).toBe("1");
 		expect(await exists(join(dir, "pwned"))).toBe(false);
 		expect(JSON.parse(await read(join(weird, "state.json")))).toEqual({ phase: "applied", note: "it's" });
 	});

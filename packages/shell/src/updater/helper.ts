@@ -2,7 +2,7 @@
  * The post-exit swap helper. A running executable cannot be replaced safely in
  * place on every OS, so apply() writes a tiny script, starts it detached, and
  * quits. The script waits for our PID to disappear, swaps files (keeping the
- * previous ones as `<name>.old`), writes the state file, and optionally
+ * previous ones as `<name>.kitop-old`), writes the state file, and optionally
  * relaunches. If anything fails it restores what it already moved.
  *
  * The machine can stop at any point, so what can fail or take time comes first,

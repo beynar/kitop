@@ -129,7 +129,7 @@ export interface Updater {
 	check(opts?: { signal?: AbortSignal }): Promise<UpdateInfo | null>;
 	download(info: UpdateInfo, opts?: DownloadOptions): Promise<Staged>;
 	apply(staged: Staged, opts?: ApplyOptions): Promise<ApplyHandle>;
-	/** Call after a healthy start of the new version: deletes `.old` copies, staging and state. */
+	/** Call after a healthy start of the new version: deletes the `.kitop-old` copies, staging and state. */
 	confirm(): Promise<void>;
 	/** Call early at startup. Returns true if it restored the previous version (then call restart()). */
 	rollbackIfNeeded(): Promise<boolean>;
@@ -300,7 +300,7 @@ export function createUpdater(options: UpdaterOptions): Updater {
 
 	function planMoves(staged: Staged, loc: InstallLocation): PlannedMove[] {
 		// Whatever the installed name: what the archive holds takes it.
-		const replace = (dest: string, entry: string): PlannedMove => ({ src: join(staged.payloadDir, entry), dest, backup: `${dest}.old`, existed: true, via: `${dest}.new` });
+		const replace = (dest: string, entry: string): PlannedMove => ({ src: join(staged.payloadDir, entry), dest, backup: `${dest}.kitop-old`, existed: true, via: `${dest}.kitop-new` });
 		if (loc.kind === "app-bundle") {
 			const apps = staged.entries.filter((e) => e.endsWith(".app"));
 			if (apps.length !== 1 || staged.entries.length !== 1) {
@@ -514,7 +514,7 @@ export function createUpdater(options: UpdaterOptions): Updater {
 	async function restoreBackups(moves: Move[]): Promise<boolean> {
 		for (const m of moves) if (m.existed && !(await exists(m.backup))) return false;
 		for (const m of [...moves].reverse()) {
-			const bad = `${m.dest}.bad`;
+			const bad = `${m.dest}.kitop-bad`;
 			await rmQuiet(bad);
 			// Rename rather than delete: works for a running exe on Windows too.
 			if (await exists(m.dest)) await rename(m.dest, bad);
@@ -526,15 +526,17 @@ export function createUpdater(options: UpdaterOptions): Updater {
 
 	async function cleanupLeftovers(moves: Move[], backups: boolean): Promise<void> {
 		for (const m of moves) {
-			await rmQuiet(`${m.dest}.bad`);
+			await rmQuiet(`${m.dest}.kitop-bad`);
 			if (m.via) await rmQuiet(m.via);
 			if (backups) await rmQuiet(m.backup);
 		}
 	}
 
 	async function rollbackIfNeeded(): Promise<boolean> {
-		const state = await readState(statePath);
+		let state = await readState(statePath);
 		if (!state) return false;
+		// The machine stopped once the new version was in place, right before the helper could say so: this is it.
+		if (state.phase === "applying" && state.to === currentVersion) state = { ...state, phase: "applied" };
 		if (state.phase === "applying") {
 			const age = Date.now() - Date.parse(state.updatedAt);
 			if (!(age > (waitTimeoutSec + 60) * 1000)) return false; // helper may still be running

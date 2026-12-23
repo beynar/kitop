@@ -37,6 +37,7 @@ function fake({ everyMs = 0, helperGoneMs = 60_000 } = {}) {
 					options.signal?.addEventListener("abort", () => reject(new UpdateError("aborted", "download aborted")));
 				}),
 			apply: async () => (count.apply++, {}) as never,
+			confirm: async () => void (failure = failure?.version === "1.0.0" ? null : failure),
 			failure: async () => failure,
 			dismissFailure: async () => void (failure = null),
 		},
@@ -203,6 +204,39 @@ describe("one install for the whole app", () => {
 		await f.installer.dismissFailure();
 		expect(f.events.at(-1)).toEqual({ failure: null });
 		expect((await f.installer.status()).failure).toBeNull();
+	});
+
+	test("the helper has just given up: asking again starts another install, instead of quitting for nothing", async () => {
+		const f = fake({ helperGoneMs: 40 });
+		const at = (ms: number): UpdateFailure => ({ version: "2.0.0", code: "quit_timeout", message: "timed out", date: new Date(Date.now() + ms).toISOString() });
+		f.fails(at(-60_000)); // an earlier install's: this helper still waits
+		const done = f.installer.install();
+		(await f.downloading()).finish();
+		await done;
+		await f.installer.install();
+		expect(f.count).toMatchObject({ download: 1, quit: 1 });
+		f.fails(at(0));
+		const again = f.installer.install();
+		await Bun.sleep(60); // the first one's own end doesn't end this one
+		expect(f.count).toMatchObject({ download: 2, quit: 1 });
+		expect(f.events.at(-1)).toMatchObject({ progress: null, failure: { code: "quit_timeout" } });
+		f.now().onStep!({ phase: "downloading", patch: false, total: ARCHIVE });
+		expect((await f.installer.status()).progress?.phase).toBe("downloading");
+		f.now().finish();
+		await again;
+		expect(f.count).toMatchObject({ apply: 2, quit: 1 });
+	});
+
+	test("a version that runs well for want of a previous one: the windows that show the failure are told", async () => {
+		const f = fake();
+		await f.installer.confirm();
+		expect(f.events).toEqual([]);
+		f.fails({ version: "2.0.0", code: "swap_failed", message: "", date: "2026-12-23T00:00:00.000Z" });
+		await f.installer.confirm();
+		expect(f.events).toEqual([]);
+		f.fails({ version: "1.0.0", code: "rollback_failed", message: "", date: "2026-12-23T00:00:00.000Z" });
+		await f.installer.confirm();
+		expect(f.events).toEqual([{ failure: null }]);
 	});
 });
 

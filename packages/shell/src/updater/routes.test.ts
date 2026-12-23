@@ -199,9 +199,9 @@ test("no update feed, or no updater at all (`vite dev`): unavailable, and a stat
 test("an answer that isn't the updater's is an error, not \"no update\" nor \"installed\"", async () => {
 	await openPage(makeInstaller());
 	const update = (await updater.check())!;
-	for (const body of ["<!doctype html><h1>Sign in</h1>", "", '{"version":"2.0', "OK"]) {
+	for (const body of ["<!doctype html><h1>Sign in</h1>", "", '{"version":"2.0', "OK", '{"message":"Sign in"}', "[]", '"OK"', "1"]) {
 		globalThis.fetch = (async () => new Response(body, { status: 200 })) as unknown as typeof fetch;
-		const error = { name: "NativeApiError", code: "internal", message: expect.stringMatching(/^update \w+: the answer isn't the updater's/) };
+		const error = { name: "NativeApiError", code: "internal", message: expect.stringMatching(/^update \w+: the answer \(.+\) isn't the updater's/) };
 		expect(await updater.check().then(() => "no update", (e) => e)).toMatchObject(error);
 		expect(await update.downloadAndInstall().then(() => "installed", (e) => e)).toMatchObject(error);
 		expect(await updater.status().catch((e) => e)).toMatchObject(error);

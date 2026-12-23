@@ -5,7 +5,7 @@ import type { InstallOptions, UpdateEvent, UpdatePhase, UpdateProgress, UpdateSt
 import type { UpdateInfo, Updater } from "./index.ts";
 
 export interface InstallerDeps {
-	updater: Pick<Updater, "check" | "download" | "apply" | "failure" | "dismissFailure">;
+	updater: Pick<Updater, "check" | "download" | "apply" | "confirm" | "failure" | "dismissFailure">;
 	/** To every page and to server code, on UPDATE_CHANNEL. */
 	publish(event: UpdateEvent): void;
 	/** Asks the app to quit again, when a quit guard refused the first time. */
@@ -24,6 +24,7 @@ interface Run {
 	progress: UpdateProgress | null;
 	/** The helper is started: what's left is for the app to quit. */
 	quitting: boolean;
+	since: number;
 	done: Promise<void>;
 }
 
@@ -86,10 +87,20 @@ export function createInstaller({ updater, publish, quit, helperGoneMs, everyMs 
 		// The app is on its way out, unless a quit guard said no. It can still quit in time; past that,
 		// the helper has given up and the update has failed, with the app still running.
 		self.quitting = true;
-		setTimeout(async () => {
-			run = null;
-			publish({ progress: null, failure: await updater.failure().catch(() => null) });
-		}, helperGoneMs).unref?.();
+		setTimeout(() => over(self), helperGoneMs).unref?.();
+	}
+
+	/** The app didn't quit in time. */
+	async function over(self: Run) {
+		if (run !== self) return;
+		run = null;
+		publish({ progress: null, failure: await updater.failure().catch(() => null) });
+	}
+
+	/** Whether the helper has given up already. A failure from before is another helper's. */
+	async function gaveUp({ since }: Run): Promise<boolean> {
+		const failure = await updater.failure().catch(() => null);
+		return !!failure && Date.parse(failure.date) >= since;
 	}
 
 	return {
@@ -100,10 +111,12 @@ export function createInstaller({ updater, publish, quit, helperGoneMs, everyMs 
 		/** One at a time: a second call joins the first. Resolves once the app has been asked to quit. */
 		async install({ onProgress, signal }: InstallOptions = {}): Promise<void> {
 			if (signal?.aborted) throw new UpdateError("aborted", "the install was canceled");
+			const last = run;
+			if (last?.quitting && (await gaveUp(last))) await over(last); // quitting now would install nothing
 			const joined = run;
 			let mine = joined;
 			if (!mine) {
-				mine = run = { stop: new AbortController(), listeners: new Set(), progress: null, quitting: false, done: Promise.resolve() };
+				mine = run = { stop: new AbortController(), listeners: new Set(), progress: null, quitting: false, since: Date.now(), done: Promise.resolve() };
 				mine.done = mine.done.then(() => go(mine!));
 			}
 			const abort = () => mine.stop.abort();
@@ -123,6 +136,13 @@ export function createInstaller({ updater, publish, quit, helperGoneMs, everyMs 
 		},
 		async status(): Promise<UpdateStatus> {
 			return { progress: run?.progress ?? null, failure: await updater.failure() };
+		},
+		/** This version runs well: what it settles is said to those who show a failure. */
+		async confirm(): Promise<void> {
+			const before = await updater.failure().catch(() => null);
+			await updater.confirm();
+			const after = await updater.failure().catch(() => null);
+			if (before && !after) publish({ failure: null });
 		},
 		async dismissFailure(): Promise<void> {
 			await updater.dismissFailure();

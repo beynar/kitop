@@ -1463,17 +1463,21 @@ interface InProcessUpdater {
 }
 const inProcess = () => (globalThis as Record<symbol, InProcessUpdater | undefined>)[Symbol.for('kitop.updater')];
 
-/** From a page: updater/routes.ts. */
-async function updateRoute<T>(op: string, body?: { call: string }): Promise<T> {
+/** From a page: updater/routes.ts. `ours`: whether an answer is one of the updater's. */
+async function updateRoute<T>(op: string, ours: (answer: any) => boolean, body?: { call: string }): Promise<T> {
 	if (typeof location === 'undefined') throw new NativeApiError('unavailable', 'the updater runs inside the kitop shell');
 	const res = await fetch(`/__desktop/update/${op}`, { method: 'POST', ...(body && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) });
 	const answer = await res.json().catch(() => undefined);
 	// `vite dev` has no updater: SvelteKit answers, with a 404 of its own.
 	if (!res.ok) throw new NativeApiError(answer?.code ?? (res.status === 404 ? 'unavailable' : 'internal'), answer?.message ?? `update ${op} failed`);
-	// null is an answer, "no update" or "done": a page of the app's, or nothing at all, isn't.
-	if (answer === undefined) throw new NativeApiError('internal', `update ${op}: the answer isn't the updater's, but ${res.headers.get('content-type') ?? 'something'} it can't read`);
+	// null is an answer, "no update" or "done". Something else that says 200 isn't: a page of the app's, a sign-in's.
+	if (answer === undefined || !ours(answer)) throw new NativeApiError('internal', `update ${op}: the answer (${res.headers.get('content-type') ?? 'no content type'}) isn't the updater's`);
 	return answer as T;
 }
+const isDone = (answer: unknown) => answer === null;
+const isPending = (answer: any) => answer === null || answer.pending === true;
+const isUpdate = (answer: any) => answer === null || typeof answer.version === 'string';
+const isStatus = (answer: any) => answer?.progress !== undefined && answer.failure !== undefined;
 
 async function installFromPage({ onProgress, signal }: InstallOptions): Promise<void> {
 	if (signal?.aborted) throw new NativeApiError('aborted', 'the install was canceled');
@@ -1484,17 +1488,17 @@ async function installFromPage({ onProgress, signal }: InstallOptions): Promise<
 		told = true;
 		onProgress(progress);
 	});
-	const cancel = () => void updateRoute('cancel', { call }).catch(() => {});
+	const cancel = () => void updateRoute('cancel', isDone, { call }).catch(() => {});
 	signal?.addEventListener('abort', cancel, { once: true });
 	try {
-		let answer = await updateRoute<{ pending: true; progress?: UpdateProgress } | null>('install', { call });
+		let answer = await updateRoute<{ pending: true; progress?: UpdateProgress } | null>('install', isPending, { call });
 		// It joined one under way, and nothing newer was broadcast meanwhile.
 		if (answer?.progress && !told) {
 			try {
 				onProgress?.(answer.progress);
 			} catch { /* as for a broadcast: a listener that throws doesn't stop the install */ }
 		}
-		while (answer?.pending) answer = await updateRoute('wait', { call });
+		while (answer?.pending) answer = await updateRoute('wait', isPending, { call });
 	} finally {
 		off?.();
 		signal?.removeEventListener('abort', cancel);
@@ -1504,13 +1508,13 @@ async function installFromPage({ onProgress, signal }: InstallOptions): Promise<
 export const updater = {
 	/** Query the signed feed. Resolves to null when already current. */
 	async check(_currentVersion?: string, _options?: UpdateEndpoints): Promise<AvailableUpdate | null> {
-		const info = await (inProcess()?.check() ?? updateRoute<UpdateInfoWire | null>('check'));
+		const info = await (inProcess()?.check() ?? updateRoute<UpdateInfoWire | null>('check', isUpdate));
 		return info && { ...info, downloadAndInstall: (options: InstallOptions = {}) => inProcess()?.install(options) ?? installFromPage(options) };
 	},
 	/** The install under way, and the last update that failed or was rolled back. Both null without an update feed. */
 	async status(): Promise<UpdateStatus> {
 		try {
-			return await (inProcess()?.status() ?? updateRoute<UpdateStatus>('status'));
+			return await (inProcess()?.status() ?? updateRoute<UpdateStatus>('status', isStatus));
 		} catch (error) {
 			if ((error as NativeApiError).code === 'unavailable') return { progress: null, failure: null };
 			throw error;
@@ -1518,7 +1522,7 @@ export const updater = {
 	},
 	/** The user knows about the failure: it isn't reported again. A rolled-back version is still not offered. */
 	async dismissFailure(): Promise<void> {
-		await (inProcess()?.dismissFailure() ?? updateRoute<null>('dismiss'));
+		await (inProcess()?.dismissFailure() ?? updateRoute<null>('dismiss', isDone));
 	},
 	/** Follow the install under way, wherever it was started. `null` when it ended without installing, with the reason: its `code` is `aborted` when it was canceled. */
 	onProgress: (cb: (progress: UpdateProgress | null, error: (Error & { code: string }) | null) => void) =>

@@ -420,13 +420,8 @@ export class RetainedTabs {
 		const tab = contextTab() ?? tabOf(element);
 		if (!tab) return;
 		return Object.fromEntries(
-			Object.entries(from).map(([name, fn]) => [
-				name,
-				(...args: unknown[]) => {
-					if (tab.gone) return name === 'is_current_location'; // so that it doesn't go there
-					return tab.router && name !== 'refreshAll' ? tab.router[name](...args) : fn(...args);
-				},
-			]),
+			// Gone: it's said to be there already, so that `enhance` doesn't go there.
+			Object.entries(from).map(([name, fn]) => [name, tab.calls(name, fn, { own: name !== 'refreshAll', none: name === 'is_current_location' })]),
 		);
 	}
 

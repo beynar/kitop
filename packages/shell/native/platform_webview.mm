@@ -707,9 +707,12 @@ void platform_webview_download_started(int nativeId, WKDownload *download) {
 }
 
 WKNavigationResponsePolicy platform_webview_response_policy(WKNavigationResponse *r) {
+  NSHTTPURLResponse *http = [r.response isKindOfClass:NSHTTPURLResponse.class] ? (NSHTTPURLResponse *)r.response : nil;
+  // No content: the page stays. WebKit shows an empty one instead on macOS 15.
+  if (http.statusCode == 204 || http.statusCode == 205) return WKNavigationResponsePolicyCancel;
   if (!r.canShowMIMEType) return WKNavigationResponsePolicyDownload;
-  if ([r.response isKindOfClass:NSHTTPURLResponse.class]) {
-    NSString *cd = [(NSHTTPURLResponse *)r.response valueForHTTPHeaderField:@"Content-Disposition"];
+  if (http) {
+    NSString *cd = [http valueForHTTPHeaderField:@"Content-Disposition"];
     if ([[cd stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].lowercaseString hasPrefix:@"attachment"])
       return WKNavigationResponsePolicyDownload;
   }
