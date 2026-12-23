@@ -415,10 +415,19 @@ export class RetainedTabs {
 		return active?.router ? active : this.focused;
 	}
 
+	/** What `enhance` does with an answer, for the tab of its form: nothing if it comes once that tab is gone. */
 	form(element: Element, from: Record<string, Fn>): Record<string, Fn> | undefined {
 		const tab = contextTab() ?? tabOf(element);
 		if (!tab) return;
-		return Object.fromEntries(Object.entries(from).map(([name, fn]) => [name, (...args: unknown[]) => (tab.router && name !== 'refreshAll' ? tab.router[name](...args) : fn(...args))]));
+		return Object.fromEntries(
+			Object.entries(from).map(([name, fn]) => [
+				name,
+				(...args: unknown[]) => {
+					if (tab.gone) return name === 'is_current_location'; // so that it doesn't go there
+					return tab.router && name !== 'refreshAll' ? tab.router[name](...args) : fn(...args);
+				},
+			]),
+		);
 	}
 
 	/** A click, a submit, the pointer over a link: for the router of the tab it's in, else of the tab in focus. */

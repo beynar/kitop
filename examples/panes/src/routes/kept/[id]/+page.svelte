@@ -1,7 +1,7 @@
 <!-- A page with a lot to lose, for `retain` (tests/retain.test.ts): what's typed, scrolled, opened, counted. -->
 <script lang="ts">
 	import { getContext, onDestroy, onMount } from 'svelte';
-	import { enhance } from '$app/forms';
+	import { applyAction, enhance } from '$app/forms';
 	import { afterNavigate, beforeNavigate, goto, onNavigate, pushState } from '$app/navigation';
 	import { page, page as again } from '$app/state';
 	import { useTab } from 'kitop/tabs';
@@ -54,7 +54,8 @@
 	<button class="note" onclick={() => pushState('', { note: 'noted' })}>Note</button>
 	<button class="open" onclick={() => dialog.showModal()}>Dialog</button>
 	<dialog bind:this={dialog} onclose={() => closed++}><button autofocus>In the dialog</button></dialog>
-	<form method="POST" use:enhance><input name="text" value="from {params.id}" /><button class="send">Send</button></form>
+	<form class="sent" method="POST" use:enhance><input name="text" value="from {params.id}" /><button class="send">Send</button></form>
+	<form class="own" method="POST" use:enhance={() => ({ result }) => applyAction(result)}><button>Send</button></form>
 	<div class="fixed">fixed</div>
 	<div class="tall"></div>
 	<!-- Inside: Svelte removes a page from its first root element to its last, which have to stay in place. -->

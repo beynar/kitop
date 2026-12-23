@@ -14,7 +14,7 @@
 	import Skeleton from '../navigation/Skeleton.svelte';
 	import { viewSkeletons, type Embedded } from '../navigation/pending.svelte.ts';
 	import { pointerDrag } from './pointer-drag.ts';
-	import { containerRules, crosses, widthsSeen } from './pane-queries.ts';
+	import { crosses, watchWidths } from './pane-queries.ts';
 	import { callPlatform } from '../platform/bus';
 	import { webview as webviewStore } from '../platform/stores.svelte';
 	import TabBar from './TabBar.svelte';
@@ -255,24 +255,31 @@
 		const box = placeOf(t);
 		return box ? `left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px` : '';
 	}
-	/** While a boundary is dragged, by tab: the width its container has, and those its page sees change (null: all). */
-	let held: Map<string, { width: number; seen: number[] | null }> | null = null;
+	/** While a boundary is dragged: the width each tab's container has, and what in its page sees it change. */
+	let held: { widths: Map<string, number>; watch: ReturnType<typeof watchWidths> } | null = null;
+	/** A page or its styles changed during the drag. */
+	let looked = $state(0);
 	function hold() {
-		held = new Map();
-		const rules = containerRules([...document.styleSheets, ...(document.adoptedStyleSheets ?? [])]);
+		const widths = new Map<string, number>();
+		const containers = new Map<string, Element>();
 		for (const t of tabs.retained?.pages ?? []) {
 			const width = t.shown && last.get(t.id)?.width;
 			const container = document.getElementById(`${tabs.id}-panel-${t.id}`)?.closest('[data-sd-pane-container]');
-			if (width && container) held.set(t.id, { width, seen: widthsSeen(container, rules) });
+			if (width && container) widths.set(t.id, width), containers.set(t.id, container);
 		}
+		held = { widths, watch: watchWidths(containers, () => looked++) };
 	}
 	/** Its container: as wide as its page, or as it was when nothing in the page would see it. */
 	function containerOf(t: RetainedTab | ServerTab): string {
 		const width = placeOf(t)?.width;
 		if (width === undefined) return '';
-		const was = resizing === null ? undefined : held?.get(t.id);
-		if (was && (!was.seen || crosses(was.width, width, was.seen))) was.width = width;
-		return `width:${was?.width ?? width}px`;
+		void looked;
+		const was = resizing === null ? undefined : held?.widths.get(t.id);
+		if (was === undefined) return `width:${width}px`;
+		const seen = held!.watch.seen(t.id);
+		const next = !seen || crosses(was, width, seen) ? width : was;
+		held!.widths.set(t.id, next);
+		return `width:${next}px`;
 	}
 	/** Something of a pane's page pressed or reached with the keyboard: it's the pane in focus, before the page hears of it. */
 	const entered = (id: string) => {
@@ -314,6 +321,7 @@
 			frame = 0;
 			start = null;
 			resizing = null;
+			held?.watch.stop();
 			held = null;
 			document.documentElement.removeAttribute('data-sd-pane-resizing');
 		};
@@ -322,6 +330,7 @@
 				const row = p.split.direction === 'row';
 				const a = p.split.sizes[p.index]!;
 				start = { a, origin: a, length: lengthOf(p.split), flip: row && getComputedStyle(node).direction === 'rtl' ? -1 : 1, delta: 0 };
+				delta = 0;
 				resizing = boundary(p.split, p.index);
 				document.documentElement.setAttribute('data-sd-pane-resizing', p.split.direction);
 			},
@@ -329,9 +338,13 @@
 				delta = p.split.direction === 'row' ? deltaX : deltaY;
 				frame ||= requestAnimationFrame(follow);
 			},
-			onEnd() {
-				// Let go before the last move was drawn.
-				if (frame) follow();
+			onEnd({ deltaX, deltaY }) {
+				// Where it's let go: a move can still wait to be drawn, and the release can be further than the last one.
+				const end = p.split.direction === 'row' ? deltaX : deltaY;
+				if (frame || end !== delta) {
+					delta = end;
+					follow();
+				}
 				stop();
 				// The press took the keyboard to the window's page: back to the pane in focus.
 				tabs.focus(panes.focusedId);

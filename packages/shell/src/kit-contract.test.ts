@@ -11,7 +11,10 @@ import { createBuilder } from "vite";
 import kit from "@sveltejs/kit/package.json";
 import { flatPlugins, kitOptions, kitOptionsProblem, routesOverlay } from "./routes-overlay.js";
 import { desktop } from "./plugin.js";
-import { ROUTER_QUERY, bindImports, kitRuntime, retainedTabs, retainProblem, tabRouter } from "./tabs/retained/kit.ts";
+import { ROUTER_QUERY, bindImports, kitRuntime, retainedTabs, retainProblem, tabForms, tabRouter } from "./tabs/retained/kit.ts";
+import { RetainedTabs } from "./tabs/retained/group.svelte.ts";
+import { claim } from "./tabs/retained/leaks.ts";
+import { RetainedTab, type Router } from "./tabs/retained/tab.svelte.ts";
 
 // In the package, so that the project's files find svelte and SvelteKit in its node_modules.
 const shellRoot = join(import.meta.dir, "..");
@@ -204,6 +207,97 @@ test("retain: a component's imports of page, navigating and goto are its tab's, 
   expect(plugin.configEnvironment("ssr", {})).toBeUndefined();
   expect(bindImports("<script>\n\timport { other } from './other';\n</script>", "/app/src/Other.svelte")).toBeUndefined();
   expect(bindImports("<!-- <script>import { page } from '$app/state';</script> --><p>No script</p>", "/app/src/Comment.svelte")).toBeUndefined();
+});
+
+// `enhance` as SvelteKit wrote it, edited by kitop, on a form of a tab: what it asks of its tab's router and of the window's.
+test("retain: a form's answer is for its own tab, and for no other once that tab is closed or its page let go", async () => {
+  const source = readFileSync(join(kitRuntime(shellRoot)!, "app/forms/client.js"), "utf8");
+  const action = "export function enhance(form_element, submit = noop) {";
+  // Before SvelteKit 3.7, `enhance` is an action only: 3.7's shape is tested too, from the same source.
+  const attachment = `export function enhance(form_or_submit, submit) {
+	if (typeof form_or_submit === 'object') return enhance_form(form_or_submit, submit);
+	return (form) => enhance_form(form, form_or_submit).destroy;
+}
+function enhance_form(form_element, submit = noop) {`;
+  const sources = source.includes(action) ? [source, source.replace(action, attachment)] : [source];
+
+  class Form extends EventTarget {
+    method = "post";
+    action = "http://localhost/kept/a";
+    enctype = "application/x-www-form-urlencoded";
+    parentNode = null;
+    cloneNode() { return this; }
+    reset() {}
+  }
+  let answer = {};
+  const globals: Record<string, unknown> = {
+    Node: Form, ShadowRoot: class {}, HTMLElement: Form, HTMLFormElement: Form,
+    FormData: class extends Map { constructor() { super(); } },
+    location: new URL("http://localhost/kept/b"),
+    fetch: async () => new Response(JSON.stringify(answer)),
+  };
+  const before = Object.fromEntries(Object.keys(globals).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  let calls: string[] = [];
+  const asked = (whose: string) => Object.fromEntries(["applyAction", "apply_action_navigation", "is_current_location", "refreshAll", "persist_state", "stop"].map((name) => [name, (to: any) => {
+    if (!["is_current_location", "persist_state", "stop"].includes(name)) calls.push(`${whose} ${name} ${to?.type ?? to ?? ""}`.trim());
+    return false;
+  }]));
+  const kit = { Props: class { constructor(props: object) { Object.assign(this, props); } }, RenderNode: class {}, props: { tree: {} } };
+  const group = { kit, ready: true, create: () => asked("tab") as unknown as Router };
+  (globalThis as any).__desktopTabs = { form: RetainedTabs.prototype.form };
+  try {
+    for (const code of sources) {
+      const edited = tabForms(code, "client.js").code
+        .replace(/^import \* as (\w+) from .*$/gm, "const $1 = {};")
+        .replace(/^import (\{[^}]*\}) from .*$/gm, "const $1 = kit;")
+        .replace(/^export \{.*$/gm, "")
+        .replace(/^export /gm, "");
+      const { enhance } = new Function("kit", `${edited}\nreturn { enhance };`)({
+        ...asked("window"), DEV: false, noop() {}, notify_version() {}, deserialize: JSON.parse, resolve_url: (url: string) => new URL(url, location.href), handle_error: (error: unknown) => error,
+      });
+      /** The form sent, the answer coming once `then` was done to its tab. */
+      const send = async (on: (form: Form, submit: unknown) => unknown, result: object, then: (tab: RetainedTab) => void) => {
+        const form = new Form();
+        const tab = new RetainedTab(group as unknown as RetainedTabs, "a", new URL(form.action));
+        tab.ready = true;
+        tab.connect();
+        claim(form as unknown as Element, tab);
+        const { promise, resolve } = Promise.withResolvers<void>();
+        on(form, () => async ({ update }: { update(): Promise<void> }) => {
+          then(tab);
+          await update();
+          resolve();
+        });
+        calls = [];
+        answer = result;
+        form.dispatchEvent(new Event("submit"));
+        await promise;
+        return calls;
+      };
+      const ways: ((form: Form, submit: any) => unknown)[] = [(form, submit) => enhance(form, submit)];
+      if (code.includes("function enhance_form(")) ways.push((form, submit) => enhance(submit)(form));
+      for (const on of ways) {
+        const answers = [
+          [{ type: "redirect", status: 303, location: "/kept/c" }, ["tab applyAction redirect"]],
+          [{ type: "success", status: 200 }, ["window refreshAll", "tab applyAction success"]],
+          [{ type: "failure", status: 400, location: "/kept/c" }, ["tab apply_action_navigation http://localhost/kept/c"]],
+          [{ type: "error", error: {} }, ["tab applyAction error"]],
+        ] as const;
+        for (const [result, wanted] of answers) {
+          expect(await send(on, result, () => {})).toEqual([...wanted]);
+          expect(await send(on, result, (tab) => tab.close())).toEqual([]);
+          expect(await send(on, result, (tab) => tab.unload())).toEqual([]);
+        }
+      }
+    }
+  } finally {
+    delete (globalThis as any).__desktopTabs;
+    for (const [name, value] of Object.entries(before)) {
+      if (value) Object.defineProperty(globalThis, name, value);
+      else delete (globalThis as any)[name];
+    }
+  }
 });
 
 // Links: Windows makes them only in Developer Mode.

@@ -348,6 +348,11 @@ export class RetainedTab {
 		this.#fresh();
 	}
 
+	/** Closed, or its page let go (`max`): what that page still asks for is for no other. Before the routers, the window's is its. */
+	get gone(): boolean {
+		return this.closed || (this.group.ready && !this.router);
+	}
+
 	close(): void {
 		this.closed = true;
 		this.router?.stop();

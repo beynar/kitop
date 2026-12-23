@@ -177,7 +177,7 @@ The three work together: a `keepAlive` route and another site keep a web view of
 
 Several pages are in the window at once, so `page` can't be the window's for all of them. In a `.svelte` file, `page` and `navigating` from `$app/state` are those of the tab the component is in, whatever the import is called, and also in a component from `node_modules`. In your layout, they are those of the tab in focus. You have nothing to change.
 
-`goto()`, `pushState()`, `replaceState()` and `applyAction()` imported in a `.svelte` file act on that component's tab, also after an `await` and whichever tab is in front by then. Once the tab is closed, they do nothing. `beforeNavigate`, `onNavigate` and `afterNavigate` hear their own tab only. In the layout, they hear the tab in focus, and `afterNavigate` runs when another tab comes in front.
+`goto()`, `pushState()`, `replaceState()` and `applyAction()` imported in a `.svelte` file act on that component's tab, also after an `await` and whichever tab is in front by then. The answer to a form sent with `enhance` goes to the form's tab in the same way. Once the tab is closed, or its page destroyed beyond `max`, all of this does nothing: the action has run, and no other tab moves or refreshes. `beforeNavigate`, `onNavigate` and `afterNavigate` hear their own tab only. In the layout, they hear the tab in focus, and `afterNavigate` runs when another tab comes in front.
 
 In a `.ts` or `.svelte.ts` module, nothing says which component is asking after an `await` or in a timer. There, the tab is the one of the component being set up or updated, or of the event being handled, else the tab in focus. To be sure, ask first and keep the answer:
 

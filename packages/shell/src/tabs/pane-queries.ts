@@ -1,7 +1,8 @@
 // What in a page looks at the width of its pane: `@container` rules and `cqw` units. WebKit computes the
 // style of everything in a size container again each time its width changes, by a pixel and whether
 // anything looks at it or not. So while the line between two panes is dragged, a page's container keeps
-// its width until something in the page would see the difference.
+// its width until something in the page would see the difference. The page goes on living meanwhile, so
+// it's looked at again when it changes, and where it can't be known every width counts.
 
 /** The name of the size container each page is in. */
 export const PANE_CONTAINER = 'kitop-pane';
@@ -18,6 +19,8 @@ export interface ContainerRule {
 
 /** The parts of the CSSOM read here. */
 interface Rule {
+	/** Not read: the one property every CSSRule has, so that TypeScript takes one for this. */
+	cssText?: string;
 	selectorText?: string;
 	style?: { cssText: string };
 	cssRules?: ArrayLike<Rule>;
@@ -30,6 +33,10 @@ interface Rule {
 interface Sheet {
 	disabled?: boolean;
 	cssRules: ArrayLike<Rule>;
+}
+interface Tree {
+	styleSheets: ArrayLike<Sheet>;
+	adoptedStyleSheets?: ArrayLike<Sheet>;
 }
 
 const UNITS = /\dcq(?:w|i|min|max)\b/i;
@@ -90,9 +97,32 @@ export function containerRules(sheets: Iterable<Sheet>): ContainerRule[] | null 
 	return found;
 }
 
-/** The widths (px) of `container` at which something in it changes. Null: at every one. */
-export function widthsSeen(container: Element, rules: ContainerRule[] | null): number[] | null {
-	if (!rules || container.querySelector('[style*="cqw" i], [style*="cqi" i], [style*="cqm" i]')) return null;
+const UNITS_INLINE = '[style*="cqw" i], [style*="cqi" i], [style*="cqm" i]';
+/** Whether it can be for a page's container: the nearest one, or by its name. */
+const forPane = (rule: ContainerRule) => !rule.name || rule.name === PANE_CONTAINER;
+
+/** The stylesheets of these documents and shadow roots, each once: components share theirs. */
+export const sheetsOf = (trees: Iterable<Tree>): Set<Sheet> => new Set([...trees].flatMap((tree) => [...Array.from(tree.styleSheets), ...Array.from(tree.adoptedStyleSheets ?? [])]));
+
+/** The shadow roots in `node`, whose styles the document's don't include. Null when one may be closed. */
+export function shadowRoots(node: ParentNode): ShadowRoot[] | null {
+	const roots: ShadowRoot[] = [];
+	for (const el of node.querySelectorAll('*')) {
+		if (el.shadowRoot) {
+			const inner = shadowRoots(el.shadowRoot);
+			if (!inner) return null;
+			roots.push(el.shadowRoot, ...inner);
+		} else if (el.localName.includes('-')) return null; // a custom element that doesn't show its own
+	}
+	return roots;
+}
+
+/** The widths (px) of `container` at which something in it can change. Null: at every one. `roots`: its shadow roots. */
+export function widthsSeen(container: Element, roots: ShadowRoot[] | null = shadowRoots(container), read: typeof containerRules = containerRules): number[] | null {
+	const rules = read(sheetsOf([document]));
+	const inside = roots && read(sheetsOf(roots));
+	if (!rules || !inside || inside.some((rule) => forPane(rule) && !rule.lengths)) return null;
+	if ([container, ...roots].some((tree) => tree.querySelector(UNITS_INLINE))) return null;
 	const known = new Map<Element, boolean>();
 	/** Whether `container` is the size container its parent is in. */
 	const inIt = (el: Element): boolean => {
@@ -103,7 +133,6 @@ export function widthsSeen(container: Element, rules: ContainerRule[] | null): n
 		return answer;
 	};
 	const applies = (rule: ContainerRule) => {
-		if (rule.name && rule.name !== PANE_CONTAINER) return false;
 		if (rule.selector === '*') return true;
 		try {
 			// A pseudo-element isn't found: its element is.
@@ -116,12 +145,79 @@ export function widthsSeen(container: Element, rules: ContainerRule[] | null): n
 	const size = (el: Element) => parseFloat(getComputedStyle(el).fontSize);
 	const px: Record<string, number> = { px: 1, rem: size(document.documentElement), em: size(container) };
 	const widths = new Set<number>();
-	for (const rule of rules) {
-		if (rule.lengths?.every((l) => widths.has(l.value * px[l.unit]!)) || !applies(rule)) continue;
-		if (!rule.lengths) return null;
-		for (const l of rule.lengths) widths.add(l.value * px[l.unit]!);
+	for (const rule of [...rules, ...inside]) {
+		if (!forPane(rule)) continue;
+		// Whether it's for something in the page or not: a class set during the drag is all it takes, and a
+		// few widths more cost little.
+		if (rule.lengths) for (const l of rule.lengths) widths.add(l.value * px[l.unit]!);
+		else if (applies(rule)) return null;
 	}
 	return [...widths];
+}
+
+/**
+ * The widths each page sees, while a line is dragged. They're looked for again at the next frame when
+ * something that counts has changed, and `changed` is called. A page seen at every width once stays so.
+ */
+export function watchWidths(containers: Map<string, Element>, changed: () => void): { seen: (id: string) => number[] | null; stop: () => void } {
+	const seen = new Map<string, number[] | null>();
+	let trees: Tree[] = [];
+	let frame = 0;
+	let dirty = false;
+	// Reading every stylesheet takes longer than a frame has: each is read again only once it's turned on
+	// or off, or has a rule more or less.
+	const known = new Map<Sheet, { state: unknown[]; rules: ContainerRule[] | null }>();
+	const read: typeof containerRules = (sheets) => {
+		const all: ContainerRule[] = [];
+		for (const sheet of sheets) {
+			let list: ArrayLike<Rule> | undefined;
+			try {
+				list = sheet.cssRules;
+			} catch { /* another site's */ }
+			const state = [sheet.disabled, list?.length, list?.[list.length - 1]];
+			let last = known.get(sheet);
+			if (!last || state.some((part, i) => part !== last!.state[i])) {
+				known.set(sheet, (last = { state, rules: containerRules([sheet]) }));
+				dirty = true;
+			}
+			if (!last.rules) return null;
+			all.push(...last.rules);
+		}
+		return all;
+	};
+	const observer = new MutationObserver((records) => {
+		// A page sets sizes and positions of its own as it's resized: only new elements and `cqw` count.
+		dirty ||= records.some(({ type, target, addedNodes }) => (type === 'childList' ? [...addedNodes].some((node) => node.nodeType === 1) : UNITS.test((target as Element).getAttribute('style') ?? '')));
+	});
+	const look = () => {
+		trees = [document];
+		for (const [id, container] of containers) {
+			if (seen.get(id) === null) continue;
+			const roots = shadowRoots(container);
+			for (const tree of [container, ...(roots ?? [])]) observer.observe(tree, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] });
+			trees.push(...(roots ?? []));
+			seen.set(id, widthsSeen(container, roots, read));
+		}
+		dirty = false;
+	};
+	const again = () => {
+		if (![...seen.values()].some(Boolean)) return; // each at every width: nothing left to look for
+		frame = requestAnimationFrame(again);
+		const rules = read(sheetsOf(trees));
+		// The second: a rule for every width, for nothing yet. A class or `:hover` is all it takes.
+		if (!dirty && !rules?.some((rule) => forPane(rule) && !rule.lengths)) return;
+		look();
+		changed();
+	};
+	look();
+	again();
+	return {
+		seen: (id) => seen.get(id) ?? null,
+		stop() {
+			cancelAnimationFrame(frame);
+			observer.disconnect();
+		},
+	};
 }
 
 /** Whether something seen at these widths changes from one width to another. */

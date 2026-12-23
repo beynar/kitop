@@ -12,4 +12,11 @@ export const load = async ({ params, url, depends }) => {
 	return { id: params.id, loads: loads[params.id]! };
 };
 
-export const actions = { default: async ({ request, params }) => ({ sent: String((await request.formData()).get('text')), to: params.id }) };
+export const actions = {
+	default: async ({ request, params }) => {
+		const form = await request.formData();
+		await Bun.sleep(Math.min(Number(form.get('wait')), 5000));
+		if (form.get('to')) redirect(303, String(form.get('to')));
+		return { sent: String(form.get('text')), to: params.id };
+	},
+};

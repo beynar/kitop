@@ -201,6 +201,35 @@ describe('a tab and back', () => {
 		await until(async () => (await text(back, 'h1')) === 'b', 'reopened');
 	});
 
+	test("a form's answer that comes once its tab is closed moves no other tab", async () => {
+		const b = await open('/kept/b');
+		const answers = () => app.eval<number>(`performance.getEntriesByType('resource').filter((e) => e.initiatorType === 'fetch' && new URL(e.name).pathname === '/kept/a').length`);
+		// What enhance does by itself, then with a callback of the page's.
+		for (const form of ['.sent', '.own']) {
+			for (const to of ['/kept/c', '']) {
+				const a = await open('/kept/a');
+				await inTab(a, `(el.querySelector('${form}').insertAdjacentHTML('beforeend', '<input type="hidden" name="wait" value="400"><input type="hidden" name="to" value="${to}">'), true)`);
+				const [before, loads] = [await answers(), await text(b, '.loads')];
+				await click(a, `${form} button`);
+				await Bun.sleep(50);
+				await app.eval(`(window.__tabs.close('${a}'), true)`);
+				await until(async () => (await shown()).join() === b, 'the other tab');
+				await until(async () => (await answers()) > before, 'the answer');
+				await Bun.sleep(300);
+				expect([form, to, await at(), (await state(b))![0], (await state(b))![5], await text(b, '.loads')]).toEqual([form, to, '/kept/b', '/kept/b', '-', loads]);
+			}
+		}
+		// Still open, but not in front: it moves, alone.
+		const a = await open('/kept/a');
+		await inTab(a, `(el.querySelector('.sent').insertAdjacentHTML('beforeend', '<input type="hidden" name="wait" value="400"><input type="hidden" name="to" value="/kept/c">'), true)`);
+		await click(a, '.sent button');
+		await activate(b);
+		await until(() => app.eval<boolean>(`window.__tabs.get('${a}').path === '/kept/c'`), 'moved behind');
+		expect([await at(), (await state(b))![0]]).toEqual(['/kept/b', '/kept/b']);
+		await activate(a);
+		await until(async () => (await text(a, 'h1')) === 'c' && (await at()) === '/kept/c', 'its page');
+	});
+
 	test('another account: every page kept for the one before is destroyed', async () => {
 		await open('/kept/a');
 		await open('/kept/b');
@@ -376,9 +405,19 @@ describe('panes', () => {
 			// Canceled before the frame: where it was.
 			at('pointermove', -140), dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 			await frame();
-			return { drawn, released, again, canceled: moved() };
+			const canceled = moved();
+			// Let go further than the last move, which was drawn: there.
+			at('pointerdown', -90), at('pointermove', -60);
+			await frame();
+			at('pointerup', -30, 0);
+			await effects();
+			const further = { moved: moved(), off: off() };
+			// Pressed and let go in place: nothing of the drag before.
+			at('pointerdown', -30), at('pointerup', -30, 0);
+			await frame();
+			return { drawn, released, again, canceled, further, pressed: moved() };
 		`);
-		expect(r).toEqual({ drawn: { before: 0, sizes: 1, moved: -50, off: 0 }, released: { moved: -90, off: 0 }, again: -90, canceled: -90 });
+		expect(r).toEqual({ drawn: { before: 0, sizes: 1, moved: -50, off: 0 }, released: { moved: -90, off: 0 }, again: -90, canceled: -90, further: { moved: -30, off: 0 }, pressed: -30 });
 		expect(await inTab(a, `[el.scrollTop, el.querySelector('.box').scrollTop, el.querySelector('.text').value, document.activeElement === el.querySelector('.text')]`)).toEqual([300, 111, 'typed', true]);
 	});
 
@@ -415,6 +454,44 @@ describe('panes', () => {
 			expect(r.end).toEqual([0, 0]);
 		}
 		await app.eval(`(document.documentElement.dir = '', true)`);
+	});
+
+	test('the line dragged: what comes to see its width meanwhile, in a page, sees the one it has', async () => {
+		const [a, b] = await two();
+		// `add` puts it in the page; `fits` says whether it sees the page's width, `wide`, or an earlier one.
+		const wide = `(el) => Math.abs(el.getBoundingClientRect().width - wide()) < 1`;
+		const ways: Record<string, string> = {
+			element: `const el = page.appendChild(Object.assign(document.createElement('div'), { style: 'width: 100cqw; height: 1px' })); return { fits: () => (${wide})(el), undo: () => el.remove() };`,
+			style: `const el = page.querySelector('.count'); el.style.width = '100cqw'; return { fits: () => (${wide})(el), undo: () => el.removeAttribute('style') };`,
+			// The stylesheet is there from the start, for nothing yet.
+			class: `const el = page.querySelector('.count'); el.classList.add('all-of-it'); return { fits: () => (${wide})(el), undo: () => el.classList.remove('all-of-it') };`,
+			// Between the width at the press and the one now.
+			rule: `const n = sheet.sheet.insertRule('@container kitop-pane (max-width: ' + (wide() + 10) + 'px) { .count { outline: 3px solid red } }', sheet.sheet.cssRules.length); return { fits: () => getComputedStyle(page.querySelector('.count')).outlineWidth === '3px', undo: () => sheet.sheet.deleteRule(n) };`,
+			shadow: `const host = document.createElement('div'); const root = host.attachShadow({ mode: 'open' }); root.innerHTML = '<style>p { width: 100cqw; margin: 0 }</style><p></p>'; page.append(host); return { fits: () => (${wide})(root.querySelector('p')), undo: () => host.remove() };`,
+		};
+		for (const [way, add] of Object.entries(ways)) {
+			const r = await line<{ held: boolean; fits: boolean[]; other: number }>(`
+				const page = document.getElementById('app-panel-${a}'), other = document.getElementById('app-panel-${b}');
+				const sheet = document.head.appendChild(document.createElement('style'));
+				sheet.textContent = '.all-of-it { width: 100cqw }';
+				const wide = () => page.getBoundingClientRect().width;
+				const containerOf = (el) => { while (!getComputedStyle(el).containerName.includes('kitop-pane')) el = el.parentElement; return el; };
+				const mine = containerOf(page), its = containerOf(other), start = mine.getBoundingClientRect().width, others = new Set();
+				at('pointerdown', 0), at('pointermove', -40);
+				await frame();
+				const held = mine.getBoundingClientRect().width === start && wide() < start;
+				const { fits, undo } = (() => { ${add} })();
+				await frame();
+				const seen = [fits()];
+				for (const dx of [-50, -60]) at('pointermove', dx), await frame(), seen.push(fits()), others.add(its.getBoundingClientRect().width);
+				at('pointermove', 0), at('pointerup', 0, 0);
+				await effects();
+				undo(), sheet.remove();
+				return { held, fits: seen, other: others.size };
+			`);
+			// Before, nothing in the page saw it: its container waited, and the other page's goes on waiting.
+			expect({ way, ...r }).toEqual({ way, held: true, fits: [true, true, true], other: 1 });
+		}
 	});
 
 	test('one route in two panes: each its url, params, data and form, also once one has navigated', async () => {
