@@ -65,7 +65,7 @@ bun add -d @sveltejs/adapter-bun@1.0.0-next.2
 
 Changing one of these is a breaking change, and the changelog says so.
 
-kitop also relies on something of SvelteKit that isn't public: the options its plugin shows the plugins next to it (`api.options` on `vite-plugin-sveltekit-setup`). kitop reads routes, hooks and the adapter there and changes them, for a desktop target and for `.desktop` files. A SvelteKit release could change that without a major version. If it does, `vite dev` and `vite build` stop with an error that names the SvelteKit version, on the website side as well as the desktop's, and `kitop doctor` checks it against your project's own `sveltekit()`. CI checks it against the newest SvelteKit 3 on every push.
+kitop also relies on something of SvelteKit that isn't public: the options its plugin shows the plugins next to it (`api.options` on `vite-plugin-sveltekit-setup`). kitop reads routes, hooks and the adapter there and changes them, for a desktop target and for `.desktop` files. A SvelteKit release could change that without a major version. If it does, `vite dev` and `vite build` stop with an error that names the SvelteKit version, on the website side as well as the desktop's, and `kitop doctor` checks it against your project's own `sveltekit()`. CI checks it against the newest SvelteKit 3 every night.
 
 [`<WindowTabs retain>`](/ui/tabs#keep-the-pages) goes further: it edits SvelteKit's client while your app builds. If it doesn't recognize the SvelteKit installed, the build goes on with `retain` off and says so. The same check in CI covers it.
 

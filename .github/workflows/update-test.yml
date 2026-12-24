@@ -2,14 +2,16 @@
 # 0.2.0 and a 0.3.0 that crashes, published with the commands of the release workflow in the docs, an
 # installed 0.1.0 updating itself, and coming back from the one that crashes. On macOS, one opened from
 # its .dmg too, which moves to Applications first. No certificates and no bucket: signing and uploading aren't tested here. Linux has
-# its own, in packages/shell/test/docker/update.sh. It takes a while, so it runs when it's asked for
-# or when what it tests changes.
+# its own, in packages/shell/test/docker/update.sh. It takes a while, so it runs at night,
+# when it's asked for, or on ci-try when what it tests changes.
 name: update-test
 
 on:
+  schedule:
+    - cron: '17 2 * * *' # UTC, every night on main
   workflow_dispatch:
   push:
-    branches: [main, ci-try]
+    branches: [ci-try]
     paths:
       - .github/workflows/update-test.yml
       - packages/shell/test/update-real/**
@@ -35,7 +37,7 @@ env:
 
 jobs:
   macos:
-    runs-on: ${{ github.ref == 'refs/heads/ci-try' && 'macos-15-intel' || 'macos-15' }}
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4

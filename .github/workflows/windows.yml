@@ -6,8 +6,10 @@
 name: windows
 
 on:
+  schedule:
+    - cron: '17 2 * * *' # UTC, every night on main
   push:
-    branches: [main, ci-try]
+    branches: [ci-try]
   pull_request:
   workflow_dispatch:
 
