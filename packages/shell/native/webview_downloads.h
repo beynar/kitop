@@ -57,15 +57,19 @@ static BOOL download_active(SDDownload *d) {
 }
 static NSString *download_file(SDDownload *d) { return d.partial ?: d.path; }
 // The same for "Report.pdf" and "report.pdf", which are one file on most disks.
+static NSString *folded(NSString *name) { return [name.decomposedStringWithCanonicalMapping stringByFoldingWithOptions:NSCaseInsensitiveSearch locale:nil]; }
 static NSString *download_path_key(NSString *path) {
   NSString *full = [NSURL fileURLWithPath:path].path.stringByStandardizingPath;
   full = [full.stringByDeletingLastPathComponent.stringByResolvingSymlinksInPath stringByAppendingPathComponent:full.lastPathComponent];
-  return [full.decomposedStringWithCanonicalMapping stringByFoldingWithOptions:NSCaseInsensitiveSearch locale:nil];
+  return folded(full);
 }
-static BOOL download_path_busy(NSString *path, SDDownload *except) {
-  NSString *key = download_path_key(path);
+// Whether another transfer is going there. `later` counts those that would replace what they find once they resume.
+static BOOL download_path_busy(NSString *path, SDDownload *except, BOOL later) {
+  NSString *key = download_path_key(path), *name = folded(path.lastPathComponent);
   for (SDDownload *other in g_downloads.allValues)
-    if (other != except && other.path && download_active(other) && [download_path_key(other.path) isEqual:key]) return YES;
+    if (other != except && other.path && (download_active(other) || (later && other.replaces && download_can_resume(other))) &&
+        // The names first: finding a folder can wait for a server that no longer answers.
+        [folded(other.path.lastPathComponent) isEqual:name] && [download_path_key(other.path) isEqual:key]) return YES;
   return NO;
 }
 static NSDictionary *with_source(SDDownload *d, NSDictionary *extra) {
@@ -113,6 +117,10 @@ static NSString *partials_dir(void) {
   NSString *support = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
   return [[support stringByAppendingPathComponent:platform_app_identifier()] stringByAppendingPathComponent:@"kitop-downloads"];
 }
+// A file of ours on another disk that isn't found: the disk can be unplugged, even with another of the same name at its
+// place. So it's never given up on before its 30 days.
+static BOOL on_other_disk(NSString *partial) { return ![partial.stringByDeletingLastPathComponent isEqual:partials_dir()]; }
+static NSString *const kNotOnDisk = @"what was downloaded isn't found on its disk: is it the one that's connected?";
 // Nil when `why` says what's wrong.
 static NSString *partial_path(SDDownload *d, NSString *folder, NSString **why) {
   NSString *dir = partials_dir();
@@ -195,7 +203,7 @@ static NSString *download_name(SDDownload *d) {
 // No link is followed: a broken one has the name too.
 static NSString *unique_path(NSString *dir, NSString *name) {
   NSString *first = [dir stringByAppendingPathComponent:name], *candidate = platform_download_numbered(first, 0);
-  for (int i = 1; [NSFileManager.defaultManager attributesOfItemAtPath:candidate error:nil] || download_path_busy(candidate, nil); i++)
+  for (int i = 1; [NSFileManager.defaultManager attributesOfItemAtPath:candidate error:nil] || download_path_busy(candidate, nil, YES); i++)
     candidate = platform_download_numbered(first, i);
   return candidate;
 }
@@ -262,14 +270,15 @@ static void place_download(SDDownload *d, void (^then)(void)) {
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
     NSError *error = nil;
     BOOL ok = platform_download_place(partial, path, replaces, &error);
-    BOOL gone = !ok && access(partial.fileSystemRepresentation, F_OK) != 0 && errno == ENOENT;
+    BOOL missing = !ok && access(partial.fileSystemRepresentation, F_OK) != 0 && errno == ENOENT;
+    BOOL away = missing && on_other_disk(partial), gone = missing && !away;
     dispatch_async(dispatch_get_main_queue(), ^{
-      if (!ok && !gone && !replaces && [error.domain isEqual:NSPOSIXErrorDomain] && error.code == EEXIST) {
+      if (!ok && !missing && !replaces && [error.domain isEqual:NSPOSIXErrorDomain] && error.code == EEXIST) {
         d.path = unique_path(path.stringByDeletingLastPathComponent, download_name(d));
         return place_download(d, then);
       }
       if (ok || gone) { d.partial = nil; d.whole = NO; }
-      end_download(d, ok ? nil : error.localizedDescription ?: @"the file can't be moved to its place", @"file");
+      end_download(d, ok ? nil : away ? kNotOnDisk : error.localizedDescription ?: @"the file can't be moved to its place", @"file");
       if (then) then();
     });
   });
@@ -289,7 +298,7 @@ static void choose_destination(SDDownload *d, id decision) {
   NSString *path = requested.stringByExpandingTildeInPath ?: unique_path(download_dir(), download_name(d));
   NSError *error = nil;
   NSFileManager *fm = NSFileManager.defaultManager;
-  if (download_path_busy(path, d)) return refuse_download(d, completion, @"file", @"download destination is in use by another transfer");
+  if (download_path_busy(path, d, NO)) return refuse_download(d, completion, @"file", @"download destination is in use by another transfer");
   BOOL directory = NO;
   if ([fm fileExistsAtPath:path isDirectory:&directory] && directory) return refuse_download(d, completion, @"file", @"download destination is a directory");
   NSString *folder = path.stringByDeletingLastPathComponent;
@@ -367,10 +376,8 @@ static void choose_destination(SDDownload *d, id decision) {
     NSError *fileError = nil;
     int64_t checkpointBytes = savedBytes;
     BOOL captured = (checkpoint.length && d.expected >= 0) || (capture && platform_download_checkpoint(path, prefix, &checkpointBytes, &fileError));
-    int64_t left = partial || !path ? 0 : platform_download_size(path);
     if (partial) [NSFileManager.defaultManager removeItemAtPath:partial error:nil]; // the checkpoint is enough
     dispatch_async(dispatch_get_main_queue(), ^{
-      if (left) d.lastBytes = left; // a resume looks for it
       d.resumeData = checkpoint ?: (captured || d.expected < 0 ? resumeData : nil);
       d.checkpointBytes = checkpointBytes; d.state = @"interrupted";
       d.store = captured ? store : nil;
@@ -420,10 +427,8 @@ static void cancel_download(PlatformCall *c, BOOL pause) {
         int64_t checkpointBytes = savedBytes;
         BOOL captured = checkpoint.length && d.expected >= 0;
         if (!captured && capture) captured = platform_download_checkpoint(path, prefix, &checkpointBytes, &fileError);
-        int64_t left = partial || !path ? 0 : platform_download_size(path);
         if (partial) [NSFileManager.defaultManager removeItemAtPath:partial error:nil]; // the checkpoint is enough
         dispatch_async(dispatch_get_main_queue(), ^{
-          if (left) d.lastBytes = left; // a resume looks for it
           d.resumeData = checkpoint ?: (captured || d.expected < 0 ? resumeData : nil);
           d.checkpointBytes = checkpointBytes;
           d.store = captured ? store : nil;

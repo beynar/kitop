@@ -264,6 +264,8 @@ export async function compileStaged(
   opts: CompileOptions,
 ): Promise<{ aot: boolean }> {
   const entrypoints = [join(stage, "desktop-main.js"), join(stage, "desktop-supervisor.js"), join(stage, "desktop-worker.js")];
+  // Bun would read the app's tsconfig.json, and an AOT build stops at what only a type checker knows of (contentMappers).
+  await Bun.write(join(stage, "tsconfig.json"), "{}\n");
   const has = await compilerFeatures(bun);
   const useAotApi = flags.includes("--aot") && has.trimApi;
 

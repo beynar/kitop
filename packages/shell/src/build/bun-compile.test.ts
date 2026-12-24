@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { Glob } from "bun";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveConfig } from "../config.ts";
@@ -165,6 +165,16 @@ test.if(hasAot)("a separate Bun compiler honors trim.allow and records its input
   expect(JSON.parse(run.stdout.toString())).toEqual({ n: 42, code: 42 });
   const { inputs } = await Bun.file(join(stage, "compile-meta.json")).json();
   expect(Object.keys(inputs).some((file) => file.endsWith("desktop-worker.js"))).toBe(true);
+}, 60_000);
+
+test.if(hasAot)("what the app's tsconfig.json has for its type checker doesn't stop the build", async () => {
+  const app = tempDir("kitop-app-"), stage = join(app, "stage"), { stage: made } = stageApp();
+  cpSync(made, stage, { recursive: true });
+  writeFileSync(join(app, "tsconfig.json"), JSON.stringify({ contentMappers: [{ package: "@sveltejs/ts-content-mapper", include: ["src/**/*.svelte"] }] }));
+  const out = join(stage, process.platform === "win32" ? "app-bin.exe" : "app-bin");
+  const result = await compileStaged(process.execPath, stage, out, ["--trim", "--aot"], () => {}, false, { config: cfg({ build: { aot: true } }) });
+  expect(result.aot).toBe(true);
+  expect(Bun.spawnSync([out, "42"], { cwd: stage }).exitCode).toBe(0);
 }, 60_000);
 
 test.if(hasAot)("a failed scan never turns into a trim plan for an empty app", async () => {

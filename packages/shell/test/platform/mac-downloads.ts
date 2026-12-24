@@ -2,11 +2,40 @@
 // What it's for, a user who refused the app their Downloads folder, can't be tested on a CI Mac: they run without
 // System Integrity Protection, and macOS then protects no folder.
 import { $ } from "bun";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Harness } from "../harness-worker.ts";
 import { helpers, partials, serve, whole } from "./_mac-downloads.ts";
+
+// 0.1.6 had WebKit write at the download's `path`, with the checkpoint beside it. What WebKit resumes from has that path,
+// so it stays the one in the app's folder.
+async function asPausedBy016(id: string) {
+  const domain = "dev.kitop.harness.downloads", plist = join(tmpdir(), "sd-history.plist"), path = `${partials}/${id}`, checkpoint = `${partials}/.sd-${id}.resume-prefix`;
+  await $`defaults export ${domain} ${plist}`.quiet();
+  const items = JSON.parse(Buffer.from(await $`plutil -extract history raw -o - ${plist}`.text(), "base64").toString());
+  const { partialPath, replaces, ...item } = items.find((d: any) => d.id === id);
+  const history = JSON.stringify(items.map((d: any) => (d.id === id ? { ...item, path } : d)));
+  await $`defaults write ${domain} history -data ${Buffer.from(history).toString("hex")}`;
+  copyFileSync(checkpoint, path);
+  const now = new Date();
+  for (const f of [checkpoint, path]) utimesSync(f, now, now);
+  rmSync(plist);
+}
+
+// 16 is "Resource busy", which macOS can answer about an image it has just seen, even to `detach -force`. It can also be
+// ejecting it: the next try then finds nothing there.
+async function hdiutil(...args: string[]) {
+  for (let tries = 1; ; tries++) {
+    const { exitCode, stderr } = await $`hdiutil ${args}`.nothrow().quiet();
+    if (exitCode === 0 || (exitCode === 1 && tries > 1 && args[0] === "detach")) return;
+    if (exitCode !== 16 || tries === 20) throw new Error(`hdiutil ${args.join(" ")}: ${exitCode}, ${stderr}`);
+    await Bun.sleep(500);
+  }
+}
+const diskImage = (image: string, size: string) => hdiutil("create", "-ov", "-size", size, "-fs", "HFS+", "-volname", "sd-dl", image);
+const attach = (image: string, disk: string) => hdiutil("attach", "-nobrowse", "-mountpoint", disk, image);
+const eject = (disk: string) => hdiutil("detach", "-force", disk);
 
 export default async (t: Harness) => {
   const { wv, start, ended, transferring } = helpers(t);
@@ -113,7 +142,8 @@ export default async (t: Harness) => {
 
   // -- another disk: the file is written beside its place, since this disk may have no room for it
   const image = `${root}/disk.dmg`, disk = `${root}/disk`, hidden = (id: string) => readdirSync(disk).filter((f) => f.includes(id));
-  await $`hdiutil create -quiet -size 40m -fs HFS+ -volname sd-dl ${image} && hdiutil attach -quiet -nobrowse -mountpoint ${disk} ${image}`;
+  await diskImage(image, "40m");
+  await attach(image, disk);
   try {
     writeFileSync(`${disk}/there.bin`, "the one before");
     id = await start(`${base}/there.bin`, `${disk}/there.bin`);
@@ -131,8 +161,35 @@ export default async (t: Harness) => {
     t.check("another disk: a file put there during a pause stays", end.state === "completed" && end.path === `${disk}/mine (1).bin` && isWhole(end.path) && readFileSync(`${disk}/mine.bin`, "utf8") === "mine" && hidden(id).length === 0, { end, disk: readdirSync(disk) });
     await wv("setDownloadDirectory", { path: dir });
 
+    // -- the disk is unplugged with a whole file on it: a folder has its name, so it's still to be moved
+    const stuck = async (name: string) => {
+      const id = await start(`${base}/${name}`, `${disk}/${name}`);
+      await transferring(id);
+      mkdirSync(`${disk}/${name}`);
+      const end = await ended(id);
+      t.check(`another disk: ${name} is whole, and can't be moved`, end.state === "interrupted" && end.canResume === true && hidden(id).length === 1, end);
+      return id;
+    };
+    id = await stuck("away.bin");
+    const twin = `${root}/twin.dmg`;
+    await diskImage(twin, "10m");
+    await eject(disk);
+    for (const what of ["its folder went with it", "an empty folder is left", "another disk of that name is there"]) {
+      if (what.startsWith("its")) { if (existsSync(disk)) rmdirSync(disk); }
+      else mkdirSync(disk, { recursive: true });
+      if (what.startsWith("another")) await attach(twin, disk);
+      const no = await wv("resumeDownload", { id }), record = (await wv("getDownload", { id })).value;
+      t.check(`the disk is away, ${what}: it can still resume later`, no.ok === false && /isn't found on its disk/.test(record.error) && record.errorCode === "file" && record.state === "interrupted" && record.canResume === true, record);
+      t.check("…and nothing is made at its place", !existsSync(disk) || readdirSync(disk).filter((f) => !f.startsWith(".")).length === 0, existsSync(disk) && readdirSync(disk));
+    }
+    await eject(disk);
+    await attach(image, disk);
+    rmdirSync(`${disk}/away.bin`);
+    const returned = (await wv("resumeDownload", { id })).value;
+    t.check("the disk is back: the file only had to be moved", returned?.state === "completed" && isWhole(`${disk}/away.bin`) && hidden(id).length === 0 && requests.filter((r) => r.path === "/away.bin").length === 1, returned);
+
     // -- a pause, and a quit in the middle, that outlive the app
-    for (const phase of ["1", "2"]) {
+    for (const phase of ["1", "2", "3"]) {
       const run = Bun.spawn([process.execPath, resolve(import.meta.dir, "../harness.ts"), resolve(import.meta.dir, "_mac-downloads-restart.ts")], { env: { ...process.env, DL_BASE: base, DL_DIR: dir, DL_DISK: disk, DL_PHASE: phase }, stdout: "pipe", stderr: "pipe" });
       const out = await new Response(run.stdout).text();
       const checks = out.split("\n").filter((l) => l.includes('"pass"')).map((l) => JSON.parse(l));
@@ -140,6 +197,7 @@ export default async (t: Harness) => {
       t.check(`restart: run ${phase} ended`, checks.length > 0 && (await run.exited) === 0, out.slice(-600));
       const old = new Date(Date.now() - 2 * 24 * 3600 * 1000);
       for (const f of readdirSync(disk)) if (f.startsWith(".sd-")) utimesSync(`${disk}/${f}`, old, old);
+      if (phase === "1") await asPausedBy016(JSON.parse(readFileSync(`${root}/ids.json`, "utf8")).older);
     }
   } finally {
     await $`hdiutil detach -quiet -force ${disk}`.nothrow();

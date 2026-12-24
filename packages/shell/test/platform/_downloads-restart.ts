@@ -32,7 +32,15 @@ export default async (t: Harness) => {
     const running = await until(inflight, (r) => r.receivedBytes >= 2 * 64 * 1024);
     t.check("first run: one under way", running.state === "downloading", running);
     t.check("the history is the app's own, private file", (statSync(history).mode & 0o777) === 0o600 && JSON.parse(readFileSync(history, "utf8")).length === 3, statSync(history).mode);
-    writeFileSync(ids, JSON.stringify({ done, paused, inflight }));
+    // What 0.1.6 paused: linux-web-downloads.ts takes a word out of the history.
+    const older: Record<string, string> = {};
+    for (const [what, path] of [["asked", `${dir}/older-asked (final).bin`], ["own", undefined]] as const) {
+      const id = (await wv("download", { url: `${slow}/slow/older-${what}.bin`, ...(path ? { path } : {}) })).value.id;
+      await until(id, (r) => r.receivedBytes > 0);
+      await wv("pauseDownload", { id });
+      older[what] = id;
+    }
+    writeFileSync(ids, JSON.stringify({ done, paused, inflight, older }));
     console.log("READY");
     await t.sleep(30000); // killed before this ends
     return;
@@ -40,7 +48,7 @@ export default async (t: Harness) => {
   if (phase === "2") {
     const { done, paused, inflight } = JSON.parse(readFileSync(ids, "utf8"));
     const list = (await wv("listDownloads")).value;
-    t.check("second run: three records, newest first", list?.length === 3 && list[0].id === inflight && list[2].id === done, list);
+    t.check("second run: every record, newest first", list?.length === 5 && list[2].id === inflight && list[4].id === done, list);
     const finished = await record(done);
     t.check("a finished one stays finished, with its fields", finished.state === "completed" && finished.path === `${dir}/fast.bin` && finished.receivedBytes === fast.length && finished.fraction === 1 && finished.mimeType === "application/x-thing" && finished.windowId === 0 && finished.canResume === false, finished);
     const pausedNow = await record(paused);
@@ -58,6 +66,17 @@ export default async (t: Harness) => {
     const two = await until(paused, (r) => r.state === "completed");
     t.check("both end with exactly what the server sends", readFileSync(`${dir}/inflight.bin`).equals(whole) && readFileSync(`${dir}/paused-restart.bin`).equals(whole), { one, two });
     t.check("the history says so", JSON.parse(readFileSync(history, "utf8")).filter((d: any) => d.state === "completed").length === 3);
+  }
+  // The history as 0.1.6 wrote it, which doesn't say which paths were asked for, with files put there during the pause.
+  if (phase === "older") {
+    const { older } = JSON.parse(readFileSync(ids, "utf8")), end: Record<string, any> = {};
+    for (const what of ["asked", "own"]) {
+      await wv("resumeDownload", { id: older[what] });
+      end[what] = await until(older[what], (r) => r.state === "completed");
+    }
+    const took = (what: string, name: string) => end[what].path === `${dir}/${name}` && readFileSync(end[what].path).equals(whole);
+    t.check("0.1.6's, at a path that was asked for: the file stays, and the number goes to that name", took("asked", "older-asked (final) (1).bin") && readFileSync(`${dir}/older-asked (final).bin`, "utf8") === "mine", end.asked);
+    t.check("0.1.6's, under a name of ours: the file stays", took("own", "older-own (1).bin") && readFileSync(`${dir}/older-own.bin`, "utf8") === "mine", end.own);
   }
   if (phase === "3") {
     t.check("a history with odd records loads, past the ones it can't read", (await wv("getDownload", { id: "dl-odd" })).value?.state === "completed");

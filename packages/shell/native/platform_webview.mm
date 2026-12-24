@@ -1129,24 +1129,25 @@ void platform_register_webview(void) {
     if (!d) return [c fail:@"invalid_args" message:@"unknown download id"];
     if (d.download || [d.state isEqual:@"requested"] || !download_can_resume(d)) return [c fail:@"unavailable" message:@"download is active or cannot safely resume (requires resume data and a known total length)"];
     if (d.store && d.store != wv.configuration.websiteDataStore) return [c fail:@"invalid_args" message:@"resume in the original web session"];
-    if (download_path_busy(d.path, d)) return [c fail:@"unavailable" message:@"download destination is in use by another transfer"];
+    if (download_path_busy(d.path, d, NO)) return [c fail:@"unavailable" message:@"download destination is in use by another transfer"];
     if (d.whole) {
       d.state = @"finishing"; download_changed(d);
       return place_download(d, ^{ d.error ? [c fail:@"unavailable" message:d.error] : [c ok:download_snapshot(d)]; });
     }
     d.state = @"requested"; d.resumed = YES;
     NSData *data = d.resumeData;
-    NSString *path = download_file(d), *prefix = platform_download_prefix(path, d.ident);
-    int64_t checkpointBytes = d.checkpointBytes, left = d.lastBytes;
+    NSString *path = download_file(d), *prefix = platform_download_prefix(path, d.ident), *aside = unique_path(path.stringByDeletingLastPathComponent, path.lastPathComponent);
+    int64_t checkpointBytes = d.checkpointBytes, whole = d.expected;
     BOOL staged = d.partial != nil;
     download_changed(d);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
       NSError *error = nil;
       if (staged) unlink(path.fileSystemRepresentation); // what a quit in the middle left
-      BOOL restored = platform_download_rewind(path, prefix, checkpointBytes, left, &error);
+      BOOL restored = platform_download_rewind(path, prefix, checkpointBytes, whole, aside, &error);
+      BOOL away = !restored && staged && on_other_disk(path) && access(prefix.fileSystemRepresentation, F_OK) != 0;
       dispatch_async(dispatch_get_main_queue(), ^{
         if (!restored || !wv.window) {
-          d.state = @"interrupted"; d.error = error.localizedDescription ?: @"the download's view is no longer in a window";
+          d.state = @"interrupted"; d.error = away ? kNotOnDisk : error.localizedDescription ?: @"the download's view is no longer in a window";
           d.errorCode = restored ? @"unknown" : @"file";
           download_changed(d); [c fail:@"unavailable" message:d.error]; return;
         }

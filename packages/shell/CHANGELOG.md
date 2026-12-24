@@ -2,6 +2,15 @@
 
 Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.dev/reference/versioning) says what each kind of release may change.
 
+## 0.1.8
+
+- Fix a build with `aot` that stopped with `TS18068` when the app's `tsconfig.json` has `contentMappers`.
+- macOS: a whole download that waits on a disk can still resume after a `resume()` without that disk. It says that the file isn't found, and moves it once its disk is back. It used to forget the file.
+- macOS: a download paused by 0.1.6, resumed, then cut off when the app quit can resume again. It took its own partial file for another one, and refused.
+- macOS: when a download paused by 0.1.6 resumes, a partial file that has more than its checkpoint is kept under the next number. It was replaced, with what the user could have changed in it.
+- macOS: a download without an explicit path doesn't take one that a paused download would replace once it resumes.
+- Linux: a download paused by 0.1.6 at a path you chose keeps that name when another file took it meanwhile, with the next number. It took the name the server gives. It still does when the path you chose only adds a number to that name, as `report (2).pdf` does.
+
 ## 0.1.7
 
 - macOS: a download arrives in `~/Downloads`, `~/Desktop` or `~/Documents` without a question to the user, and even if they refused the app that folder. macOS used to ask at the first download, and after a refusal every one ended `interrupted`. WebKit now writes in the app's own folder, and the app moves the file once it's whole. Your app can still read, replace and delete it. See [Where the file is meanwhile](https://kitop.beynar.workers.dev/host/web/downloads#where-the-file-is-meanwhile).

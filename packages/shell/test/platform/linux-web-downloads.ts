@@ -445,20 +445,26 @@ export default async (t: Harness) => {
   const secondRun = Bun.spawn([process.execPath, harness, helper], { env: { ...env, DL_PHASE: "2" }, stdout: "pipe", stderr: "ignore" });
   const secondOut = await new Response(secondRun.stdout).text();
   await secondRun.exited;
+  const file = `${data}/dev.kitop.harness/downloads.json`, was = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify(was.map(({ replaces, ...d }: any) => d)));
+  for (const name of ["older-asked (final)", "older-own"]) writeFileSync(`${ROOT}/restart/${name}.bin`, "mine");
+  const olderRun = Bun.spawn([process.execPath, harness, helper], { env: { ...env, DL_PHASE: "older" }, stdout: "pipe", stderr: "ignore" });
+  const olderOut = await new Response(olderRun.stdout).text();
+  await olderRun.exited;
   // More than it keeps: the newest 200 reach the disk, as on Windows.
   const old = Array.from({ length: 250 }, (_, i) => ({ id: `dl-old-${i}`, url: `${base}/old`, state: "completed", startedAt: 1000 + i, updatedAt: 1000 + i, suggestedFilename: "old", mimeType: null, receivedBytes: 1, totalBytes: 1, fraction: 1, canResume: false }));
   // Hand-edited: wrong types where it's readable, not a record where it isn't.
   const odd = [{ id: "dl-odd", url: `${base}/odd`, state: "completed", path: 5, suggestedFilename: [], mimeType: {}, receivedBytes: "x", totalBytes: null, startedAt: "soon", restartable: "yes", error: 1 }, { id: 5 }, "nonsense"];
-  writeFileSync(`${data}/dev.kitop.harness/downloads.json`, JSON.stringify([...old, ...odd]));
+  writeFileSync(file, JSON.stringify([...old, ...odd]));
   const thirdRun = Bun.spawn([process.execPath, harness, helper], { env: { ...env, DL_PHASE: "3" }, stdout: "pipe", stderr: "ignore" });
   const thirdOut = await new Response(thirdRun.stdout).text();
   await thirdRun.exited;
-  const lines = (firstOut + secondOut + thirdOut).split("\n").filter((l) => l.startsWith('{"check"'));
+  const lines = (firstOut + secondOut + olderOut + thirdOut).split("\n").filter((l) => l.startsWith('{"check"'));
   for (const line of lines) {
     const c = JSON.parse(line);
     t.check(`restart: ${c.check}`, c.pass, c.detail);
   }
-  t.check("restart: both runs reported", firstOut.includes("READY") && lines.length >= 15, (firstOut + secondOut + thirdOut).slice(-600));
+  t.check("restart: every run reported", firstOut.includes("READY") && [secondOut, olderOut, thirdOut].every((out) => out.includes('"summary"')), (firstOut + secondOut + olderOut + thirdOut).slice(-600));
   const asked2 = hits("/slow/inflight.bin");
   t.check("restart: the interrupted one was asked for from the start", asked2.length === 2 && asked2.every((r) => r.range === null), asked2);
 

@@ -139,6 +139,8 @@ Inside a browser, the browser decides. Safari shows a banner on the page, with a
 
 So don't count on it alone: put [your own button](#open-in-the-app-from-any-browser) in the page too.
 
+When your app opens a link of one of these domains itself, with [`host.shell.openExternal()`](/host/os/shell#openexternalurl) or a link in its page, macOS gives it to the default browser. It doesn't come back to the app.
+
 The `open` command in Terminal always opens an `https` link in the browser: click a real link to try yours.
 
 To check a domain on a Mac, paste one of its links in Notes and Control-click it: the menu names the app when everything is in place. If it doesn't, `sudo swcutil dl -d app.example.com` shows the file as Apple's servers have it.

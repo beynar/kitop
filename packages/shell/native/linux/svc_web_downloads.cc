@@ -227,10 +227,16 @@ static bool path_busy(const std::string &path, const Download *except) {
   return false;
 }
 
+// "report.pdf" is "report" and ".pdf".
+static std::pair<std::string, std::string> split_name(const std::string &name) {
+  auto dot = name.rfind('.');
+  if (dot == std::string::npos || dot == 0) return {name, ""};
+  return {name.substr(0, dot), name.substr(dot)};
+}
+
 static std::string unique_path(const std::string &dir, const std::string &name) {
   std::string candidate = dir + "/" + name;
-  auto dot = name.rfind('.');
-  std::string stem = dot == std::string::npos || dot == 0 ? name : name.substr(0, dot), ext = stem.size() == name.size() ? "" : name.substr(dot);
+  auto [stem, ext] = split_name(name);
   for (int i = 1; g_file_test(candidate.c_str(), G_FILE_TEST_EXISTS) || path_busy(candidate, nullptr); i++)
     candidate = dir + "/" + stem + " (" + std::to_string(i) + ")" + ext;
   return candidate;
@@ -274,6 +280,21 @@ static std::string file_name(const Download *d) {
   std::string name = base;
   g_free(base);
   return name == "/" ? "download" : name.empty() || name[0] == '.' ? "download" + name : name;
+}
+
+/// The next free path for a download that resumes. Its name can be one that was asked for: 0.1.6's history doesn't say.
+static std::string next_path(const Download *d) {
+  gchar *dir = g_path_get_dirname(d->path.c_str()), *base = g_path_get_basename(d->path.c_str());
+  std::string folder = dir, name = base, suggested = file_name(d);
+  g_free(dir);
+  g_free(base);
+  // "report (2).pdf" is a number of ours when "report.pdf" is what the server suggests.
+  auto [stem, ext] = split_name(suggested);
+  std::string open = stem + " (", close = ")" + ext;
+  size_t digits = name.size() > open.size() + close.size() ? name.size() - open.size() - close.size() : 0;
+  bool numbered = digits && name.rfind(open, 0) == 0 && name.compare(name.size() - close.size(), close.size(), close) == 0 &&
+                  name.substr(open.size(), digits).find_first_not_of("0123456789") == std::string::npos;
+  return unique_path(folder, numbered ? suggested : name);
 }
 
 static void set_destination(Download *d, const std::string &path) {
@@ -322,11 +343,7 @@ static gboolean on_decide_destination(WebKitDownload *op, gchar *suggested, Down
   if (d->restarted) {
     d->restarted = false;
     // Another file can have the name by now.
-    if (!d->replaces && g_file_test(d->path.c_str(), G_FILE_TEST_EXISTS)) {
-      gchar *dir = g_path_get_dirname(d->path.c_str());
-      d->path = unique_path(dir, file_name(d));
-      g_free(dir);
-    }
+    if (!d->replaces && g_file_test(d->path.c_str(), G_FILE_TEST_EXISTS)) d->path = next_path(d);
     set_destination(d, d->path);
     changed(d);
     return TRUE;

@@ -21,7 +21,7 @@ await host.shell.openExternal('https://svelte.dev');
 | --- | --- | --- |
 | `url` | `string` | Absolute URL. All platforms accept `http`, `https`, `mailto`, `tel` and `sms`; macOS also accepts `facetime` and `maps`. |
 
-Resolves `null`. An unaccepted scheme rejects with `invalid_args`; an OS launch failure rejects with `internal`. Use `openPath()` for files. For sign-in callbacks, see [`host.oauth`](/host/web/oauth).
+Resolves `null`. An unaccepted scheme rejects with `invalid_args`; an OS launch failure rejects with `internal`. Use `openPath()` for files. On macOS, a link of one of your [`universalLinks`](/host/app/deep-link#universal-links) domains goes to the default browser, not back to your app. For sign-in callbacks, see [`host.oauth`](/host/web/oauth).
 
 ### `openPath(path)`
 

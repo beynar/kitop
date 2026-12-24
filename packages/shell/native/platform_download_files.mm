@@ -70,19 +70,14 @@ static BOOL rename_new(const char *from, const char *to) {
   errno = why;
   return NO;
 }
-int64_t platform_download_size(NSString *path) {
-  struct stat st;
-  return lstat(path.fileSystemRepresentation, &st) == 0 && S_ISREG(st.st_mode) ? (int64_t)st.st_size : 0;
-}
-// Whether what's at `path` is still the partial file as the transfer left it: every byte of the checkpoint, and the size
-// it had then or at a later stop. `seen` is what was looked at.
-static BOOL still_partial(NSString *path, NSString *prefix, int64_t bytes, int64_t left, struct stat *seen) {
+// Whether what's at `path` starts with every byte of the checkpoint. `seen` is what was looked at.
+static BOOL starts_as(NSString *path, NSString *prefix, int64_t bytes, struct stat *seen) {
   int there = open(path.fileSystemRepresentation, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
   if (there < 0) return NO;
   int ours = open(prefix.fileSystemRepresentation, O_RDONLY | O_CLOEXEC);
   const size_t size = 1024 * 1024;
   NSMutableData *a = [NSMutableData dataWithLength:size], *b = [NSMutableData dataWithLength:size];
-  BOOL same = ours >= 0 && fstat(there, seen) == 0 && S_ISREG(seen->st_mode) && (seen->st_size == bytes || (left > bytes && seen->st_size == left));
+  BOOL same = ours >= 0 && fstat(there, seen) == 0 && S_ISREG(seen->st_mode) && seen->st_size >= bytes;
   for (int64_t at = 0; same && at < bytes; at += size) {
     size_t want = (size_t)MIN((int64_t)size, bytes - at);
     same = pread(there, a.mutableBytes, want, at) == (ssize_t)want && pread(ours, b.mutableBytes, want, at) == (ssize_t)want &&
@@ -92,7 +87,7 @@ static BOOL still_partial(NSString *path, NSString *prefix, int64_t bytes, int64
   if (ours >= 0) close(ours);
   return same;
 }
-BOOL platform_download_rewind(NSString *path, NSString *prefix, int64_t bytes, int64_t left, NSError **error) {
+BOOL platform_download_rewind(NSString *path, NSString *prefix, int64_t bytes, int64_t whole, NSString *aside, NSError **error) {
   NSNumber *size = file_size(prefix, error);
   if (!size) return NO;
   if (size.longLongValue != bytes) {
@@ -104,18 +99,16 @@ BOOL platform_download_rewind(NSString *path, NSString *prefix, int64_t bytes, i
   const char *from = copy.fileSystemRepresentation, *to = path.fileSystemRepresentation;
   struct stat seen, now;
   BOOL ok = NO;
-  int why = 0;
+  int why = EEXIST;
   if (lstat(to, &now) != 0) {
     ok = errno == ENOENT && rename_new(from, to);
     why = errno;
-  } else if (!still_partial(path, prefix, bytes, left, &seen)) {
-    why = EEXIST;
-  } else {
-    // Reading it all can take a while.
-    BOOL same = lstat(to, &now) == 0 && now.st_ino == seen.st_ino && now.st_size == seen.st_size &&
-        now.st_mtimespec.tv_sec == seen.st_mtimespec.tv_sec && now.st_mtimespec.tv_nsec == seen.st_mtimespec.tv_nsec;
-    ok = same && rename(from, to) == 0;
-    why = same ? errno : EEXIST;
+  } else if (starts_as(path, prefix, bytes, &seen) && (seen.st_size == bytes || seen.st_size < whole) &&
+             // Reading it all can take a while.
+             lstat(to, &now) == 0 && now.st_ino == seen.st_ino && now.st_size == seen.st_size &&
+             now.st_mtimespec.tv_sec == seen.st_mtimespec.tv_sec && now.st_mtimespec.tv_nsec == seen.st_mtimespec.tv_nsec) {
+    ok = seen.st_size == bytes ? rename(from, to) == 0 : rename_new(to, aside.fileSystemRepresentation) && rename_new(from, to);
+    why = errno;
   }
   if (ok) return YES;
   [NSFileManager.defaultManager removeItemAtPath:copy error:nil];
@@ -135,6 +128,11 @@ NSString *platform_download_numbered(NSString *path, int number) {
   return [path.stringByDeletingLastPathComponent stringByAppendingPathComponent:[stem stringByAppendingString:tail]];
 }
 BOOL platform_download_place(NSString *file, NSString *path, BOOL replaces, NSError **error) {
+  // Before any folder is made: when the disk is away, it would be made on this one.
+  if (access(file.fileSystemRepresentation, F_OK) != 0) {
+    if (error) *error = posix_error(errno);
+    return NO;
+  }
   if (![NSFileManager.defaultManager createDirectoryAtPath:path.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:error]) return NO;
   BOOL (^put)(NSString *) = ^BOOL(NSString *from) {
     const char *a = from.fileSystemRepresentation, *b = path.fileSystemRepresentation;

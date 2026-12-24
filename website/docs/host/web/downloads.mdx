@@ -147,15 +147,15 @@ On macOS, a download is written in the app's own folder, `kitop-downloads` in [`
 - Without an explicit path, a file that takes the name meanwhile isn't replaced. The download gets the next number, and `downloadFinished` has its real `path`.
 - When the whole file can't be moved to `path`, for example because its folder became read-only, the download is `interrupted` with the code `file`, and `canResume` stays `true`. The app keeps the file for 30 days, and `resume(id)` moves it without downloading it again.
 
-For a destination on another disk, the file is written beside `path` under a hidden name, `.sd-dl-….partial`: this disk may have no room for it. macOS can ask the user before the app writes on an external disk or a network one.
+For a destination on another disk, the file is written beside `path` under a hidden name, `.sd-dl-….partial`: this disk may have no room for it. macOS can ask the user before the app writes on an external disk or a network one. While that disk is unplugged, `resume()` rejects and `canResume` stays `true`: it works again once the disk is back.
 
-On Linux, the file is at `path` with `.wkdownload` at the end until it's whole.
+On Linux, the file is at `path` with `.wkdownload` at the end until it's whole. WebKitGTK empties a file to replace as soon as the transfer starts, and deletes it if the download fails.
 
 ## Resume data and history
 
 WebKit resume bytes and request credentials stay native. `resumeData` is an opaque reference: resume with the record's `id`, not by decoding or passing that string.
 
-A checkpoint preserves the captured bytes, in the app's folder, or in a hidden `.sd-dl-….resume-prefix` file beside a destination on another disk. Completion removes the checkpoint. The app's folder keeps one for 30 days: the download then can't resume any more. A download paused by kitop 0.1.6 or before has its partial file at `path`: `resume()` rejects while another file is there instead. The first checkpoint is kept across later pauses, so progress can rewind to `resumeBytes` and download those bytes again.
+A checkpoint preserves the captured bytes, in the app's folder, or in a hidden `.sd-dl-….resume-prefix` file beside a destination on another disk. Completion removes the checkpoint. The app's folder keeps one for 30 days: the download then can't resume any more. A download paused by kitop 0.1.6 or before has its partial file at `path`: `resume()` rejects while another file is there instead. When the partial file has more than the checkpoint, it stays under the next free number, `report (1).pdf`, and the download starts again from its checkpoint. The first checkpoint is kept across later pauses, so progress can rewind to `resumeBytes` and download those bytes again.
 
 Records and captured resume data survive relaunches. Previously active transfers are loaded as `interrupted`; the app does not restart them automatically. Recovery requires previously captured resume data, a known total length and the checkpoint file. History alone does not make a transfer resumable.
 
