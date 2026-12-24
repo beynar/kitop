@@ -38,11 +38,18 @@ export function parseProfile(plist: string, entitlements: Record<string, unknown
 
 /** `work`: a folder for the build's own files. */
 export async function readProfile(file: string, work: string): Promise<ProvisioningProfile> {
-  const decoded = await $`security cms -D -i ${file}`.nothrow().quiet();
-  if (decoded.exitCode !== 0) throw new Error(`sign.provisioningProfile: ${file} isn't a provisioning profile, or can't be read: ${decoded.stderr.toString().trim()}`);
-  const plist = `${work}/profile.plist`;
-  await Bun.write(plist, decoded.stdout);
-  return parseProfile(decoded.stdout.toString(), await $`plutil -extract Entitlements json -o - ${plist}`.quiet().json());
+  const run = async (...argv: string[]) => {
+    const { exitCode, stdout, stderr } = await $`${argv}`.nothrow().quiet();
+    // plutil says on stdout what it refuses.
+    if (exitCode !== 0) throw new Error(`sign.provisioningProfile: ${file} isn't a provisioning profile, or can't be read: ${`${stderr}${stdout}`.trim()}`);
+    return stdout.toString();
+  };
+  const plist = `${work}/profile.plist`, entitlements = `${work}/profile-entitlements.plist`;
+  const decoded = await run("security", "cms", "-D", "-i", file);
+  await Bun.write(plist, decoded);
+  // On their own before JSON: macOS 15's plutil writes none from a file that has a date, even outside of what it extracts.
+  await run("plutil", "-extract", "Entitlements", "xml1", "-o", entitlements, plist);
+  return parseProfile(decoded, JSON.parse(await run("plutil", "-convert", "json", "-o", "-", entitlements)));
 }
 
 /** The profile's app identifier, for this app: `ABCDE12345.com.example.app`, a wildcard filled in. undefined: it's another app's. */

@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
+import { $ } from "bun";
 import { appendFileSync, copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveConfig } from "../config.ts";
-import { applicationIdentifier, parseProfile, profileProblem, type ProvisioningProfile } from "./provisioning-profile.ts";
+import { applicationIdentifier, parseProfile, profileProblem, type ProvisioningProfile, readProfile } from "./provisioning-profile.ts";
 import { associatedDomains, dmgVolumeKB, entitlements, notarySubmit, restrictedEntitlements, verifyCodesign } from "./package.ts";
 
 test("notarytool: no answer is tried again, a refusal isn't, and it stops somewhere", async () => {
@@ -96,6 +97,32 @@ test("a provisioning profile: what macOS would refuse is said by the build", () 
   expect(applicationIdentifier(profile({}, { [APP_ID]: "ABCDE12345.com.other.*" }), app)).toBeUndefined();
   const parsed = parseProfile(`<dict><key>Name</key><string>P</string><key>DeveloperCertificates</key>\n<array>\n<data>\nYWJj\n</data><data>eA==</data>\n</array><key>ExpirationDate</key>\n<date>2027-12-23T13:27:11Z</date></dict>`, {});
   expect(parsed).toEqual({ name: "P", expires: new Date("2027-12-23T13:27:11Z"), entitlements: {}, certificates: ["A9993E364706816ABA3E25717850C26C9CD0D89D", "11F6AD8EC52A2984ABAAFD7C3B516503785C2072"] });
+});
+
+test.if(process.platform === "darwin")("for real: a signed profile is read, with the dates and the data that JSON doesn't have", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "kitop-profile-"));
+  try {
+    const sign = async (name: string, plist: string) => {
+      await Bun.write(join(dir, `${name}.plist`), plist);
+      await $`openssl smime -sign -nodetach -binary -outform DER -signer cert.pem -inkey key.pem -in ${name}.plist -out ${name}.provisionprofile`.cwd(dir).quiet();
+      return join(dir, `${name}.provisionprofile`);
+    };
+    await $`openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=kitop -days 2 -keyout key.pem -out cert.pem`.cwd(dir).quiet();
+    const plist = (more: string) => `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>Name</key><string>P</string><key>ExpirationDate</key><date>2027-12-23T13:27:11Z</date>
+<key>DeveloperCertificates</key><array><data>YWJj</data></array>${more}</dict></plist>`;
+    const granted = `<key>Entitlements</key><dict><key>${APP_ID}</key><string>ABCDE12345.com.example.app</string><key>${DOMAINS}</key><array><string>*</string></array><key>get-task-allow</key><false/></dict>`;
+    expect(await readProfile(await sign("whole", plist(granted)), dir)).toEqual({
+      name: "P", expires: new Date("2027-12-23T13:27:11Z"), certificates: ["A9993E364706816ABA3E25717850C26C9CD0D89D"],
+      entitlements: { [APP_ID]: "ABCDE12345.com.example.app", [DOMAINS]: ["*"], "get-task-allow": false },
+    });
+    // Why it can't be read is said.
+    await expect(readProfile(await sign("without", plist("")), dir)).rejects.toThrow(/without\.provisionprofile isn't a provisioning profile, or can't be read: .*Entitlements/);
+    await expect(readProfile(join(dir, "whole.plist"), dir)).rejects.toThrow(/whole\.plist isn't a provisioning profile, or can't be read: \S/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("restricted entitlements: only in a signed build, and as its profile allows them", async () => {

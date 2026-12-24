@@ -5,6 +5,7 @@ Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.d
 ## 0.1.8
 
 - Fix a build with `aot` that stopped with `TS18068` when the app's `tsconfig.json` has `contentMappers`.
+- Fix a signed build with `sign.provisioningProfile` on macOS 15, which stopped with a `ShellError` from `plutil`. It worked on macOS 26. When a profile can't be read, the error says why.
 - macOS: a whole download that waits on a disk can still resume after a `resume()` without that disk. It says that the file isn't found, and moves it once its disk is back. It used to forget the file.
 - macOS: a download paused by 0.1.6, resumed, then cut off when the app quit can resume again. It took its own partial file for another one, and refused.
 - macOS: when a download paused by 0.1.6 resumes, a partial file that has more than its checkpoint is kept under the next number. It was replaced, with what the user could have changed in it.
