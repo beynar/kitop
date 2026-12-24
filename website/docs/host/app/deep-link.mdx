@@ -103,7 +103,7 @@ The link that ends a [`host.oauth`](/host/web/oauth) sign-in only goes to the pa
 
 ## Universal Links
 
-On macOS, an `https` link of your website can open the app, when the user chooses it. List the domains:
+On macOS, an `https` link of your website can open the app instead of the browser. List the domains:
 
 ```ts desktop.config.ts
 universalLinks: ['app.example.com'],
@@ -133,9 +133,13 @@ Apple needs three things before a link opens the app:
 
 3. **The app in the Applications folder**, opened once. macOS then reads the file through Apple's own servers, which can keep an older copy for some time.
 
-Even then, macOS opens the link in the browser until the user chooses the app for that domain. They can do it in Safari, whose banner on the page opens the app, or by Control-clicking a link in an app such as Notes. Other browsers decide for themselves: Chrome can offer the app in its address bar. A link followed from a page of the same domain always stays in the browser.
+Then a link opened from another app, such as a mail app, goes straight to yours, which comes to the front. The user can prefer the browser for that domain: Control-click a link in Notes and choose it there.
 
-So don't count on it alone. To open the app from any browser, on every platform, put a link of one of your `schemes` in the page too, for example a button to `svelte-notes://note/1`.
+Inside a browser, the browser decides. Safari shows a banner on the page, with a button that opens the app. Others may show nothing. A link followed from a page of the same domain stays in the browser.
+
+So don't count on it alone. To open the app from any browser, on every platform, put a link of one of your `schemes` in the page too, for example a button to `svelte-notes://note/1`. Safari asks the user before it opens such a link.
+
+The `open` command in Terminal always opens an `https` link in the browser: click a real link to try yours.
 
 To check a domain on a Mac, paste one of its links in Notes and Control-click it: the menu names the app when everything is in place. If it doesn't, `sudo swcutil dl -d app.example.com` shows the file as Apple's servers have it.
 
