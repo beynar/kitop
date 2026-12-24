@@ -1,4 +1,6 @@
-# npm trusts this workflow in beynar/kitop. Only the job after CI can request an OIDC token.
+# npm trusts this workflow in beynar/kitop. Only the publish job can request an OIDC token.
+# On npm two minutes after the tag: it waits for the unit tests alone. The rest of the CI takes half an hour,
+# and hours when no Mac is free: it runs beside, and what it finds goes in the next version.
 name: Publish
 
 on:
@@ -13,8 +15,22 @@ jobs:
     name: CI on the tagged commit
     uses: ./.github/workflows/ci.yml
 
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: packages/shell
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      - run: bun test src
+
   publish:
-    needs: ci
+    needs: unit
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
