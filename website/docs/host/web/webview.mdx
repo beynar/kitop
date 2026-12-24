@@ -412,10 +412,12 @@ type DownloadProgressEvent = DownloadBase & {
   receivedBytes: number; totalBytes: number; fraction: number;
 };
 type DownloadFinishedEvent = DownloadBase & { path: string; bytes: number };
-type DownloadFailedEvent = DownloadBase & { error: string; canceled: boolean };
+type DownloadFailedEvent = DownloadBase & {
+  error: string; errorCode?: DownloadErrorCode; canceled: boolean; canResume?: boolean;
+};
 ```
 
-Download byte totals and fractions are `-1` when unknown; a known fraction is from 0 to 1. For persistent transfer state and destination handlers, see [`host.downloads`](/host/web/downloads).
+Download byte totals and fractions are `-1` when unknown; a known fraction is from 0 to 1. For error codes, persistent transfer state and destination handlers, see [`host.downloads`](/host/web/downloads).
 
 ## Platform support
 

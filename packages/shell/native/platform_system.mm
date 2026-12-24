@@ -160,6 +160,7 @@ static void open_settings(PlatformCall *call) {
     @"privacy-screenCapture" : [privacy stringByAppendingString:@"?Privacy_ScreenCapture"],
     @"privacy-inputMonitoring" : [privacy stringByAppendingString:@"?Privacy_ListenEvent"],
     @"privacy-fullDiskAccess" : [privacy stringByAppendingString:@"?Privacy_AllFiles"],
+    @"privacy-filesAndFolders" : [privacy stringByAppendingString:@"?Privacy_FilesAndFolders"],
     @"privacy-camera" : [privacy stringByAppendingString:@"?Privacy_Camera"],
     @"privacy-microphone" : [privacy stringByAppendingString:@"?Privacy_Microphone"],
     @"notifications" : @"x-apple.systempreferences:com.apple.preference.notifications",

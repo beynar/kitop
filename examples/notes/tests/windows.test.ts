@@ -1442,7 +1442,7 @@ Set-Clipboard -Value ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64Strin
 	}, 90_000);
 
 	const downloadsDir = () => join(dir, 'downloads');
-	const stateOf = (id: string) => op<{ state: string; receivedBytes: number; totalBytes: number; canResume: boolean; path?: string; suggestedFilename: string; mimeType: string | null; fraction: number; error?: string; windowId?: number }>('webview', 'getDownload', { id });
+	const stateOf = (id: string) => op<{ state: string; receivedBytes: number; totalBytes: number; canResume: boolean; path?: string; suggestedFilename: string; mimeType: string | null; fraction: number; error?: string; errorCode?: string; windowId?: number }>('webview', 'getDownload', { id });
 	const reached = async (id: string, state: string, ms = 20_000) => {
 		await until(`download ${id} ${state}`, async () => (await stateOf(id)).state === state, ms);
 		return stateOf(id);
@@ -1498,6 +1498,41 @@ Set-Clipboard -Value ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64Strin
 		expect(await op('webview', 'download', { windowId: 0, url: `${ext}/inline.txt` }, 25_000).then(() => 'ok', (e: { code: string }) => e.code)).toBe('unavailable');
 		expect(await app.eval('location.href')).toBe(before);
 	});
+
+	check('downloads: a failure has a code: the file, the network, the server', async () => {
+		await home();
+		const failed = app.nextEvent<{ errorCode?: string; canceled: boolean }>('downloadFailed', () => true, 20_000);
+		const toFolder = await op<{ id: string }>('webview', 'download', { windowId: 0, url: `${ext}/file.txt`, path: dir }, 25_000);
+		expect(await reached(toFolder.id, 'interrupted')).toMatchObject({ errorCode: 'file' });
+		expect(await failed).toMatchObject({ errorCode: 'file', canceled: false });
+		// Says a length, sends some of it, then closes, or resets the connection.
+		const cut = (how: 'end' | 'terminate') => Bun.listen({
+			hostname: '127.0.0.1',
+			port: 0,
+			socket: {
+				data(s) {
+					s.write('HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename="cut.bin"\r\nContent-Length: 500000\r\nConnection: close\r\n\r\n' + 'z'.repeat(1000));
+					s.flush();
+					setTimeout(() => s[how](), 300);
+				},
+			},
+		});
+		for (const how of ['terminate', 'end'] as const) {
+			const server = cut(how), path = join(dir, `${how}.bin`);
+			try {
+				const { id } = await op<{ id: string }>('webview', 'download', { windowId: 0, url: `http://127.0.0.1:${server.port}/cut.bin`, path }, 25_000);
+				const lost = await reached(id, 'interrupted', 60_000);
+				log(how, lost);
+				expect(lost.errorCode).toBe('network');
+				expect(existsSync(path)).toBe(false);
+			} finally {
+				server.stop(true);
+			}
+		}
+		const missing = await op<{ id: string }>('webview', 'download', { windowId: 0, url: '/no-such-file.bin', path: join(dir, 'missing.bin') }, 25_000);
+		expect(await reached(missing.id, 'interrupted')).toMatchObject({ errorCode: 'http' });
+		expect(existsSync(join(dir, 'missing.bin'))).toBe(false);
+	}, 180_000);
 
 	check('downloads: a handler picks the destination or cancels; a bad decision cancels', async () => {
 		await home();

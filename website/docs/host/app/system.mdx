@@ -79,7 +79,7 @@ Open the OS settings application. Declared return type: `{ opened: boolean }`.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
-| `pane` | `SettingsPane` | Required; one of `'privacy-accessibility'`, `'privacy-screenCapture'`, `'privacy-inputMonitoring'`, `'privacy-fullDiskAccess'`, `'privacy-camera'`, `'privacy-microphone'`, `'notifications'`, `'loginItems'` (the apps that launch at login). |
+| `pane` | `SettingsPane` | Required; one of `'privacy-accessibility'`, `'privacy-screenCapture'`, `'privacy-inputMonitoring'`, `'privacy-fullDiskAccess'`, `'privacy-filesAndFolders'`, `'privacy-camera'`, `'privacy-microphone'`, `'notifications'`, `'loginItems'` (the apps that launch at login). |
 
 macOS opens the matching pane and rejects missing or unknown panes with `invalid_args`. Windows maps supported panes and falls back to the privacy page. Linux launches `gnome-control-center`, ignores the requested pane and resolves `{ opened: true }`; it rejects with `unavailable` when that program cannot launch.
 

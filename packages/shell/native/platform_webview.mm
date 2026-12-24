@@ -1130,17 +1130,24 @@ void platform_register_webview(void) {
     if (d.download || [d.state isEqual:@"requested"] || !download_can_resume(d)) return [c fail:@"unavailable" message:@"download is active or cannot safely resume (requires resume data and a known total length)"];
     if (d.store && d.store != wv.configuration.websiteDataStore) return [c fail:@"invalid_args" message:@"resume in the original web session"];
     if (download_path_busy(d.path, d)) return [c fail:@"unavailable" message:@"download destination is in use by another transfer"];
+    if (d.whole) {
+      d.state = @"finishing"; download_changed(d);
+      return place_download(d, ^{ d.error ? [c fail:@"unavailable" message:d.error] : [c ok:download_snapshot(d)]; });
+    }
     d.state = @"requested"; d.resumed = YES;
     NSData *data = d.resumeData;
-    NSString *path = d.path, *prefix = platform_download_prefix(d.path, d.ident);
-    int64_t checkpointBytes = d.checkpointBytes;
+    NSString *path = download_file(d), *prefix = platform_download_prefix(path, d.ident);
+    int64_t checkpointBytes = d.checkpointBytes, left = d.lastBytes;
+    BOOL staged = d.partial != nil;
     download_changed(d);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
       NSError *error = nil;
-      BOOL restored = platform_download_rewind(path, prefix, checkpointBytes, &error);
+      if (staged) unlink(path.fileSystemRepresentation); // what a quit in the middle left
+      BOOL restored = platform_download_rewind(path, prefix, checkpointBytes, left, &error);
       dispatch_async(dispatch_get_main_queue(), ^{
         if (!restored || !wv.window) {
           d.state = @"interrupted"; d.error = error.localizedDescription ?: @"the download's view is no longer in a window";
+          d.errorCode = restored ? @"unknown" : @"file";
           download_changed(d); [c fail:@"unavailable" message:d.error]; return;
         }
         d.lastBytes = checkpointBytes;
@@ -1148,11 +1155,11 @@ void platform_register_webview(void) {
           [wv resumeDownloadFromResumeData:data completionHandler:^(WKDownload *download) {
             d.download = download; d.store = wv.configuration.websiteDataStore; d.source = s.source;
             download.delegate = g_download_delegate;
-            d.error = nil; track_download(d);
+            d.error = nil; d.errorCode = nil; track_download(d);
             [c ok:download_snapshot(d)];
           }];
         } @catch (NSException *exception) {
-          d.state = @"interrupted"; d.error = [NSString stringWithFormat:@"WebKit resume failed (%@)", exception.name];
+          d.state = @"interrupted"; d.error = [NSString stringWithFormat:@"WebKit resume failed (%@)", exception.name]; d.errorCode = @"unknown";
           download_changed(d); [c fail:@"unavailable" message:d.error];
         }
       });
@@ -1407,7 +1414,8 @@ void platform_register_webview(void) {
       SDWebViewState *__weak weak = s;
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         SDWebViewState *st = weak;
-        st.dismissMenus = NO;
+        // One that comes later is dismissed too: left open, it would hold the timers and the next clicks.
+        if (st.lastMenu) st.dismissMenus = NO;
         [c ok:st.lastMenu ?: NSNull.null];
       });
       return;

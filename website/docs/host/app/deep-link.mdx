@@ -135,15 +135,66 @@ Apple needs three things before a link opens the app:
 
 Then a link opened from another app, such as a mail app, goes straight to yours, which comes to the front. The user can prefer the browser for that domain: Control-click a link in Notes and choose it there.
 
-Inside a browser, the browser decides. Safari shows a banner on the page, with a button that opens the app. Others may show nothing. A link followed from a page of the same domain stays in the browser.
+Inside a browser, the browser decides. Safari shows a banner on the page, with a button that opens the app. Chrome can show the app in its address bar. A browser can only do this with a right that Apple grants it: one that doesn't have it shows nothing, and the website can't change that. A link followed from a page of the same domain stays in the browser.
 
-So don't count on it alone. To open the app from any browser, on every platform, put a link of one of your `schemes` in the page too, for example a button to `svelte-notes://note/1`. Safari asks the user before it opens such a link.
+So don't count on it alone: put [your own button](#open-in-the-app-from-any-browser) in the page too.
 
 The `open` command in Terminal always opens an `https` link in the browser: click a real link to try yours.
 
 To check a domain on a Mac, paste one of its links in Notes and Control-click it: the menu names the app when everything is in place. If it doesn't, `sudo swcutil dl -d app.example.com` shows the file as Apple's servers have it.
 
 For a website Apple's servers can't reach, such as a staging one, write `'staging.example.com?mode=developer'`. macOS then reads the file from the website itself, for an app signed with a development certificate and profile, on a Mac where you ran `sudo swcutil developer-mode -e true`.
+
+## Open in the app, from any browser
+
+A link of one of your `schemes` opens the app from every browser, on every platform. Put it in a bar on the website, with the path of the page:
+
+```svelte src/lib/OpenInApp.svelte
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { page } from '$app/state';
+
+  let shown = $state(false);
+  // /notes/1 on the website is svelte-notes:///notes/1 for the app: three slashes, so it's all path.
+  const link = $derived(`svelte-notes://${page.url.pathname}${page.url.search}`);
+
+  onMount(() => (shown = !localStorage.getItem('no-app-bar')));
+  function close() {
+    localStorage.setItem('no-app-bar', '1');
+    shown = false;
+  }
+</script>
+
+{#if shown}
+  <aside>
+    <a href={link}>Open in the app</a>
+    <button onclick={close}>Not now</button>
+  </aside>
+{/if}
+```
+
+Only the website shows it:
+
+```svelte src/routes/+layout.svelte
+<script lang="ts">
+  import OpenInApp from '#lib/OpenInApp.svelte';
+  let { children } = $props();
+</script>
+
+{#if !import.meta.env.KITOP_DESKTOP}<OpenInApp />{/if}
+{@render children()}
+```
+
+In the app, go to that path:
+
+```ts
+host.deepLink.onOpen(({ urls }) => {
+  const url = new URL(urls.at(-1)!);
+  if (url.protocol === 'svelte-notes:') goto(url.pathname + url.search);
+});
+```
+
+The browser asks the user before it opens the app, and they can usually have it remember the answer. A website can't know whether the app is installed: without it, the link does nothing, or the browser shows an error. Hence the button to close the bar.
 
 ## Platform support
 

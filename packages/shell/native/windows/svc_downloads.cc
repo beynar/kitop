@@ -16,7 +16,7 @@ namespace sd::win {
 namespace fs = std::filesystem;
 
 struct Download {
-  std::string id, url, path, explicitPath, filename, state = "requested", error, handlerId;
+  std::string id, url, path, explicitPath, filename, state = "requested", error, errorCode, handlerId;
   std::string mime;
   bool hasMime = false;
   json source = json::object();
@@ -24,7 +24,7 @@ struct Download {
   ICoreWebView2DownloadStartingEventArgs *starting = nullptr; // held while the handler decides
   ICoreWebView2Deferral *deferral = nullptr;
   EventRegistrationToken bytesToken{}, stateToken{};
-  bool attached = false;
+  bool attached = false, watched = false;
   int64_t received = 0, total = -1;
   double startedAt = 0, updatedAt = 0;
   ULONGLONG lastProgress = 0;
@@ -92,6 +92,7 @@ static json snapshot(const Download *d) {
                                {"startedAt", d->startedAt},
                                {"updatedAt", d->updatedAt}});
   if (!d->error.empty()) m["error"] = d->error;
+  if (!d->errorCode.empty()) m["errorCode"] = d->errorCode;
   return m;
 }
 
@@ -133,6 +134,7 @@ static void load_history() {
     d->startedAt = jnum(m, "startedAt", 0);
     d->updatedAt = jnum(m, "updatedAt", 0);
     d->error = jstr(m, "error");
+    d->errorCode = jstr(m, "errorCode");
     for (const char *key : {"windowId", "popoverId", "viewId"})
       if (m.contains(key)) d->source[key] = m[key];
     g_downloads[d->id] = d;
@@ -223,6 +225,7 @@ static std::string interrupt_message(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON reas
     case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_TIMEOUT:
     case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED:
     case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_SERVER_DOWN: return "the network failed";
+    case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CONTENT_LENGTH_MISMATCH: return "the connection closed before the end";
     case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FAILED:
     case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FORBIDDEN:
     case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_UNAUTHORIZED:
@@ -230,6 +233,33 @@ static std::string interrupt_message(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON reas
     default: return "the download was interrupted (WebView2 reason " + std::to_string((int)reason) + ")";
   }
 }
+
+// WebView2 numbers its reasons by kind: FILE_*, then NETWORK_*, then SERVER_*.
+static const char *interrupt_code(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON reason) {
+  if (reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CONTENT_LENGTH_MISMATCH || reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CERTIFICATE_PROBLEM) return "network";
+  if (reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_NO_RANGE || reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CROSS_ORIGIN_REDIRECT) return "unknown"; // no status says so
+  if (reason >= COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_FAILED && reason < COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED) return "file";
+  if (reason >= COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED && reason < COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FAILED) return "network";
+  if (reason >= COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FAILED && reason < COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED) return "http";
+  return "unknown";
+}
+
+static void interrupted(Download *d, COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON reason) {
+  bool paused = reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED;
+  bool canceled = reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED;
+  d->state = paused ? "paused" : canceled ? "canceled" : "interrupted";
+  d->error = paused || canceled ? "" : interrupt_message(reason);
+  d->errorCode = paused || canceled ? "" : interrupt_code(reason);
+  bool resumable = can_resume(d);
+  if (canceled || !resumable) drop_operation(d);
+  changed(d);
+  json failed{{"error", paused ? "paused" : canceled ? "canceled" : d->error}, {"canceled", paused || canceled}, {"canResume", resumable}};
+  if (!d->errorCode.empty()) failed["errorCode"] = d->errorCode;
+  emit("downloadFailed", with_source(d, failed));
+  answer_waiter(d);
+}
+
+static void watch(Download *d, int looks = 0, INT64 before = -1);
 
 static void on_state_changed(const std::string &id) {
   auto it = g_downloads.find(id);
@@ -241,7 +271,9 @@ static void on_state_changed(const std::string &id) {
   if (state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS) {
     d->state = "downloading";
     d->error.clear();
+    d->errorCode.clear();
     changed(d);
+    watch(d);
     answer_waiter(d);
     return;
   }
@@ -251,6 +283,7 @@ static void on_state_changed(const std::string &id) {
     if (!ec) d->received = (int64_t)size;
     d->state = "completed";
     d->error.clear();
+    d->errorCode.clear();
     drop_operation(d);
     changed(d);
     emit("downloadFinished", with_source(d, json{{"bytes", d->received}}));
@@ -259,17 +292,36 @@ static void on_state_changed(const std::string &id) {
   }
   COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE;
   d->op->get_InterruptReason(&reason);
-  bool paused = reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED;
-  bool canceled = reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED;
-  d->state = paused ? "paused" : canceled ? "canceled" : "interrupted";
-  d->error = paused || canceled ? "" : interrupt_message(reason);
-  bool resumable = can_resume(d);
-  if (canceled || !resumable) drop_operation(d);
-  changed(d);
-  emit("downloadFailed", with_source(d, json{{"error", paused ? "paused" : canceled ? "canceled" : d->error},
-                                             {"canceled", paused || canceled},
-                                             {"canResume", resumable}}));
-  answer_waiter(d);
+  interrupted(d, reason);
+}
+
+// When a server closes before the end of what it announced, WebView2 asks again a few times by itself. Then it raises
+// no event and leaves the operation in progress for ever: only its reason says so. Twenty seconds without a byte after
+// that is an end.
+static void watch(Download *d, int looks, INT64 before) {
+  if (d->watched) return;
+  d->watched = true;
+  run_after(5000, [id = d->id, looks, before] {
+    auto it = g_downloads.find(id);
+    if (it == g_downloads.end()) return;
+    Download *d = it->second;
+    d->watched = false;
+    if (!d->op || d->state != "downloading") return;
+    COREWEBVIEW2_DOWNLOAD_STATE state = COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE;
+    INT64 now = 0;
+    d->op->get_State(&state);
+    d->op->get_InterruptReason(&reason);
+    d->op->get_BytesReceived(&now);
+    bool cut = state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS && reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CONTENT_LENGTH_MISMATCH;
+    if (!cut || now != before) return watch(d, 0, cut ? now : -1);
+    if (looks < 3) return watch(d, looks + 1, now);
+    ICoreWebView2DownloadOperation *op = d->op;
+    op->AddRef();
+    interrupted(d, reason);
+    op->Cancel(); // it would keep the partial file
+    op->Release();
+  });
 }
 
 static void attach_operation(Download *d) {
@@ -315,9 +367,12 @@ static void refuse(Download *d, ICoreWebView2DownloadStartingEventArgs *args, co
   args->put_Cancel(TRUE);
   d->state = state;
   d->error = canceled ? "" : error;
+  d->errorCode = canceled ? "" : "file";
   drop_operation(d);
   changed(d);
-  emit("downloadFailed", with_source(d, json{{"error", error}, {"canceled", canceled}}));
+  json failed{{"error", error}, {"canceled", canceled}};
+  if (!canceled) failed["errorCode"] = d->errorCode;
+  emit("downloadFailed", with_source(d, failed));
 }
 
 static void choose(Download *d, ICoreWebView2DownloadStartingEventArgs *args, const json &decision) {
@@ -337,6 +392,7 @@ static void choose(Download *d, ICoreWebView2DownloadStartingEventArgs *args, co
   attach_operation(d);
   d->state = "downloading";
   changed(d);
+  watch(d);
   emit("downloadStarted", snapshot(d));
 }
 
@@ -484,6 +540,7 @@ static void cancel_download(CallPtr c, bool pause) {
     d->op->Cancel();
     d->state = "canceled";
     d->error.clear();
+    d->errorCode.clear();
     drop_operation(d);
     changed(d);
     emit("downloadFailed", with_source(d, json{{"error", "canceled"}, {"canceled", true}, {"canResume", false}}));
@@ -587,7 +644,9 @@ void register_downloads() {
     if (FAILED(hr)) return c->fail("unavailable", "webview.resumeDownload: " + hresult_message(hr));
     d->state = "downloading";
     d->error.clear();
+    d->errorCode.clear();
     changed(d);
+    watch(d);
     c->ok(snapshot(d));
   });
   reg("webview", "getDownload", [](CallPtr c) {

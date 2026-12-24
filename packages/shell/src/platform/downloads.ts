@@ -2,6 +2,9 @@ import { callPlatform, onPlatform } from './bus';
 import type { WebviewSource, WebviewTarget } from './index';
 
 export type DownloadState = 'requested' | 'downloading' | 'pausing' | 'finishing' | 'paused' | 'completed' | 'interrupted' | 'canceled';
+/** Why a transfer failed. `http`: the server answered 400 or more. `network`: the connection failed, or closed early.
+ *  `file`: the file can't be written where it goes, for example a folder that takes none, or a full disk. */
+export type DownloadErrorCode = 'http' | 'network' | 'file' | 'unknown';
 export type DownloadRecord = WebviewSource & {
 	id: string; url: string; path?: string; suggestedFilename: string; mimeType: string | null;
 	state: DownloadState; receivedBytes: number; totalBytes: number; fraction: number;
@@ -11,7 +14,11 @@ export type DownloadRecord = WebviewSource & {
 	resumeData?: string;
 	/** Bytes in the durable checkpoint; later resumes can rewind to this position. Always 0 on Linux. */
 	resumeBytes?: number;
-	startedAt: number; updatedAt: number; error?: string;
+	startedAt: number; updatedAt: number;
+	/** What happened, in words that can change. */
+	error?: string;
+	/** Only when the transfer failed: not after a pause, a cancel, or a quit in the middle. */
+	errorCode?: DownloadErrorCode;
 };
 export type DownloadRequest = WebviewSource & { id: string; url: string; suggestedFilename: string; mimeType: string | null; size: number };
 export type DownloadDecision = { path: string } | 'cancel' | 'default';

@@ -2,6 +2,22 @@
 
 Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.dev/reference/versioning) says what each kind of release may change.
 
+## 0.1.7
+
+- macOS: a download arrives in `~/Downloads`, `~/Desktop` or `~/Documents` without a question to the user, and even if they refused the app that folder. macOS used to ask at the first download, and after a refusal every one ended `interrupted`. WebKit now writes in the app's own folder, and the app moves the file once it's whole. Your app can still read, replace and delete it. See [Where the file is meanwhile](https://kitop.beynar.workers.dev/host/web/downloads#where-the-file-is-meanwhile).
+- macOS: nothing is at a download's `path` until the file is whole. A half-written file used to be there, and stayed after a failure. A paused download no longer leaves files in the user's folder either: the app keeps them, for 30 days. For a destination on another disk, they are beside it under a hidden name. What 0.1.6 had paused can still resume.
+- macOS: a file replaced by a download (`{ path }`) stays until the new one is whole. It was deleted at the start, and lost if the download failed or was canceled.
+- macOS: when another file takes a download's name before its end, even during a pause, the download takes the next number, and `downloadFinished` has that `path`. A name too long for the number is shortened.
+- macOS: a whole file that can't be moved to its place isn't thrown away. The download is `interrupted` with `canResume`, and `resume()` moves it without downloading it again.
+- macOS: a download the server answers with a status of 400 or more ends `interrupted`, as on Linux. The error page was saved as the file.
+- Linux: a download that resumes no longer replaces a file that took its name during the pause, unless its path was asked for. It takes the next number.
+- Windows: a download whose server closes the connection before the end becomes `interrupted`, about 20 seconds later. WebView2 says nothing then, and it stayed `downloading` for ever.
+- A failed download says why with a stable code: `errorCode` is `http`, `network`, `file` or `unknown`, in its record and in `downloadFailed`. The text of `error` can change. See [the codes](https://kitop.beynar.workers.dev/host/web/downloads#downloadrecord).
+- macOS: `host.permissions.openSettings()` takes `desktopFolder`, `documentsFolder` and `downloadsFolder`, and `host.system.openSettings()` takes `privacy-filesAndFolders`. Both open Files & Folders.
+- The type of `showOpenDialog()` has `defaultPath` and `title`, which already worked on every platform.
+- `kitop create --help` says what the command takes. It created a project in a folder named `--help`, and `kitop init --help` changed the project it was run in.
+- The documentation has [a bar that opens the app from any browser](https://kitop.beynar.workers.dev/host/app/deep-link#open-in-the-app-from-any-browser), for those that show nothing for a Universal Link.
+
 ## 0.1.6
 
 - `downloadAndInstall({ onProgress, signal })` says how far an update is, and can be canceled, from a page or from server code. The phases are `downloading`, `verifying` and `installing`. With a delta patch, `total` is the patch's size. If the patch can't be used, the download starts again with the full archive. See [Progress](https://kitop.beynar.workers.dev/host/app/update#progress).

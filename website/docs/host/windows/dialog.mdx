@@ -27,6 +27,8 @@ All fields in `OpenDialogOptions` are optional:
 | `files` | `boolean` | `true` | Allow choosing files. |
 | `directories` | `boolean` | `false` | Allow choosing directories. macOS supports mixing files and directories. Linux selects folders only when `directories: true, files: false`; Windows selects folders whenever `directories: true`. |
 | `multiple` | `boolean` | `false` | Allow multiple selections. |
+| `defaultPath` | `string` | The last folder used | Folder the panel opens on. |
+| `title` | `string` | System default | What to choose. A title on Linux and Windows, a line above the files on macOS. |
 | `prompt` | `string` | System default | Label of the confirmation button. |
 | `filters` | `DialogFilter[]` | No filter | Allowed file extensions. |
 | `securityScoped` | `boolean` | `false` | macOS: include base64 file bookmarks aligned with `paths`. Ignored on Linux and Windows. |

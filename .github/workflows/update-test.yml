@@ -35,7 +35,7 @@ env:
 
 jobs:
   macos:
-    runs-on: macos-15
+    runs-on: ${{ github.ref == 'refs/heads/ci-try' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -47,7 +47,7 @@ jobs:
           (cd packages/shell && bun install --frozen-lockfile)
           (cd examples/notes && bun install --frozen-lockfile)
       - name: 0.1.0, 0.2.0 and 0.3.0
-        run: packages/shell/test/update-real/build.sh "$RUNNER_TEMP/update" darwin-arm64
+        run: packages/shell/test/update-real/build.sh "$RUNNER_TEMP/update" "darwin-$(uname -m | sed s/x86_64/x64/)"
       - name: 0.1.0 updates itself
         working-directory: examples/notes
         env:

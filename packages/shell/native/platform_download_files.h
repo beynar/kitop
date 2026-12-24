@@ -2,4 +2,12 @@
 #import <Foundation/Foundation.h>
 NSString *platform_download_prefix(NSString *path, NSString *ident);
 BOOL platform_download_checkpoint(NSString *path, NSString *prefix, int64_t *bytes, NSError **error);
-BOOL platform_download_rewind(NSString *path, NSString *prefix, int64_t bytes, NSError **error);
+// 0 for anything but a file.
+int64_t platform_download_size(NSString *path);
+// `left` is the size the partial file had when the transfer last stopped. Refuses when something else is at `path`.
+BOOL platform_download_rewind(NSString *path, NSString *prefix, int64_t bytes, int64_t left, NSError **error);
+// "report.pdf" → "report (1).pdf", shortened to what a disk takes. 0 only shortens.
+NSString *platform_download_numbered(NSString *path, int number);
+// Moves a finished transfer to `path`. Unless it replaces, a file already there stays, and the error is EEXIST.
+// `file` is still where it was after a failure.
+BOOL platform_download_place(NSString *file, NSString *path, BOOL replaces, NSError **error);

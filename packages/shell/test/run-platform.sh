@@ -6,7 +6,7 @@ P=0; F=0; S=0
 for suite in test/platform/*.ts; do
   case "$(basename "$suite")" in
     linux-*) continue ;; # Linux suites: test/run-platform-linux.sh (Docker)
-    _*) continue ;; # helpers of the Linux suites
+    _*) continue ;; # helpers of other suites
   esac
   # KITOP_DEV: pages come from the harness's server, not through a packaged app's gate, as under Vite.
   # No suite is worth a stuck runner, and macOS has no timeout(1).

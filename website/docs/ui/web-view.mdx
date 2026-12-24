@@ -46,6 +46,8 @@ host.webview.onDownloadProgress(({ id, fraction }) => (progress = fraction));
 host.webview.onDownloadFinished(({ path }) => host.shell.showItemInFolder(path));
 ```
 
+On macOS, this needs no permission for the user's folders, even if they refused your app their Downloads folder. See [where the file is meanwhile](/host/web/downloads#where-the-file-is-meanwhile).
+
 To choose the destination, install one app-wide handler and return `{ path }`, `'cancel'` or `'default'`. Await the installation before starting a download:
 
 ```ts
@@ -55,7 +57,7 @@ const stop = await host.downloads.onRequested(async ({ suggestedFilename }) => {
 });
 ```
 
-`host.downloads` also lists records (history survives relaunches) and pauses, resumes and cancels transfers: `pause(id)`, `resume(id)`, `cancel(id)`, `list()`. See the [downloads reference](/host/web/downloads) for the record shape, resume behavior and timeouts.
+`host.downloads` also lists records (history survives relaunches) and pauses, resumes and cancels transfers: `pause(id)`, `resume(id)`, `cancel(id)`, `list()`. A failed one says why in `errorCode`: the server, the network or the file. See the [downloads reference](/host/web/downloads) for the record shape, resume behavior and timeouts.
 
 ## Print and PDF
 

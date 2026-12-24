@@ -80,11 +80,12 @@ static void target_op(const std::string &name, TargetOp body) {
 // Downloads
 
 struct Download {
-  std::string id, url, path, explicitPath, filename, state = "requested", error, handlerId, mime, failure;
+  std::string id, url, path, explicitPath, filename, state = "requested", error, errorCode, handlerId, mime, failure, failureCode;
   std::string stopAs; // pause or cancel asked: what the end of the transfer means
   bool hasMime = false, holding = false, failed = false;
   bool encoded = false;     // Content-Encoding: the length is the server's, what's saved is decoded
   bool restarted = false;   // resumed: the destination is already chosen
+  bool replaces = false;    // the path was asked for: a file already there is replaced
   bool restartable = false; // a GET over http(s): downloading it again is the same download
   json source = json::object();
   WebKitDownload *op = nullptr; // this run, until it ends
@@ -125,6 +126,7 @@ static json snapshot(const Download *d) {
                                {"updatedAt", d->updatedAt}});
   if (resumable) m["resumeBytes"] = 0; // resuming starts the file over
   if (!d->error.empty()) m["error"] = d->error;
+  if (!d->errorCode.empty()) m["errorCode"] = d->errorCode;
   return m;
 }
 
@@ -143,6 +145,7 @@ static void save_history() {
   for (size_t i = 0; i < all.size() && i < kHistory; i++) {
     json item = snapshot(all[i]);
     item["restartable"] = all[i]->restartable;
+    if (all[i]->replaces) item["replaces"] = true;
     items.push_back(item);
   }
   std::string file = history_path();
@@ -171,6 +174,7 @@ static void load_history() {
     d->filename = text_of(m, "suggestedFilename");
     if (m.contains("mimeType") && m["mimeType"].is_string()) d->mime = m["mimeType"], d->hasMime = true;
     d->state = m.contains("state") ? text_of(m, "state") : "interrupted";
+    d->replaces = m.contains("replaces") && m["replaces"].is_boolean() && m["replaces"].get<bool>();
     d->restartable = m.contains("restartable") && m["restartable"].is_boolean() && m["restartable"].get<bool>();
     // Its transfer went with the last run, and what it had written with it.
     if (active(d)) {
@@ -182,6 +186,7 @@ static void load_history() {
     d->startedAt = number_of(m, "startedAt", 0);
     d->updatedAt = number_of(m, "updatedAt", 0);
     d->error = text_of(m, "error");
+    d->errorCode = text_of(m, "errorCode");
     for (const char *key : {"windowId", "popoverId", "viewId"})
       if (m.contains(key)) d->source[key] = m[key];
     g_downloads[d->id] = d;
@@ -247,23 +252,33 @@ static void answer_waiter(Download *d) {
 }
 
 /// Refuse the destination: the transfer doesn't begin. WebKit may still report on it: not to us.
-static void refuse(Download *d, const std::string &state, const std::string &error, bool canceled) {
+static void refuse(Download *d, const std::string &state, const std::string &error, bool canceled, const char *code = "file") {
   d->holding = false;
   d->state = state;
   d->error = canceled ? "" : error;
+  d->errorCode = canceled ? "" : code;
   WebKitDownload *op = d->op;
   g_signal_handlers_disconnect_by_data(op, d);
   d->op = nullptr;
   g_signal_connect(op, "finished", G_CALLBACK(+[](WebKitDownload *o, gpointer) { g_object_unref(o); }), nullptr);
   webkit_download_cancel(op);
   changed(d);
-  emit("downloadFailed", with_source(d, json{{"error", error}, {"canceled", canceled}, {"canResume", can_resume(d)}}));
+  json failed{{"error", error}, {"canceled", canceled}, {"canResume", can_resume(d)}};
+  if (!d->errorCode.empty()) failed["errorCode"] = d->errorCode;
+  emit("downloadFailed", with_source(d, failed));
   answer_waiter(d);
 }
 
-static void set_destination(Download *d, const std::string &path, bool replace) {
+static std::string file_name(const Download *d) {
+  gchar *base = g_path_get_basename(d->filename.empty() ? "download" : d->filename.c_str());
+  std::string name = base;
+  g_free(base);
+  return name == "/" ? "download" : name.empty() || name[0] == '.' ? "download" + name : name;
+}
+
+static void set_destination(Download *d, const std::string &path) {
   gchar *uri = g_filename_to_uri(path.c_str(), nullptr, nullptr);
-  webkit_download_set_allow_overwrite(d->op, replace);
+  webkit_download_set_allow_overwrite(d->op, d->replaces);
   webkit_download_set_destination(d->op, uri);
   g_free(uri);
 }
@@ -272,14 +287,8 @@ static void choose(Download *d, const json &decision) {
   d->holding = false;
   if (decision.is_string() && decision.get<std::string>() == "cancel") return refuse(d, "canceled", "canceled before saving", true);
   std::string path = expand_home(decision.is_object() ? text_of(decision, "path") : d->explicitPath);
-  bool replace = !path.empty();
-  if (path.empty()) {
-    gchar *base = g_path_get_basename(d->filename.empty() ? "download" : d->filename.c_str());
-    std::string name = base;
-    g_free(base);
-    if (name.empty() || name[0] == '.' || name == "/") name = "download" + (name == "/" ? "" : name);
-    path = unique_path(download_dir(), name);
-  }
+  d->replaces = !path.empty();
+  if (path.empty()) path = unique_path(download_dir(), file_name(d));
   if (path_busy(path, d)) return refuse(d, "interrupted", "download destination is in use by another transfer", false);
   if (g_file_test(path.c_str(), G_FILE_TEST_IS_DIR)) return refuse(d, "interrupted", "download destination is a directory", false);
   gchar *dir = g_path_get_dirname(path.c_str());
@@ -288,7 +297,7 @@ static void choose(Download *d, const json &decision) {
   if (made != 0) return refuse(d, "interrupted", std::string("destination unavailable: ") + g_strerror(why), false);
   d->path = path;
   d->state = "downloading";
-  set_destination(d, path, replace);
+  set_destination(d, path);
   changed(d);
   emit("downloadStarted", snapshot(d));
 }
@@ -307,12 +316,18 @@ static gboolean on_decide_destination(WebKitDownload *op, gchar *suggested, Down
   d->mime = d->hasMime ? mime : "";
   // WebKit would save the error page as the file.
   if (status >= 400) {
-    refuse(d, "interrupted", "the server answered " + std::to_string(status), false);
+    refuse(d, "interrupted", "the server answered " + std::to_string(status), false, "http");
     return TRUE;
   }
   if (d->restarted) {
     d->restarted = false;
-    set_destination(d, d->path, true);
+    // Another file can have the name by now.
+    if (!d->replaces && g_file_test(d->path.c_str(), G_FILE_TEST_EXISTS)) {
+      gchar *dir = g_path_get_dirname(d->path.c_str());
+      d->path = unique_path(dir, file_name(d));
+      g_free(dir);
+    }
+    set_destination(d, d->path);
     changed(d);
     return TRUE;
   }
@@ -350,14 +365,18 @@ static void on_received(WebKitDownload *op, guint64, Download *d) {
 static void on_failed(WebKitDownload *, GError *error, Download *d) {
   d->failed = true;
   d->failure = error && error->message ? error->message : "download failed";
+  d->failureCode = g_error_matches(error, WEBKIT_DOWNLOAD_ERROR, WEBKIT_DOWNLOAD_ERROR_DESTINATION) ? "file"
+                   : g_error_matches(error, WEBKIT_DOWNLOAD_ERROR, WEBKIT_DOWNLOAD_ERROR_NETWORK)   ? "network"
+                                                                                                    : "unknown";
 }
 
 // Comes after `failed` too, so that's where a transfer ends either way.
 static void on_finished(WebKitDownload *op, Download *d) {
   d->received = std::max<int64_t>(d->received, (int64_t)webkit_download_get_received_data_length(op));
   bool failed = d->failed;
-  std::string failure = d->failure, stop = d->stopAs;
+  std::string failure = d->failure, code = d->failureCode, stop = d->stopAs;
   d->failed = false;
+  d->errorCode.clear();
   d->failure.clear();
   d->stopAs.clear();
   drop_operation(d);
@@ -368,6 +387,7 @@ static void on_finished(WebKitDownload *op, Download *d) {
     g_unlink(d->path.c_str());
     failed = true;
     failure = "the connection closed after " + std::to_string(d->received) + " of " + std::to_string(d->total) + " bytes";
+    code = "network";
   }
   if (!failed) {
     d->state = "completed";
@@ -385,11 +405,14 @@ static void on_finished(WebKitDownload *op, Download *d) {
   } else {
     d->state = "interrupted";
     d->error = failure;
+    d->errorCode = code;
   }
   bool canceled = !stop.empty();
   std::string reported = !d->error.empty() ? d->error : stop;
   changed(d);
-  emit("downloadFailed", with_source(d, json{{"error", reported}, {"canceled", canceled}, {"canResume", can_resume(d)}}));
+  json report{{"error", reported}, {"canceled", canceled}, {"canResume", can_resume(d)}};
+  if (!d->errorCode.empty()) report["errorCode"] = d->errorCode;
+  emit("downloadFailed", with_source(d, report));
   answer_waiter(d);
 }
 
@@ -530,6 +553,7 @@ static void register_downloads() {
     d->restarted = true;
     d->received = 0;
     d->error.clear();
+    d->errorCode.clear();
     d->source = t.source;
     d->state = "downloading";
     attach_operation(d, webkit_web_view_download_uri(t.wv, d->url.c_str()));

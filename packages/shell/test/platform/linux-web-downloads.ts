@@ -268,7 +268,7 @@ export default async (t: Harness) => {
   const broken = await start(`${base}/broken`);
   const brokenEvent = await nextEvent("downloadFailed", broken);
   const brokenEnd = await ended(broken);
-  t.check("HTTP 500: interrupted, says so", brokenEnd.state === "interrupted" && /500/.test(brokenEnd.error) && brokenEvent?.canceled === false && /500/.test(brokenEvent.error), { brokenEnd, brokenEvent });
+  t.check("HTTP 500: interrupted, says so", brokenEnd.state === "interrupted" && /500/.test(brokenEnd.error) && brokenEnd.errorCode === "http" && brokenEvent?.canceled === false && /500/.test(brokenEvent.error) && brokenEvent.errorCode === "http", { brokenEnd, brokenEvent });
   t.check("…no error page saved as the file", !existsSync(`${dir}/broken`) && brokenEnd.path === undefined && brokenEnd.canResume === false, readdirSync(dir));
   const missing = await start(`${base}/missing`);
   t.check("HTTP 404, an attachment: the same", /404/.test((await ended(missing)).error) && !existsSync(`${dir}/missing.txt`));
@@ -278,14 +278,17 @@ export default async (t: Harness) => {
   const cut = await start(`${slowBase}/cut`);
   const cutEvent = await nextEvent("downloadFailed", cut);
   const cutEnd = await ended(cut);
-  t.check("cut off halfway: interrupted, with the network's error", cutEnd.state === "interrupted" && !!cutEnd.error && /1000 of 100000/.test(cutEnd.error) && cutEvent?.canceled === false && cutEnd.receivedBytes === 1000 && cutEnd.totalBytes === 100000, { cutEnd, cutEvent });
+  t.check("cut off halfway: interrupted, with the network's error", cutEnd.state === "interrupted" && !!cutEnd.error && /1000 of 100000/.test(cutEnd.error) && cutEnd.errorCode === "network" && cutEvent?.errorCode === "network" && cutEvent.canceled === false && cutEnd.receivedBytes === 1000 && cutEnd.totalBytes === 100000, { cutEnd, cutEvent });
   t.check("…nothing left on disk, and it can start again", !existsSync(`${dir}/cut`) && noPartial(dir) && cutEnd.canResume === true && cutEnd.resumeBytes === 0, { cutEnd, files: readdirSync(dir) });
   cutHealed = true;
   const cutResumed = await wv("resumeDownload", { id: cut });
-  t.check("resume after the failure: the server came back, the whole file", cutResumed.ok && (await ended(cut)).state === "completed" && sameBytes(`${dir}/cut`, fast) && (await record(cut)).error === undefined, await record(cut));
-  const nowhere = await start("http://127.0.0.1:1/refused.bin");
-  const nowhereEnd = await ended(nowhere);
-  t.check("nothing listening: interrupted", nowhereEnd.state === "interrupted" && !!nowhereEnd.error, nowhereEnd);
+  t.check("resume after the failure: the server came back, the whole file", cutResumed.ok && (await ended(cut)).state === "completed" && sameBytes(`${dir}/cut`, fast) && (await record(cut)).error === undefined && (await record(cut)).errorCode === undefined, await record(cut));
+  const gone = Bun.serve({ port: 0, fetch: () => new Response() }), closed = gone.port;
+  await gone.stop(true);
+  for (const [what, url] of [["nothing listening", `http://127.0.0.1:${closed}/x.bin`], ["no such server", "http://nowhere.invalid/x.bin"]] as const) {
+    const nowhere = await ended(await start(url));
+    t.check(`${what}: interrupted`, nowhere.state === "interrupted" && !!nowhere.error && nowhere.errorCode === "network", nowhere);
+  }
 
   // ---- pause and resume: a cancel, and the whole file again ----------------------------
   const pausing = await start(`${slowBase}/slow/paused.bin`);
@@ -313,6 +316,17 @@ export default async (t: Harness) => {
   t.check("the server was asked for the whole file twice: no Range, no byte-for-byte resume", asked.length === 2 && asked.every((r) => r.range === null), asked);
   t.check("…and the file is exactly what it sent", resumedEnd?.bytes === whole.length && sameBytes(`${dir}/paused.bin`, whole) && (await record(pausing)).state === "completed");
   t.check("a resume doesn't announce a new download", events("downloadStarted", pausing).length === startsBefore);
+
+  // Another file takes the name during the pause: it stays, unless the path was asked for.
+  for (const [what, path] of [["a name of its own", undefined], ["a path that was asked for", `${dir}/asked.bin`]] as const) {
+    const id = await start(`${slowBase}/slow/${path ? "other" : "asleep"}.bin`, path);
+    await transferring(id);
+    const at = (await wv("pauseDownload", { id })).value.path;
+    writeFileSync(at, "mine");
+    await wv("resumeDownload", { id });
+    const end = await ended(id), stays = readFileSync(at, "utf8") === "mine";
+    t.check(`a file put there during a pause, ${what}: ${path ? "replaced" : "stays"}`, end.state === "completed" && sameBytes(end.path, whole) && (path ? end.path === at : stays && end.path === at.replace(".bin", " (1).bin")), { end, at });
+  }
 
   // A POST can't be asked for again: it's a cancel with nothing to come back to.
   await inView(`(() => { const f = document.createElement('form'); f.method = 'post'; f.action = '${slowBase}/slowpost'; document.body.append(f); f.submit(); return 1 })()`);
@@ -370,7 +384,7 @@ export default async (t: Harness) => {
   await requested(toDir);
   await wv("decideDownload", { id: toDir, handlerId: "h1", decision: { path: ROOT } });
   const toDirEnd = await ended(toDir);
-  t.check("a directory as destination: interrupted", toDirEnd.state === "interrupted" && /directory/.test(toDirEnd.error), toDirEnd);
+  t.check("a directory as destination: interrupted", toDirEnd.state === "interrupted" && /directory/.test(toDirEnd.error) && toDirEnd.errorCode === "file", toDirEnd);
   const running = await start(`${slowBase}/slow/running.bin`);
   await requested(running);
   await wv("decideDownload", { id: running, handlerId: "h1", decision: { path: `${ROOT}/busy.bin` } });

@@ -19,20 +19,30 @@ Records describe both live transfers and saved history.
 | `url` | `string` | Original request URL. |
 | `windowId` | `number` (optional) | Source window. |
 | `popoverId`, `viewId` | `string` (optional) | Source popover or embedded view. These source fields form `WebviewSource`. |
-| `path` | `string` (optional) | Selected destination. |
+| `path` | `string` (optional) | Where the file goes. It may only be there [once it's whole](#where-the-file-is-meanwhile), and under the next free name if this one was taken meanwhile. |
 | `suggestedFilename` | `string` | Filename suggested by the response. |
 | `mimeType` | `string \| null` | Response MIME type when known. |
 | `state` | `DownloadState` | Current state; see below. |
 | `receivedBytes` | `number` | Received byte count. |
 | `totalBytes` | `number` | Expected length, or `-1` if unknown. |
 | `fraction` | `number` | Progress from 0 to 1, or `-1` if unknown; 1 when completed. |
-| `canResume` | `boolean` | Resume data and a known total length are available for a paused, canceled or interrupted transfer. |
+| `canResume` | `boolean` | `resume()` can end a paused, canceled or interrupted transfer: resume data and a known total length are available, or the file is whole and [only has to be moved](#where-the-file-is-meanwhile). |
 | `resumeData` | `string` (optional) | Opaque native checkpoint reference; not the WebKit resume bytes. |
 | `resumeBytes` | `number` (optional) | Byte position in the durable checkpoint; later resumes may rewind to it. |
 | `startedAt`, `updatedAt` | `number` | Milliseconds since the Unix epoch. |
-| `error` | `string` (optional) | Failure or interruption description. |
+| `error` | `string` (optional) | What happened, in words that can change. |
+| `errorCode` | `DownloadErrorCode` (optional) | Why the transfer failed; see below. |
 
 `DownloadState` is `'requested' | 'downloading' | 'pausing' | 'finishing' | 'paused' | 'completed' | 'interrupted' | 'canceled'`. `pausing` covers cancellation and checkpoint capture. `finishing` means the completed file is being validated; resumed files must match the known total length before reaching `completed`.
+
+`DownloadErrorCode` says why a transfer failed. It isn't set after a pause or a cancel, nor when the app quit in the middle:
+
+| Code | The transfer failed because |
+| --- | --- |
+| `http` | The server refused: it answered with a status of 400 or more. The error page isn't saved. |
+| `network` | The connection failed, or closed before the end. |
+| `file` | The file can't be written where it goes: a folder that takes none, a locked file to replace, a full disk. |
+| `unknown` | Something else. |
 
 ### `DownloadRequest` and `DownloadDecision`
 
@@ -128,11 +138,24 @@ Cancels an active transfer and resolves `DownloadRecord` after native cancellati
 
 Rejects with `invalid_args` for an unknown id, or `unavailable` if the download is not transferring or is already pausing. Unlike the legacy `webview.cancelDownload`, this method resolves the record rather than `null`.
 
+## Where the file is meanwhile
+
+On macOS, a download is written in the app's own folder, `kitop-downloads` in [`userData`](/host/app/app#getpathname), and moved to `path` once it's whole:
+
+- Saving in `~/Downloads`, `~/Desktop` or `~/Documents` asks the user nothing and needs no permission. If they refused your app one of these folders, its downloads still arrive there, and your app can read them.
+- With `{ path }`, what's there when the new file is whole is replaced, and not before: a download that fails or is canceled leaves it. To replace a file your app didn't put in one of these folders, macOS asks the user. If they refuse, the download is `interrupted` with the code `file`.
+- Without an explicit path, a file that takes the name meanwhile isn't replaced. The download gets the next number, and `downloadFinished` has its real `path`.
+- When the whole file can't be moved to `path`, for example because its folder became read-only, the download is `interrupted` with the code `file`, and `canResume` stays `true`. The app keeps the file for 30 days, and `resume(id)` moves it without downloading it again.
+
+For a destination on another disk, the file is written beside `path` under a hidden name, `.sd-dl-….partial`: this disk may have no room for it. macOS can ask the user before the app writes on an external disk or a network one.
+
+On Linux, the file is at `path` with `.wkdownload` at the end until it's whole.
+
 ## Resume data and history
 
 WebKit resume bytes and request credentials stay native. `resumeData` is an opaque reference: resume with the record's `id`, not by decoding or passing that string.
 
-A hidden `.sd-dl-….resume-prefix` checkpoint beside the destination preserves the captured bytes. Completion removes the checkpoint. The first checkpoint is kept across later pauses, so progress can rewind to `resumeBytes` and download those bytes again.
+A checkpoint preserves the captured bytes, in the app's folder, or in a hidden `.sd-dl-….resume-prefix` file beside a destination on another disk. Completion removes the checkpoint. The app's folder keeps one for 30 days: the download then can't resume any more. A download paused by kitop 0.1.6 or before has its partial file at `path`: `resume()` rejects while another file is there instead. The first checkpoint is kept across later pauses, so progress can rewind to `resumeBytes` and download those bytes again.
 
 Records and captured resume data survive relaunches. Previously active transfers are loaded as `interrupted`; the app does not restart them automatically. Recovery requires previously captured resume data, a known total length and the checkpoint file. History alone does not make a transfer resumable.
 
@@ -148,7 +171,7 @@ Subscribes to progress and state changes with `(download: DownloadRecord) => voi
 | `downloadStarted` | `DownloadRecord` | A destination is accepted and the transfer starts. |
 | `downloadProgress` | `DownloadRecord` | Received bytes increase. |
 | `downloadFinished` | `WebviewSource & { id: string; url: string; path?: string; bytes: number }` | The saved file passes completion checks. |
-| `downloadFailed` | `WebviewSource & { id: string; url: string; path?: string; error: string; canceled: boolean; canResume?: boolean }` | Failure, pause or cancellation. |
+| `downloadFailed` | `WebviewSource & { id: string; url: string; path?: string; error: string; errorCode?: DownloadErrorCode; canceled: boolean; canResume?: boolean }` | Failure, pause or cancellation. |
 
 `host.on('downloadChanged', callback)` and the other raw event subscriptions also return an unsubscribe function. Pausing and canceling emit `downloadFailed` with `canceled: true`; use the current `DownloadRecord` to distinguish their states.
 
@@ -159,8 +182,8 @@ Subscribes to progress and state changes with `(download: DownloadRecord) => voi
 | `onRequested`, `get`, `list`, `pause`, `cancel`, `onChanged` | ✓ | ✓ | ✓ |
 | `resume` | ✓ | starts over² | same run¹ |
 
-1. WebView2 keeps the transfer: on Windows `pause` suspends it instead of canceling with a checkpoint, and `resume` continues it. `canResume` is what WebView2 reports, `resumeData` and `resumeBytes` are never set, and `finishing` isn't used. Transfers don't survive the app: after a relaunch a paused or active download is `interrupted` with `canResume: false`. History keeps the newest 200 records.
-2. WebKitGTK can't pause, gives no resume data and can't ask a server for a range. On Linux `pause` cancels the transfer and the partial file is deleted, and `resume` downloads the whole file again to the same destination, as the same record, with `receivedBytes` back at 0. So `canResume` means a GET over http(s) with a destination, in the `paused` or `interrupted` state, whatever the length, and also after a relaunch. `resumeBytes` is always 0 and `resumeData` is never set. A POST, a `blob:` or a `data:` download ends `interrupted` when paused, with `canResume: false`. A canceled download doesn't resume. `finishing` isn't used. The server may send a different file by then. An HTTP status from 400 up ends `interrupted` instead of saving the error page, as on Windows, and so does a connection closed before the `Content-Length`. History keeps the newest 200 records.
+1. WebView2 keeps the transfer: on Windows `pause` suspends it instead of canceling with a checkpoint, and `resume` continues it. `canResume` is what WebView2 reports, `resumeData` and `resumeBytes` are never set, and `finishing` isn't used. When a server closes before the end, WebView2 asks again by itself, and the record becomes `interrupted` about 20 seconds after it gave up. Transfers don't survive the app: after a relaunch a paused or active download is `interrupted` with `canResume: false`. History keeps the newest 200 records.
+2. WebKitGTK can't pause, gives no resume data and can't ask a server for a range. On Linux `pause` cancels the transfer and the partial file is deleted, and `resume` downloads the whole file again to the same destination, as the same record, with `receivedBytes` back at 0. If another file has taken that name since, the download takes the next number, or replaces it when the path was asked for. So `canResume` means a GET over http(s) with a destination, in the `paused` or `interrupted` state, whatever the length, and also after a relaunch. `resumeBytes` is always 0 and `resumeData` is never set. A POST, a `blob:` or a `data:` download ends `interrupted` when paused, with `canResume: false`. A canceled download doesn't resume. `finishing` isn't used. The server may send a different file by then. A connection closed before the `Content-Length` ends `interrupted`. History keeps the newest 200 records.
 
 ## Example
 

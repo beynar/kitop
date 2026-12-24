@@ -31,7 +31,7 @@ export { oauth, OAuthError, type AuthorizeOptions, type AuthorizeResult, type Ex
 export { LogicalPosition, PhysicalPosition, LogicalSize, PhysicalSize } from './dpi';
 export type { Position, Size } from './dpi';
 export { downloads } from './downloads';
-export type { DownloadState, DownloadRecord, DownloadRequest, DownloadDecision } from './downloads';
+export type { DownloadState, DownloadErrorCode, DownloadRecord, DownloadRequest, DownloadDecision } from './downloads';
 export { files } from './files';
 export type { BookmarkAccess } from './files';
 export { sessions } from './sessions';
@@ -859,6 +859,10 @@ export type OpenDialogOptions = {
 	files?: boolean;
 	directories?: boolean;
 	multiple?: boolean;
+	/** The folder it opens on. */
+	defaultPath?: string;
+	/** What to choose. macOS shows it above the files: its panel has no title. */
+	title?: string;
 	prompt?: string;
 	filters?: DialogFilter[];
 };
@@ -950,6 +954,7 @@ export type SettingsPane =
 	| 'privacy-screenCapture'
 	| 'privacy-inputMonitoring'
 	| 'privacy-fullDiskAccess'
+	| 'privacy-filesAndFolders'
 	| 'privacy-camera'
 	| 'privacy-microphone'
 	| 'notifications'
@@ -1793,7 +1798,7 @@ export type DownloadProgressEvent = DownloadBase & {
 	fraction: number;
 };
 export type DownloadFinishedEvent = DownloadBase & { path: string; bytes: number };
-export type DownloadFailedEvent = DownloadBase & { error: string; canceled: boolean };
+export type DownloadFailedEvent = DownloadBase & { error: string; errorCode?: import('./downloads').DownloadErrorCode; canceled: boolean; canResume?: boolean };
 
 // ── permissions ─────────────────────────────────────────────────────
 // Declared in desktop.config.ts `permissions` (reason per permission), injected
@@ -1812,6 +1817,7 @@ const SETTINGS_ONLY = new Set<string>(['screenRecording', 'accessibility', 'inpu
 const PANES: Record<string, string> = {
 	screenRecording: 'privacy-screenCapture', accessibility: 'privacy-accessibility', inputMonitoring: 'privacy-inputMonitoring',
 	fullDiskAccess: 'privacy-fullDiskAccess', camera: 'privacy-camera', microphone: 'privacy-microphone', notifications: 'notifications',
+	desktopFolder: 'privacy-filesAndFolders', documentsFolder: 'privacy-filesAndFolders', downloadsFolder: 'privacy-filesAndFolders',
 };
 
 function requireDeclared(name: string, op: string) {

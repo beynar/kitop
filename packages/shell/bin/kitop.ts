@@ -75,7 +75,7 @@ async function init() {
 }
 
 async function create(dir: string | undefined) {
-  if (!dir) throw new Error("usage: kitop create <directory>");
+  if (!dir || dir.startsWith("-")) throw new Error(`usage: kitop ${USAGE.create}`);
   const target = resolve(dir);
   if (existsSync(target) && require("node:fs").readdirSync(target).length) throw new Error(`${target} is not empty`);
   const name = basename(target).toLowerCase().replace(/[^a-z0-9-]+/g, "-");
@@ -244,7 +244,7 @@ async function icon(args: string[]) {
 
 /** `kitop add rust|go|python`: a working native plugin wired to the SDK in this package. */
 function addPlugin(lang: string | undefined) {
-  if (lang !== "rust" && lang !== "go" && lang !== "python") throw new Error("usage: kitop add rust|go|python");
+  if (lang !== "rust" && lang !== "go" && lang !== "python") throw new Error(`usage: kitop ${USAGE.add}`);
   const dir = join(root, "native", lang);
   if (existsSync(dir)) throw new Error(`native/${lang} exists — left as is`);
   if (lang === "python") {
@@ -290,8 +290,20 @@ function addPlugin(lang: string | undefined) {
   console.log(`\n  \`bun run dev\` builds it (${lang === "rust" ? "cargo" : "go"} needed) and types native.hello in src/native.d.ts.\n`);
 }
 
+const asksHelp = (arg: string | undefined) => arg === "--help" || arg === "-h";
+/** What the commands of this file take. Vite answers for dev and build, updater-cli.ts for keygen and release. */
+const USAGE: Record<string, string> = {
+  create: "create <directory>",
+  init: "init",
+  doctor: "doctor",
+  icon: "icon [source] [--background <color>] [--out <directory>]",
+  add: "add rust|go|python",
+  preflight: "preflight <App.app>",
+};
+
 try {
-  if (cmd === "init") await init();
+  if (cmd && Object.hasOwn(USAGE, cmd) && rest.some(asksHelp)) console.log(`usage: kitop ${USAGE[cmd]} — see ${shell.homepage}/reference/cli#${cmd}`);
+  else if (cmd === "init") await init();
   else if (cmd === "dev" || cmd === "build") {
     for (const run of viteRuns(cmd, rest)) {
       const vite = Bun.spawn(["bunx", "--bun", "vite", cmd, ...run.args], {
@@ -309,7 +321,7 @@ try {
   else if (cmd === "doctor") await doctor();
   else if (cmd === "preflight") {
     const app = rest[0];
-    if (!app) throw new Error("usage: kitop preflight <App.app>");
+    if (!app) throw new Error(`usage: kitop ${USAGE.preflight}`);
     const { notaryPreflight, formatPreflight } = await import("../src/build/notary-preflight.ts");
     const issues = await notaryPreflight(resolve(app));
     console.log(formatPreflight(issues));
@@ -318,7 +330,7 @@ try {
   else if (cmd === "release") await $`bun ${join(import.meta.dir, "../scripts/updater-cli.ts")} ${rest}`;
   else {
     console.log(`usage: kitop <create|init|dev|build|doctor|icon|add|preflight|keygen|release> — see ${shell.homepage}/reference/cli`);
-    process.exit(cmd ? 1 : 0);
+    process.exit(!cmd || cmd === "help" || asksHelp(cmd) ? 0 : 1);
   }
 } catch (err) {
   console.error(`kitop: ${(err as Error).message}`);

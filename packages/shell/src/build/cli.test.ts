@@ -1,6 +1,6 @@
 // The kitop command itself, run the way a shell runs it: exit codes are part of what it promises.
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import shell from "../../package.json";
@@ -46,6 +46,24 @@ function project(): string {
   installed(dir, "svelte", "5.57.3");
   return dir;
 }
+
+describe("--help", () => {
+  test("says what a command takes, and does nothing else", () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "package.json"), "{}");
+    for (const [cmd, takes] of [["create", "create <directory>"], ["init", "init"], ["add", "add rust|go|python"]] as const) {
+      for (const flag of ["--help", "-h"]) {
+        const r = run(dir, cmd, flag);
+        expect(r.code).toBe(0);
+        expect(r.out).toContain(`usage: kitop ${takes}`);
+      }
+    }
+    expect(run(dir, "--help").code).toBe(0);
+    expect(run(dir, "create", "--name").code).toBe(1);
+    expect(readdirSync(dir)).toEqual(["package.json"]);
+    expect(readFileSync(join(dir, "package.json"), "utf8")).toBe("{}");
+  });
+});
 
 describe("kitop create", () => {
   const scaffold = () => {
