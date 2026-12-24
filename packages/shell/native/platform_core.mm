@@ -177,6 +177,7 @@ void platform_page_replaced(int native_id) {
   platform_app_page_unloaded(native_id);
   platform_sessions_page_unloaded(native_id);
   platform_links_page_gone(native_id);
+  platform_swipe_page_unloaded(native_id);
 }
 
 void platform_page_unloaded(int native_id) {
@@ -468,6 +469,7 @@ void platform_init(void) {
   platform_register_webview();
   platform_register_capture();
   platform_register_view();
+  platform_register_swipe();
   install_app_delegate_hooks();
 
   NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;

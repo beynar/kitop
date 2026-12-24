@@ -1,6 +1,6 @@
 {
 	"name": "kitop",
-	"version": "0.1.8",
+	"version": "0.1.9",
 	"license": "MIT",
 	"type": "module",
 	"description": "Desktop apps from an unmodified SvelteKit app: one Vite plugin, one config file, a signed single-binary .app.",

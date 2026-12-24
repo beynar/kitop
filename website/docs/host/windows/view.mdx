@@ -112,6 +112,7 @@ Destroy the view and its page. Resolves `{ destroyed: boolean }`. Methods target
 | `viewTitle` | `onTitle(fn)` | `{ id: string; title: string }` | Document title changes. |
 | `viewFocused` | `onFocused(fn)` | `{ id: string }` | The user pressed in the view (macOS), or it got the keyboard (Linux, Windows). |
 | `viewUrl` | `onUrl(fn)` | `{ id: string; url: string }` | The page's URL changed, within a document too (a site's own router). |
+| `viewHistory` | `onHistory(fn)` | `{ id: string; canGoBack: boolean; canGoForward: boolean }` | Where its history can go: once the view is made, then at each change. Move with [`host.webview.goBack({ viewId })`](/host/web/webview). |
 
 Listen with `host.view.onLoaded(fn)` or `host.on('viewLoaded', fn)`. Every helper takes the callback shown by its payload type and returns an unsubscribe function. Events cover all views: filter by `id`.
 

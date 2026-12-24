@@ -34,6 +34,7 @@ jobs:
           (cd packages/shell && bun install --frozen-lockfile)
           (cd examples/notes && bun install --frozen-lockfile)
           (cd examples/kit-conformance && bun install --frozen-lockfile)
+          (cd examples/panes && bun install --frozen-lockfile)
       - name: Build the Windows app (shell.dll, addon and installer through the Docker toolchain)
         working-directory: examples/notes
         run: |
@@ -46,6 +47,11 @@ jobs:
           mv ".desktop/dist/Kit Conformance-windows-x64" "$RUNNER_TEMP/kit-listed"
           KIT_NO_LIST=1 bunx kitop build --windows --release
           mv ".desktop/dist/Kit Conformance-windows-x64" "$RUNNER_TEMP/kit-release"
+      - name: Tabs with a history each
+        working-directory: examples/panes
+        run: |
+          KITOP_TARGET=windows VITE_PANES_RETAIN=1 VITE_PANES_HISTORY=tab VITE_PANES_MAX=3 bunx --bun vite build
+          mv .desktop/dist/Panes-windows-x64 "$RUNNER_TEMP/panes"
       - name: Unit tests (packagers)
         working-directory: packages/shell
         env:
@@ -60,6 +66,11 @@ jobs:
         with:
           name: kit-release
           path: ${{ runner.temp }}/kit-release
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: panes
+          path: ${{ runner.temp }}/panes
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
@@ -140,6 +151,10 @@ jobs:
         with:
           name: kit-release
           path: kit-release
+      - uses: actions/download-artifact@v4
+        with:
+          name: panes
+          path: panes
       # The examples link the shell, whose own dependencies are in its folder.
       - name: Install (the shell)
         working-directory: packages/shell
@@ -149,6 +164,9 @@ jobs:
         run: bun install --ignore-scripts
       - name: Install (examples/kit-conformance, no scripts)
         working-directory: examples/kit-conformance
+        run: bun install --ignore-scripts
+      - name: Install (examples/panes, no scripts)
+        working-directory: examples/panes
         run: bun install --ignore-scripts
       - name: A closed bridge list
         working-directory: examples/kit-conformance
@@ -183,6 +201,12 @@ jobs:
         env:
           WINDOWS_APP: ${{ github.workspace }}\notes-app
         run: bun test --timeout 60000 tests/links.test.ts
+      - name: Back and forward in each tab, by a mouse's buttons too
+        if: ${{ !cancelled() }}
+        working-directory: examples/panes
+        env:
+          PANES_APP: ${{ github.workspace }}\panes
+        run: bun test --timeout 60000 tests/history.test.ts
       - name: Screenshots
         if: always()
         uses: actions/upload-artifact@v4

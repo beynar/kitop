@@ -5,7 +5,8 @@
 //   executeJavaScript {id, code} → JSON · list · destroy
 // Bounds are CSS px from the window content's top-left. `autoresize`:
 // "width" | "height" | "both" | "none" (default) — follow window resizes.
-// Events: viewLoaded {id, url}, viewNavigated {id, url}, viewFailed {id, error}, viewTitle {id, title}.
+// Events: viewLoaded {id, url}, viewNavigated {id, url}, viewFailed {id, error}, viewTitle {id, title},
+// viewHistory {id, canGoBack, canGoForward}.
 // The view's page has window.__desktopView = its id.
 // Any origin may load (it's a browser view); the platform bridge still only
 // answers the app origin's main frame, so third-party content can't call native.
@@ -57,6 +58,10 @@ static NSURL *url_from(PlatformCall *c) {
   return u ? [NSURL URLWithString:u] : nil;
 }
 
+static void tell_history(SDView *v) {
+  platform_emit(@"viewHistory", @{@"id" : v.ident, @"canGoBack" : @(v.webview.canGoBack), @"canGoForward" : @(v.webview.canGoForward)});
+}
+
 // An app page loaded in a view says so (X-Desktop-View: its id): the server renders it as a
 // view (<WindowTabs> draws the page alone), not the window's chrome for hydration to remove.
 @implementation SDView
@@ -67,6 +72,7 @@ static NSURL *url_from(PlatformCall *c) {
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)ctx {
   // The URL also moves within a document (a site's own router), which nothing else tells.
   if ([keyPath isEqual:@"URL"]) { if (!self.provisional) platform_emit(@"viewUrl", @{@"id" : self.ident, @"url" : self.webview.URL.absoluteString ?: @""}); }
+  else if ([keyPath hasPrefix:@"canGo"]) tell_history(self);
   else platform_emit(@"viewTitle", @{@"id" : self.ident, @"title" : self.webview.title ?: @""});
 }
 - (void)webView:(WKWebView *)wv decidePolicyForNavigationAction:(WKNavigationAction *)action
@@ -140,11 +146,12 @@ static NSWindow *window_focusing_view(SDView *v) {
   return [focus isKindOfClass:NSView.class] && [(NSView *)focus isDescendantOf:v.webview] ? win : nil;
 }
 
+static NSArray<NSString *> *observed_keys(void) { return @[ @"title", @"URL", @"canGoBack", @"canGoForward" ]; }
+
 static void destroy_view(SDView *v) {
   NSWindow *focusWindow = window_focusing_view(v);
   @try {
-    [v.webview removeObserver:v forKeyPath:@"title"];
-    [v.webview removeObserver:v forKeyPath:@"URL"];
+    for (NSString *key in observed_keys()) [v.webview removeObserver:v forKeyPath:key];
   } @catch (NSException *) {
   }
   platform_detach_webview(v.nativeId);
@@ -286,8 +293,7 @@ void platform_register_view(void) {
     if (![c boolean:@"backgroundThrottling" or:YES]) platform_webview_set_throttling(v.webview, NO); // keeps running at full speed hidden
     if ([c boolean:@"displayFrameRate" or:NO]) platform_webview_set_display_frame_rate(v.webview, YES);
     v.webview.navigationDelegate = v;
-    [v.webview addObserver:v forKeyPath:@"title" options:0 context:nil];
-    [v.webview addObserver:v forKeyPath:@"URL" options:0 context:nil];
+    for (NSString *key in observed_keys()) [v.webview addObserver:v forKeyPath:key options:0 context:nil];
     platform_attach_webview(v.nativeId, v.webview);
     platform_lifecycle_configure(v.webview, @{@"viewId":ident, @"windowId":@(platform_public_window_id(win))}, [c string:@"recovery"], win);
     platform_webview_configure(v.nativeId, v.webview);
@@ -296,6 +302,7 @@ void platform_register_view(void) {
     [host addSubview:v.webview positioned:NSWindowAbove relativeTo:nil];
     g_views[ident] = v;
     (g_owners ?: (g_owners = [NSMutableDictionary dictionary]))[@(v.nativeId)] = @(win);
+    tell_history(v); // the one before of the same id had another
     platform_webview_load(v.webview, platform_webview_request(v.webview, url));
     [c ok:@{@"id" : ident, @"windowId" : @(platform_public_window_id(win))}];
   });

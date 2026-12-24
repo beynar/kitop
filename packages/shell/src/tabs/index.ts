@@ -4,4 +4,5 @@
 export { default as WindowTabs } from "./WindowTabs.svelte";
 export { embedded, routeMatcher, type TabGroup, type TabLike, type TabRender } from "./tabs.svelte.ts";
 export type { PaneDrop, PaneLayout, PaneLeaf, PaneNode, PaneSplit, PaneZone } from "./panes.svelte.ts";
+export type { SwipeRender } from "./swipe.svelte.ts";
 export { currentTab, useTab, type CurrentTab } from "./retained/use-tab.ts";

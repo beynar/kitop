@@ -249,7 +249,7 @@ export default async (t: Harness) => {
   t.check("not edited: gone", name().includes('"ops renamed"') && !name().includes("•"), name());
 
   // ── what stays out, and a page that doesn't know ─────────────────────
-  for (const op of ["setRepresentedFilename", "getRepresentedFilename", "setTrafficLightPosition", "getTrafficLightPosition", "setContentProtected", "isContentProtected", "setHasShadow", "hasShadow", "invalidateShadow", "showCharacterPalette", "setVibrancy", "getVibrancy", "setGlass", "getGlass", "setMaterialRegions", "setMovableByWindowBackground", "isMovableByWindowBackground", "testScroll"])
+  for (const op of ["setRepresentedFilename", "getRepresentedFilename", "setTrafficLightPosition", "getTrafficLightPosition", "setContentProtected", "isContentProtected", "setHasShadow", "hasShadow", "invalidateShadow", "showCharacterPalette", "setVibrancy", "getVibrancy", "setGlass", "getGlass", "setMaterialRegions", "setMovableByWindowBackground", "isMovableByWindowBackground", "testScroll", "testSideButton"])
     t.check(`${op} → unsupported`, (await t.call("window", op, { enabled: true })).error?.code === "unsupported");
   const fromPage = await t.pageCall("window", "setMaterialRegions", { regions: [{ id: 1, material: "sidebar", x: 0, y: 0, width: 10, height: 10, radius: 0 }] }) as any;
   t.check("setMaterialRegions from a page rejects, what materials.ts takes quietly", fromPage.error?.code === "unsupported", fromPage);

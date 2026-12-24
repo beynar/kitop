@@ -14,10 +14,11 @@ import { callPlatform, onPlatform, platformReady, reducesMotion, STATE_CHANNEL, 
 import { readAppFile, writeAppFile } from '../platform/app-files';
 import type { WindowAnimation } from '../platform/index';
 import { whenStopped } from './panes-drag.ts';
-import { contentBox, deliverState, dropView, forgetMissed, navigateView, prepareView, navigationTaken, retargetView, viewComing, whenSettled, type GotoOptions } from './isolated.ts';
+import { contentBox, deliverState, dropView, forgetMissed, navigateView, prepareView, navigationTaken, retargetView, viewComing, viewHistories, whenSettled, type GotoOptions } from './isolated.ts';
 import { PaneLayout, type PaneZone } from './panes.svelte.ts';
 import { viewSkeletons } from '../navigation/pending.svelte.ts';
 import { RetainedTabs, canRetain } from './retained/group.svelte.ts';
+import { watchGestures, type Swipe } from './swipe.svelte.ts';
 
 /** A tab: yours, of any shape — an `id`, the fields the bar knows, and your own. */
 export interface TabLike {
@@ -59,8 +60,9 @@ export interface TabsOptions<T extends TabLike = TabLike> {
 	/** Split the window into panes: every tab in its own web view, its pane a place on screen. */
 	split?: boolean;
 	/** Keep the page of each app route's tab in the window, hidden while another is shown: back to it,
-	 *  nothing loads and nothing is made again. `max`: how many; the least recently shown goes first. */
-	retain?: boolean | { max?: number };
+	 *  nothing loads and nothing is made again. `max`: how many; the least recently shown goes first.
+	 *  `history: 'tab'`: each tab goes back and forward in its own pages (see `back()`). */
+	retain?: boolean | { max?: number; history?: 'window' | 'tab' };
 	/** Tabs can be dragged to another place in the bar. Default true. */
 	reorderable?: boolean;
 	/** A new tab (⌘T, the + button) — without it, no new-tab affordance. */
@@ -354,6 +356,8 @@ export class TabGroup<T extends TabLike = TabLike> {
 					address.path = here();
 				},
 				titled: (id, title) => void (title && this.get(id)?.title !== title && this.update(id, { title } as Partial<Omit<T, 'id'>>)),
+				traverse: (delta) => void this.#traverse(this.activeId ?? '', delta),
+				canTraverse: (delta) => this.#canTraverse(this.activeId ?? '', delta),
 			},
 			first && !this.isIsolated(first) ? first.id : null,
 			{
@@ -361,9 +365,56 @@ export class TabGroup<T extends TabLike = TabLike> {
 					const { retain } = this.options;
 					return (typeof retain === 'object' ? retain.max : undefined) ?? Infinity;
 				},
+				perTab: this.ownHistories,
 				skeletons: viewSkeletons(),
 			},
 		);
+	}
+
+	/** Each tab has its own history (`retain: { history: 'tab' }`), where its page can be kept. */
+	get ownHistories(): boolean {
+		const { retain } = this.options;
+		return this.retains && typeof retain === 'object' && retain.history === 'tab';
+	}
+
+	/** Back in a tab (the active one by default), never to another tab. False: it has nothing before.
+	 *  Its page can still cancel it (`beforeNavigate`). Without `history: 'tab'`: in the window's history. */
+	back(id: string = this.activeId ?? ''): boolean {
+		return this.#traverse(id, -1);
+	}
+	forward(id: string = this.activeId ?? ''): boolean {
+		return this.#traverse(id, 1);
+	}
+	/** Whether a tab has a page before this one. Reactive. Without `history: 'tab'`, nobody knows: true. */
+	canGoBack(id: string = this.activeId ?? ''): boolean {
+		return this.#canTraverse(id, -1);
+	}
+	canGoForward(id: string = this.activeId ?? ''): boolean {
+		return this.#canTraverse(id, 1);
+	}
+
+	/** The swipe back or forward going on, over a tab's page. */
+	swipe = $state.raw<Swipe | null>(null);
+
+	#canTraverse(id: string, delta: number): boolean {
+		const tab = this.get(id);
+		if (!tab) return false;
+		if (!this.ownHistories) return true;
+		if (!this.isIsolated(tab)) return !!this.retained?.can(id, delta);
+		return !!viewHistories.get(`${this.id}-${id}`)?.[delta < 0 ? 'back' : 'forward'];
+	}
+
+	#traverse(id: string, delta: number): boolean {
+		if (!this.#canTraverse(id, delta)) return false;
+		if (!this.ownHistories) history.go(delta);
+		else if (!this.isIsolated(this.get(id)!)) return this.retained!.go(id, delta);
+		else {
+			const view = `${this.id}-${id}`;
+			// Further than the next one, only its page can.
+			const gone = Math.abs(delta) > 1 ? callPlatform('view', 'executeJavaScript', { id: view, code: `history.go(${Math.trunc(delta)})` }) : callPlatform('webview', delta < 0 ? 'goBack' : 'goForward', { viewId: view });
+			void gone.catch(() => {});
+		}
+		return true;
 	}
 
 	/** `retain`: each place shows its active tab once there's something of it to show, until then the one before. */
@@ -1386,6 +1437,15 @@ export class TabGroup<T extends TabLike = TabLike> {
 			this.#outgoing?.off();
 			this.#outgoing = null;
 		});
+
+		if (this.ownHistories) {
+			const heard = onPlatform<{ id: string; canGoBack: boolean; canGoForward: boolean }>('viewHistory', (e) => {
+				// Every window hears every view: this one's tabs.
+				if ((e.canGoBack || e.canGoForward) && this.get(e.id.slice(this.id.length + 1))) viewHistories.set(e.id, { back: e.canGoBack, forward: e.canGoForward });
+				else viewHistories.delete(e.id);
+			});
+			cleanups.push(heard, watchGestures(this));
+		}
 
 		cleanups.push(this.#wireWindow());
 		return () => {

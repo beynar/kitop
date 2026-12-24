@@ -4,6 +4,7 @@
 // out of sight until its page is drawn, the tab shown before staying meanwhile —, kept on the
 // element's bounds, hidden while another tab is shown, destroyed with the tab. Its navigations and
 // title flow back into the tab.
+import { SvelteMap } from 'svelte/reactivity';
 import { callPlatform, onPlatform } from '../platform/bus';
 import type { Pending, ViewSkeletons } from '../navigation/pending.svelte.ts';
 import type { TabGroup, TabLike } from './tabs.svelte.ts';
@@ -26,6 +27,10 @@ export interface IsolatedParams {
 	/** Along its edges, what it leaves to the window's page under it (px; macOS): the line between two panes. */
 	grab?: () => { top: number; right: number; bottom: number; left: number } | null;
 }
+
+/** What each view has before and after its page, by its id: with `history: 'tab'` (tabs.svelte.ts). */
+export const viewHistories = new SvelteMap<string, { back: boolean; forward: boolean }>();
+const destroy = (id: string) => callPlatform('view', 'destroy', { id }).finally(() => viewHistories.delete(id));
 
 /** Fallback for a view that never signals its first paint. */
 const READY_TIMEOUT = 3000;
@@ -131,7 +136,7 @@ if (typeof window !== 'undefined') addEventListener('pagehide', () => [...ahead.
 /** A view made ahead, not used: gone — right away (calls run in order: after its create, even one
  *  in flight; a page unloading can't wait for an answer). */
 export function dropView(id: string): void {
-	if (ahead.delete(id)) void callPlatform('view', 'destroy', { id }).catch(() => {});
+	if (ahead.delete(id)) void destroy(id).catch(() => {});
 }
 
 /** What goto() took in the window's page, for its pane's router. */
@@ -252,7 +257,7 @@ export function isolatedView(node: HTMLElement, params: IsolatedParams) {
 	let adopted: { abandoned?: boolean } | null = null;
 	let stop = () => {};
 	const stopped = new Promise<void>((resolve) => (stop = resolve));
-	const call = (op: string, args: object = {}) => callPlatform('view', op, { id, ...args });
+	const call = (op: string, args: object = {}) => (op === 'destroy' ? destroy(id) : callPlatform('view', op, { id, ...args }));
 
 	// The element's box — hidden while its view loads, the box of the one shown in its place (the
 	// page, another tab's view).

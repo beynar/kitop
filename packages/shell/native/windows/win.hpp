@@ -145,7 +145,7 @@ struct View {
   bool failed = false;                 // controller creation failed for good
   bool ready = false;                  // controller set up and bridge script registered
   DocumentLoad load;                   // top-level document, independent of controller setup
-  EventRegistrationToken tokens[16]{}; // [7]: DocumentTitleChanged (view.* / sheet), [8]: FrameNavigationStarting, [9]: DownloadStarting, [10]: ScreenCaptureStarting, [11]: WebResourceRequested (navigation policy), [12]: WebResourceRequested (schemes and content rules), [13]: SourceChanged, [14]: ContentLoading, [15]: WebResourceRequested (X-Desktop-View)
+  EventRegistrationToken tokens[17]{}; // [7]: DocumentTitleChanged (view.* / sheet), [8]: FrameNavigationStarting, [9]: DownloadStarting, [10]: ScreenCaptureStarting, [11]: WebResourceRequested (navigation policy), [12]: WebResourceRequested (schemes and content rules), [13]: SourceChanged, [14]: ContentLoading, [15]: WebResourceRequested (X-Desktop-View), [16]: HistoryChanged
   bool holdsRequests = false;          // navigation policy: see web_policy_attach
   bool tagsViewHeader = false;         // tokens[15] is registered
   bool pageHidden = false;             // its window or view is hidden or minimized

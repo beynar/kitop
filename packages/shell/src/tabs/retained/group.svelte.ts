@@ -6,7 +6,7 @@ import type { AfterNavigate, Navigation } from '$app/navigation';
 import { samePage, type ViewSkeletons } from '../../navigation/pending.svelte.ts';
 import type { TabLike } from '../tabs.svelte.ts';
 import { comeBack, forget, installOwnership, leave, running, settle, tabOf } from './leaks.ts';
-import { RetainedTab, contextTab, layoutDepth, pageOf, targetOf, type BranchNode, type RenderNode, type Result, type Router, type RouterState, type Stale, type Where, type WindowKit } from './tab.svelte.ts';
+import { RetainedTab, contextTab, layoutDepth, pageOf, targetOf, type BranchNode, type RenderNode, type Result, type Router, type RouterState, type SavedHistory, type Stale, type Where, type WindowKit } from './tab.svelte.ts';
 
 /** What it needs of the tab group (tabs.svelte.ts). */
 export interface TabsHost {
@@ -27,12 +27,18 @@ export interface TabsHost {
 	addressed(): void;
 	/** A tab's page has a `<title>`. */
 	titled(id: string, title: string): void;
+	/** Back or forward in the active tab, one with a view of its own; whether it can. */
+	traverse(delta: number): void;
+	canTraverse(delta: number): boolean;
 }
 type Fn = (...args: any[]) => any;
 type Kind = 'before' | 'on' | 'after';
 /** In the entries of the window's history: whose they are, and where they are in it. */
 type Mark = { tab: string; key: number; at: number };
 type Globals = { __desktopKit?: WindowKit; __desktopTabs?: RetainedTabs };
+/** For a reload of the window, by tab (sessionStorage), with `history: 'tab'`. */
+const SAVED = 'kitop:tab-history';
+type Saved = { active: string | null; tabs: (readonly [string, SavedHistory])[] };
 
 /** On the server, the page of the only tab it knows: drawn the same, for the browser to take over. */
 export type ServerTab = { id: string; shown: boolean; running: boolean; ready: boolean };
@@ -61,6 +67,10 @@ export class RetainedTabs {
 	get ready(): boolean {
 		return !!this.create;
 	}
+	/** Each tab goes back and forward in its own pages (`history: 'tab'`). */
+	readonly perTab: boolean;
+	/** From before the window was reloaded, for the tabs that haven't been shown since. */
+	#saved = $state.raw(new Map<string, SavedHistory>());
 	readonly #host: TabsHost;
 	readonly #max: () => number;
 	readonly #skeletons: ViewSkeletons | undefined;
@@ -75,8 +85,9 @@ export class RetainedTabs {
 	#disposed = false;
 
 	/** `first`: the tab of the page the window opened with; null when that's a tab with a view of its own. */
-	constructor(host: TabsHost, first: string | null, options: { max: () => number; skeletons?: ViewSkeletons }) {
+	constructor(host: TabsHost, first: string | null, options: { max: () => number; perTab?: boolean; skeletons?: ViewSkeletons }) {
 		this.#host = host;
+		this.perTab = !!options.perTab;
 		this.#max = options.max;
 		this.#skeletons = options.skeletons;
 		const kit = (this.kit = (globalThis as Globals).__desktopKit!);
@@ -88,9 +99,11 @@ export class RetainedTabs {
 		this.#layouts = kit.current.branch.slice(0, this.layout + 1);
 		this.#at = (history.state as { desktopTab?: Mark } | null)?.desktopTab?.at ?? history.length - 1;
 		installOwnership();
+		const before = this.perTab ? this.#ownHistories() : undefined;
 		if (first) {
 			const tab = (this.focused = this.#last = this.#make(first, new URL(location.href)));
 			tab.take();
+			if (before) this.#recall(tab, before);
 			tab.shown = tab.written = true;
 			tab.title = document.title || undefined; // the server's
 			this.pages = [tab];
@@ -102,7 +115,7 @@ export class RetainedTabs {
 			const tab = this.focused;
 			if (!tab) return;
 			if (kind === 'after' && navigation.type !== 'enter' && !host.keepsAlive(pathOf(new URL(location.href)))) {
-				tab.take();
+				tab.take(navigation.type !== 'popstate' && location.href !== tab.entry.url.href);
 				this.#mark(tab);
 			}
 			return tab.callbacks[kind].run(navigation);
@@ -122,7 +135,78 @@ export class RetainedTabs {
 		tab.pending = this.#skeletons?.create(`retained-${id}`);
 		if (tab.pending) tab.callbacks.on.add(() => tab.pending!.finish());
 		this.#tabs.set(id, tab);
+		this.#recall(tab, id);
 		return tab;
+	}
+
+	/** What it was before a reload, under this id. */
+	#recall(tab: RetainedTab, id: string): void {
+		const saved = this.#saved.get(id);
+		if (!saved) return;
+		tab.recall(saved);
+		this.#saved = new Map([...this.#saved].filter(([other]) => other !== id));
+	}
+
+	/** `history` is the tab's whose code asks, else the one in focus's. Installed once: without tabs, it's the window's.
+	 *  The tab that was in front, if the window was reloaded. */
+	#ownHistories(): string | undefined {
+		let front: string | undefined;
+		try {
+			const saved = JSON.parse(sessionStorage.getItem(SAVED) ?? 'null') as Saved | null;
+			sessionStorage.removeItem(SAVED);
+			front = saved?.active ?? undefined;
+			this.#saved = new Map(saved?.tabs);
+		} catch {}
+		addEventListener('pagehide', this.#save);
+		if (Object.hasOwn(history, 'go')) return front;
+		const tabs = () => {
+			const group = (globalThis as Globals).__desktopTabs;
+			return group?.perTab ? group : undefined;
+		};
+		const { go } = History.prototype;
+		const length = Object.getOwnPropertyDescriptor(History.prototype, 'length')!.get!;
+		const move = (delta = 0) => {
+			const group = delta ? tabs() : undefined;
+			if (group) group.move(delta);
+			else go.call(history, delta);
+		};
+		Object.defineProperties(history, {
+			go: { configurable: true, writable: true, value: move },
+			back: { configurable: true, writable: true, value: () => move(-1) },
+			forward: { configurable: true, writable: true, value: () => move(1) },
+			length: { configurable: true, get: () => tabs()?.current()?.length ?? length.call(history) },
+		});
+		return front;
+	}
+	readonly #save = () => {
+		const tabs = [...[...this.#saved].filter(([id]) => this.#host.get(id)), ...[...this.#tabs].map(([id, tab]) => [id, tab.history] as const)];
+		try {
+			sessionStorage.setItem(SAVED, JSON.stringify({ active: this.#host.activeId, tabs } satisfies Saved));
+		} catch {} // a state that isn't JSON, no room: the tabs start again where they are
+	};
+
+	/** `history.go()`, for the tab whose code asks. */
+	move(delta: number): void {
+		const tab = this.current();
+		if (tab) tab.go(delta);
+		else this.#host.traverse(delta);
+	}
+
+	/** Whether a tab has a page that way. Reactive, for a tab not shown yet too. */
+	can(id: string, delta: number): boolean {
+		void this.pages;
+		const saved = this.#saved.get(id); // read in any case: it goes once the tab is made
+		const tab = this.#tabs.get(id);
+		return tab ? tab.can(delta) : !!saved?.entries[saved.at + delta];
+	}
+	/** One page or more that way, in a tab not shown yet too. */
+	go(id: string, delta: number): boolean {
+		return (this.#tabs.get(id) ?? this.#make(id, new URL(this.#host.get(id)?.path ?? '/', location.href))).go(delta);
+	}
+
+	/** The same for the tab in front. */
+	canFront(delta: number): boolean {
+		return this.#host.canTraverse(delta);
 	}
 
 	get(id: string): RetainedTab | undefined {
@@ -170,6 +254,7 @@ export class RetainedTabs {
 		this.#disposed = true;
 		for (const kind of ['before', 'on', 'after'] as const) this.kit.callbacks[kind].delete(this.#forward[kind]);
 		removeEventListener('beforeunload', this.#unloading);
+		removeEventListener('pagehide', this.#save);
 		for (const id of [...this.#tabs.keys()]) this.close(id);
 		clearTimeout(this.#retry);
 		if ((globalThis as Globals).__desktopTabs === this) delete (globalThis as Globals).__desktopTabs;
@@ -528,6 +613,7 @@ export class RetainedTabs {
 	}
 
 	#write(id: string, key: number, url: string, state: Record<string, unknown> | null, replace: boolean): boolean {
+		replace ||= this.perTab;
 		const at = replace ? this.#at : this.#at + 1;
 		const desktopTab: Mark = { tab: id, key, at };
 		clearTimeout(this.#retry);
@@ -580,6 +666,11 @@ export class RetainedTabs {
 			return true;
 		}
 		if (!mark) return false; // not a tab's: from before the tabs were there
+		if (this.perTab) {
+			// The tabs' make no entry there: this one is from before another page's (`host.webview.goBack()`).
+			if (this.focused) this.#put(this.focused, true);
+			return true;
+		}
 		this.#from = this.#at;
 		this.#at = mark.at;
 		const like = this.#host.get(mark.tab);

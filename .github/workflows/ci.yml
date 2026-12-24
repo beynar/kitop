@@ -133,6 +133,12 @@ jobs:
         run: |
           VITE_PANES_RETAIN=1 bunx --bun vite build
           bun test --timeout 60000 tests/retain.test.ts
+      - name: Back and forward in each tab, by hand too
+        if: ${{ !cancelled() }}
+        working-directory: examples/panes
+        run: |
+          VITE_PANES_RETAIN=1 VITE_PANES_HISTORY=tab VITE_PANES_MAX=3 bunx --bun vite build
+          bun test --timeout 60000 tests/history.test.ts
       - name: A closed bridge list
         working-directory: examples/kit-conformance
         run: |

@@ -838,6 +838,19 @@ static void setup_controller(View *v, ICoreWebView2Controller *ctl) {
   v->webview->add_SourceChanged(onSource, &v->tokens[13]);
   onSource->Release();
 
+  auto *onHistory = new Cb<ICoreWebView2HistoryChangedEventHandler, ICoreWebView2 *, IUnknown *>(
+      IID_ICoreWebView2HistoryChangedEventHandler, [id](ICoreWebView2 *sender, IUnknown *) -> HRESULT {
+        View *hv = find_view(id);
+        if (!hv || hv->browserView.empty()) return S_OK;
+        BOOL back = FALSE, forward = FALSE;
+        sender->get_CanGoBack(&back);
+        sender->get_CanGoForward(&forward);
+        emit("viewHistory", json{{"id", hv->browserView}, {"canGoBack", back != FALSE}, {"canGoForward", forward != FALSE}});
+        return S_OK;
+      });
+  v->webview->add_HistoryChanged(onHistory, &v->tokens[16]);
+  onHistory->Release();
+
   auto *onFrameNav = new Cb<ICoreWebView2NavigationStartingEventHandler, ICoreWebView2 *, ICoreWebView2NavigationStartingEventArgs *>(
       IID_ICoreWebView2NavigationStartingEventHandler, [id](ICoreWebView2 *, ICoreWebView2NavigationStartingEventArgs *args) -> HRESULT {
         LPWSTR uri = nullptr;
@@ -1161,6 +1174,7 @@ void view_destroy(View *v) {
     v->webview->remove_PermissionRequested(v->tokens[5]);
     v->webview->remove_FrameNavigationStarting(v->tokens[8]);
     v->webview->remove_SourceChanged(v->tokens[13]);
+  v->webview->remove_HistoryChanged(v->tokens[16]);
     v->webview->remove_ContentLoading(v->tokens[14]);
     if (v->holdsRequests) v->webview->remove_WebResourceRequested(v->tokens[11]);
     if (v->tagsViewHeader) v->webview->remove_WebResourceRequested(v->tokens[15]);

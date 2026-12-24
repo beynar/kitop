@@ -8,7 +8,7 @@
 // Each view is a child HWND of the window (DIP bounds × the monitor scale) hosting
 // its own controller; navigation is browser-like (any web origin) and the bridge
 // only answers the app origin's top-level document (on_bridge_message).
-// Events: viewLoaded, viewNavigated, viewFailed (shell_win.cc handlers), viewTitle.
+// Events: viewLoaded, viewNavigated, viewFailed, viewHistory (shell_win.cc handlers), viewTitle.
 //
 // capture.* — displays (EnumDisplayMonitors) and top-level windows (EnumWindows),
 // PNG stills through GDI (BitBlt / PrintWindow) + WIC: {width, height, pngBase64}.
@@ -228,6 +228,7 @@ static void register_view_ops() {
     e->view.session = session;
     e->view.extraScript = "if(window.top===window){window.__desktopView=" + json(ident).dump() + ";" + (c->flag("pane", false) ? "window.__desktopPaneView=true;" : std::string()) + (c->flag("tab", false) ? "window.__desktopTabView=true;" : "") + "}"; // the page knows it's a view
     views()[e->view.id] = &e->view;
+    emit("viewHistory", json{{"id", ident}, {"canGoBack", false}, {"canGoForward", false}}); // the one before of the same id had another
     place(e);
     view_create(&e->view);
     view_when_ready(&e->view, [e]() {

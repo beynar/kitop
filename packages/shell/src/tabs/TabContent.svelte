@@ -12,15 +12,19 @@
 	import Skeleton from '../navigation/Skeleton.svelte';
 	import { viewSkeletons, type Embedded } from '../navigation/pending.svelte.ts';
 	import RetainedPage from './retained/RetainedPage.svelte';
+	import SwipeOverlay from './SwipeOverlay.svelte';
+	import type { SwipeRender } from './swipe.svelte.ts';
 	import { SERVER_TAB } from './retained/group.svelte.ts';
 
 	interface Props {
 		class?: string;
 		children: Snippet;
 		embedded?: Embedded;
+		/** A swipe back or forward over the page (`retain: { history: 'tab' }`). */
+		swipe?: Snippet<[SwipeRender]>;
 	}
 
-	let { class: className = '', children, embedded }: Props = $props();
+	let { class: className = '', children, embedded, swipe }: Props = $props();
 	const tabs = useTabs();
 	const skeletons = viewSkeletons();
 	// To a tab at another address of the same page: until it's there, the page on screen is the tab before's.
@@ -38,6 +42,7 @@
 	{#each tabs.retained?.pages ?? (tabs.pageRendered ? [SERVER_TAB] : []) as tab (tab)}
 		<RetainedPage {tab} id={`${tabs.id}-panel-${tab.id}`} aria-labelledby={`${tabs.id}-tab-${tab.id}`} class={className}>{@render children()}</RetainedPage>
 	{/each}
+	{#if tabs.swipe}<SwipeOverlay swipe={tabs.swipe} children={swipe} />{/if}
 {:else}
 	<!-- The page, unless a view is on screen; not rendered at a kept-alive route (its view runs it). -->
 	<div

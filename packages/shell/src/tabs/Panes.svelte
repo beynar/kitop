@@ -19,6 +19,8 @@
 	import { webview as webviewStore } from '../platform/stores.svelte';
 	import TabBar from './TabBar.svelte';
 	import RetainedPage from './retained/RetainedPage.svelte';
+	import SwipeOverlay from './SwipeOverlay.svelte';
+	import type { SwipeRender } from './swipe.svelte.ts';
 	import { SERVER_TAB, type ServerTab } from './retained/group.svelte.ts';
 	import type { RetainedTab } from './retained/tab.svelte.ts';
 
@@ -34,9 +36,11 @@
 		minPaneSize?: number;
 		/** Accessible name of the line between two panes. */
 		resizeLabel?: string;
+		/** A swipe back or forward over a pane. */
+		swipe?: Snippet<[SwipeRender]>;
 	}
 
-	let { class: className = '', bar, tab, embedded, page, minPaneSize = 180, resizeLabel = 'Resize panes' }: Props = $props();
+	let { class: className = '', bar, tab, embedded, page, minPaneSize = 180, resizeLabel = 'Resize panes', swipe }: Props = $props();
 	const tabs = useTabs();
 	const skeletons = viewSkeletons();
 	const isolated = (id: string) => {
@@ -479,6 +483,7 @@
 				</div>
 			</div>
 		{/each}
+		{#if tabs.swipe}<SwipeOverlay swipe={tabs.swipe} children={swipe} />{/if}
 	{/if}
 	{#each tabs.items as t (t.id)}
 		{@const pane = panes.paneOf(t.id)}

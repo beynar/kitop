@@ -58,7 +58,12 @@ void platform_page_stays(int native_id);
 /// what it asked for (quit guards, cookie changes) ends.
 void platform_page_replaced(int native_id);
 /// Scroll over a transparent title bar: swallow it (the gesture began there)? shell_macos.mm.
+bool platform_scroll_in_title_bar(NSWindow *w, NSPoint locationInWindow);
 bool platform_title_bar_scroll_filter(NSWindow *w, NSPoint locationInWindow, NSEventPhase phase, NSEventPhase momentum);
+/// A scroll that may be a swipe back or forward, a mouse's side button: swallow it? platform_swipe.mm.
+bool platform_swipe_filter(NSWindow *w, NSPoint locationInWindow, NSEventPhase phase, NSEventPhase momentum, double dx, double dy, NSTimeInterval time);
+bool platform_side_button_filter(NSWindow *w, NSPoint locationInWindow, NSInteger button, BOOL down);
+void platform_swipe_page_unloaded(int native_id);
 
 // Windows ------------------------------------------------------------------
 // Public ids follow the GPUI contract: the primary window is 0, others keep
@@ -135,6 +140,7 @@ void platform_register_shortcuts(void);
 void platform_register_diagnostics(void);
 void platform_register_capture(void);
 void platform_register_view(void);
+void platform_register_swipe(void);
 
 /// App-delegate hooks installed at runtime on webview/webview's delegate class.
 /// Modules set these to observe reopen / dock menu.

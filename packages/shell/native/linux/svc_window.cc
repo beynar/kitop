@@ -14,7 +14,7 @@
 // with it, but it doesn't move along. Not registered, see limitations.mdx: the represented file and
 // the traffic lights (macOS's own), materials (the compositor's), content protection and the shadow
 // (X11 has neither), setMovableByWindowBackground (the page covers the window), showCharacterPalette
-// (no call opens the desktop's emoji picker), testScroll.
+// (no call opens the desktop's emoji picker), testScroll, testSideButton.
 #include <gdk/gdkx.h>
 
 #include <cmath>

@@ -2,6 +2,17 @@
 
 Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.dev/reference/versioning) says what each kind of release may change.
 
+## 0.1.9
+
+- `<WindowTabs retain={{ history: 'tab' }}>` gives each tab its own history. Back and Forward stay in the tab, where they could go to another one. `api.back()`, `api.forward()`, `api.canGoBack()` and `api.canGoForward()` drive it from your buttons, for any tab. `useTab()` has them for the page's own tab, and `history.back()` in a page stays in its tab. Without the option, the tabs share one history, as before. See [Back and forward in each tab](https://kitop.beynar.workers.dev/ui/tabs#back-and-forward-in-each-tab).
+- macOS, with that option: two fingers sideways go back or forward in the pane under the pointer. A bubble grows with the gesture, your CSS styles it and places it (at the pointer, if you like), and the `swipe` snippet draws your own. What scrolls sideways under the pointer keeps scrolling. See [the swipe](https://kitop.beynar.workers.dev/ui/tabs#the-swipe).
+- macOS and Windows, with that option: a mouse's Back and Forward buttons go back or forward in the pane under the pointer.
+- Fix `retain` when Back is pressed again while a page loads, onto another entry of that page: its address was there, with the page before still on screen.
+- Fix `retain` with a page let go beyond `max` while it was at a shallow entry with an address of its own: it comes back as it was. It loaded the page of that address instead.
+- Fix `retain` when a page replaces a shallow entry (`goto(…, { replace: true })`): Back shows the page before again. Its address was there, with the new page still on screen.
+- Fix `retain` when another navigation begins while `onNavigate` is at work, or while `reroute` is: the last one asked stays on screen. A page gone past before it came keeps where it was scrolled.
+- The `viewHistory` event, and `host.view.onHistory()`, say when a view can go back or forward. See [events](https://kitop.beynar.workers.dev/host/windows/view#events).
+
 ## 0.1.8
 
 - Fix a build with `aot` that stopped with `TS18068` when the app's `tsconfig.json` has `contentMappers`.

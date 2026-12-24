@@ -63,7 +63,7 @@ From there, it's links:
 | ⌘T / the + button | A new tab on `newTab` |
 | ⌘W / × / Delete on a tab | Close the tab (`beforeClose` can keep it); the main window keeps a tab on `newTab` |
 | Drag a tab, or ⇧← ⇧→ on it | Reorder. A regular route tab can move to another window's bar; with at least two tabs, dragging it outside opens a new window. Kept-alive and external tabs stay in their window |
-| Back / Forward | The browser's history, shared by the tabs |
+| Back / Forward | The browser's history, shared by the tabs, or [each tab's own](#back-and-forward-in-each-tab) |
 | Enter on a tab, F6 | Into what it shows; F6 goes back and forth between that and the bar. See [Accessibility](/ui/accessibility#the-keyboard-in-windowtabs) |
 
 You never create a tab by hand. A route that must keep running is declared once, in `keepAlive`, with SvelteKit's route ids (`/terminal/[id]`, `/docs/[...rest]`), and every link to it follows.
@@ -112,7 +112,7 @@ The main window's tabs are restored at the next launch:
 
 If a new tab has a [route skeleton](/ui/skeletons), the window draws it inside the same `embedded` snippet. During this preview, `page` renders the skeleton and `target` supplies the destination. The actual page runs in the tab's own view as usual.
 
-`api` is available as `bind:api` in the browser, and as the `api` argument of the `layout` snippet on the server. It has: `items`, `active`, `open(path | url, { background, reuse })` (`reuse: false`: another tab on a kept-alive route already open), `close(id?)`, `activate(id)`, `reopen()`, `cycle(1 | -1)`, `move(id, index)`. `api.open('https://…')` shows another site in a tab of its own (external links keep opening the browser); it can't call native APIs and receives none of the app's events. A tab is `{ id, path?, url?, title? }`. Reuse of a kept-alive tab matches the pathname, ignoring query and hash; it activates the existing tab without changing its URL. Use `reuse: false` to open a separate tab with different parameters.
+`api` is available as `bind:api` in the browser, and as the `api` argument of the `layout` snippet on the server. It has: `items`, `active`, `open(path | url, { background, reuse })` (`reuse: false`: another tab on a kept-alive route already open), `close(id?)`, `activate(id)`, `reopen()`, `cycle(1 | -1)`, `move(id, index)`, and [`back(id?)`, `forward(id?)`, `canGoBack(id?)`, `canGoForward(id?)`](#back-and-forward-in-each-tab). `api.open('https://…')` shows another site in a tab of its own (external links keep opening the browser); it can't call native APIs and receives none of the app's events. A tab is `{ id, path?, url?, title? }`. Reuse of a kept-alive tab matches the pathname, ignoring query and hash; it activates the existing tab without changing its URL. Use `reuse: false` to open a separate tab with different parameters.
 
 A view is drawn over the page: your page's popovers and dialogs can't cover a kept-alive tab or another site. A kept-alive tab's view is see-through: where its page paints nothing, the background of your layout around `content` shows — give the `embedded` page no background of its own and it blends in. Until it signals that the page is ready, the previous tab or the destination’s skeleton stays visible. A load failure ends the wait. After three seconds without a signal, kitop reveals the view unless a skeleton is visible and the platform still reports that the page is loading. A link to a kept-alive route starts loading that tab's view when SvelteKit would preload the link, so the click shows it at once: `data-sveltekit-preload-data="hover"` (the default in `app.html`) preloads once the pointer rests on the link, `"tap"` when it is pressed, `"false"` never. A preloaded view that goes unused is dropped after 5 s; at launch, restored kept-alive tabs start once your page is up.
 
@@ -121,7 +121,7 @@ A view is drawn over the page: your page's popovers and dialogs can't cover a ke
     page: { type: "Snippet", description: "The page: your layout's children.", required: true },
     newTab: { type: "string", description: "The page ⌘T and + open. Without it, no new tab." },
     keepAlive: { type: "string[]", description: "Routes that keep running when their tab isn't shown, as SvelteKit route ids." },
-    retain: { type: "boolean | { max?: number }", default: "false", description: "Keep each tab's page in the window while another is shown: see [Keep the pages](#keep-the-pages). Beyond `max` pages, the least recently shown one is let go. Set once, at start." },
+    retain: { type: "boolean | { max?: number; history?: 'window' | 'tab' }", default: "false", description: "Keep each tab's page in the window while another is shown: see [Keep the pages](#keep-the-pages). Beyond `max` pages, the least recently shown one is let go. `history: 'tab'`: see [Back and forward in each tab](#back-and-forward-in-each-tab). Set once, at start." },
     split: { type: "boolean", default: "false", description: "Divide the window into panes the user arranges by dragging, every tab in its own web view: see [Split panes](#split-panes). Set once, at start." },
     minPaneSize: { type: "number", default: "180", description: "The smallest a pane gets when resized or when the window gets smaller, while there's room (px)." },
     resizeLabel: { type: "string", default: "'Resize panes'", description: "Accessible name of the line between two panes." },
@@ -135,6 +135,7 @@ A view is drawn over the page: your page's popovers and dialogs can't cover a ke
     value: { type: "string", description: "The active tab's id (bindable)." },
     api: { type: "TabGroup", description: "The tabs, for your code (bindable)." },
     tab: { type: "Snippet<[{ tab, active, closable, close, index }]>", description: "Each tab." },
+    swipe: { type: "Snippet<[{ tab, direction, progress, x, y }]>", description: "What a two-finger swipe shows over the page (macOS), with `history: 'tab'`: see [the swipe](#the-swipe). Default: a bubble with an arrow." },
     layout: { type: "Snippet<[{ bar, content, api }]>", description: "Where the bar and the content go. With `split`, `content` takes `bar` for the panes' bars." },
     embedded: { type: "Snippet<[{ page, target? }]>", description: "The page in a tab's own view. While the window draws a skeleton, target contains its route, params and URL." },
   }}
@@ -154,7 +155,7 @@ By default, going to another tab is a SvelteKit navigation: the page you leave i
 </WindowTabs>
 ```
 
-Back on a tab, no `load` runs and nothing is mounted again. Its elements are the same ones, with their `$state`, what was typed and selected, and where the page and its containers were scrolled. The address, `page`, the window's title and the history follow the tab.
+Back on a tab, no `load` runs and nothing is mounted again. Its elements are the same ones, with their `$state`, what was typed and selected, and where the page and its containers were scrolled. The address, `page`, the window's title and the history follow the tab. Back and Forward go through all the tabs, in the order the pages were seen: [`history: 'tab'`](#back-and-forward-in-each-tab) gives each tab its own.
 
 What's kept is the tab, not the route: two tabs at one address are two pages. A link followed in a tab replaces that tab's page, as usual. Your layout is mounted once, and every page reads the contexts it provides.
 
@@ -200,6 +201,8 @@ export async function save(invoice: Invoice) {
 | `tab.page`, `tab.navigating` | `$app/state`'s, of this tab |
 | `tab.goto()` | SvelteKit's, for this tab |
 | `tab.id` | Its id in `api.items` |
+| `tab.back()`, `tab.forward()` | A page back or forward in this tab, with [`history: 'tab'`](#back-and-forward-in-each-tab) |
+| `tab.canGoBack`, `tab.canGoForward` | Whether it has a page that way. Reactive |
 
 Without `retain`, and in your layout, `useTab()` is the window's page: `shown` and `focused` are `true`.
 
@@ -263,6 +266,84 @@ Media queries, `100vh`, `innerWidth` and `matchMedia` are about the window, not 
 | `md:flex` (Tailwind) | `@3xl:flex`, also 48rem |
 | `100vw`, `100vh` | `100cqw`, and `height: 100%` on the page's root |
 | `matchMedia`, `innerWidth` | A `ResizeObserver`, or `bind:clientWidth` |
+
+### Back and forward in each tab
+
+By default the window has one history, and Back can go to another tab. With `history: 'tab'`, each tab goes back and forward in its own pages, as in a browser:
+
+```svelte src/routes/+layout.svelte
+<WindowTabs page={children} newTab="/" retain={{ max: 10, history: 'tab' }}>
+	{#snippet layout({ bar, content, api })}
+		<header class="titlebar">
+			<button onclick={() => api.back()} disabled={!api.canGoBack()} aria-label="Back">←</button>
+			<button onclick={() => api.forward()} disabled={!api.canGoForward()} aria-label="Forward">→</button>
+			{@render bar()}
+		</header>
+		<main>{@render content()}</main>
+	{/snippet}
+</WindowTabs>
+```
+
+- `api.back(id?)` and `api.forward(id?)` move one tab, the active one by default. The window stays on the tab it shows. They return `false` when there's nothing that way. The page can cancel the move with `beforeNavigate`, and gets its scroll position and its `page.state` back.
+- `api.canGoBack(id?)` and `api.canGoForward(id?)` are reactive.
+- `history.back()`, `history.forward()` and `history.go()` stay in the tab of the component being set up or updated, or of the event being handled, else the tab in focus. `history.length` is that tab's number of entries. For a call after an `await`, [keep the tab first](#in-a-page-its-own-tab): `const tab = useTab()` in the component's setup, then `tab.back()`.
+- On macOS, [a two-finger swipe](#the-swipe) does the same.
+- A mouse's Back and Forward buttons do too, on macOS and Windows, for the pane under the pointer.
+
+A tab keeps its history when its page is let go beyond `max`, and when the window reloads. It starts again at the next launch, and in a window the tab is moved to. A tab has 100 entries at most, and the oldest go first. A `keepAlive` route and another site use their own view's history, with the same methods.
+
+The window's own history then has one entry, always the address of the tab in focus. A `popstate` listener you put on `window` doesn't hear the tabs move: use `afterNavigate`.
+
+If your app has a [`bridge.allow`](/host#restricting-pages) list, the gestures need `webview.setNavigationGestures` and `webview.claimSwipe` in it. The tabs that have a view of their own need `webview.goBack` and `webview.goForward`, and `view.executeJavaScript` to go more than one page at a time (`history.go(-2)`).
+
+#### The swipe
+
+On macOS, two fingers sideways go back or forward in the pane under the pointer, in focus or not. A bubble comes from the edge and grows with the gesture. Once it's full, letting go goes there. A quick swipe goes there too, before the bubble is full. Coming back, or stopping short, cancels.
+
+It's not a swipe when:
+
+- the tab has no page that way;
+- what's under the pointer can scroll that way, even if it gets to its end with the same fingers: the next gesture is one;
+- what's under the pointer has `overscroll-behavior-x: contain` or `none`, or calls `preventDefault()` on its `wheel` events: a canvas or a map keeps the gesture that way. Prefer the style, which is known before the gesture starts;
+- a modal dialog is open, or the pointer is over a frame from another site;
+- the user turned off **Swipe between pages** in the system's settings.
+
+Style the default bubble from your CSS with `[data-sd-swipe-bubble]`, and put it where you want. `--sd-swipe-x` and `--sd-swipe-y` are the pointer's place over the page, `--sd-swipe-progress` goes from 0 to 1. `[data-sd-swipe]` around it is `back` or `forward`, with `data-ready` once it's full:
+
+```css
+/* At the edge, at the pointer's height, whole at the top and the bottom of the page. */
+[data-sd-swipe-bubble] {
+	top: clamp(28px, var(--sd-swipe-y), 100% - 28px);
+}
+
+/* Or at the pointer. */
+[data-sd-swipe-bubble] {
+	inset: var(--sd-swipe-y) auto auto var(--sd-swipe-x);
+	margin-left: -20px; /* half of it */
+}
+```
+
+Or draw your own with the `swipe` snippet. It's rendered over the visible part of the page, and takes no clicks. `x` and `y` are the pointer's place in there, in pixels:
+
+```svelte
+<WindowTabs page={children} retain={{ history: 'tab' }}>
+	{#snippet swipe({ direction, progress, y })}
+		<div class="hint {direction}" class:ready={progress === 1} style:top="{y}px" style:opacity={progress} style:scale={0.5 + progress / 2} out:fade={{ duration: 150 }}>
+			{direction === 'back' ? '←' : '→'}
+		</div>
+	{/snippet}
+</WindowTabs>
+
+<style>
+	.hint { position: absolute; }
+	.hint.back { left: 12px; }
+	.hint.forward { right: 12px; }
+</style>
+```
+
+`progress` goes from 0 to 1. Canceled, it comes back to 0, then the snippet is removed. Otherwise the snippet is removed at once, and its `out:` transition plays over the page that arrives. `tab` is the tab's id.
+
+Over a tab that has a view of its own, the swipe is WebKit's: the page slides with the fingers, without the bubble.
 
 ### Limits of `retain`
 
@@ -412,5 +493,6 @@ The bar only lays out (zero-specificity styles): style it with `class` and the s
 | `[data-sd-tab-drop]` | The line where a dragged tab lands (`--sd-tab-drop-color`, default `Highlight`) |
 | `[data-sd-tab-title]`, `[data-sd-tab-close]` | The default content. The × isn't a button: it's for the pointer, out of the accessibility tree |
 | `[data-sd-tab-new]` | The + button |
+| `[data-sd-swipe]`, `[data-ready]`, `[data-sd-swipe-bubble]` | [The swipe](#the-swipe): `back` or `forward`, full, and the default bubble (`--sd-swipe-progress`, `--sd-swipe-x`, `--sd-swipe-y`) |
 
 The drag is native drag and drop ([pragmatic-drag-and-drop](https://atlassian.design/components/pragmatic-drag-and-drop/)): the system's drag image follows the pointer, beside it, out of the window and over other windows. The [dashboard example](https://github.com/beynar/kitop/tree/main/examples/dashboard) has the window's tabs, with a kept-alive `/activity`.

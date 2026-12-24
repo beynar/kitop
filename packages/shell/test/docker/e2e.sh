@@ -44,6 +44,9 @@ bunx --bun vite build 2>&1 | grep -E " error|✓ /" | tail -1
 XDG_DATA_HOME="$(mktemp -d)" bun test --timeout 60000 tests/retain.test.ts
 A11Y_APP=panes A11Y_RETAIN=1 bun test --timeout 60000 /work/packages/shell/test/docker/a11y.test.ts
 XDG_DATA_HOME="$(mktemp -d)" RETAIN_DEV=1 bun test --timeout 60000 tests/retain.test.ts
+# Each tab with its own history.
+VITE_PANES_HISTORY=tab VITE_PANES_MAX=3 bunx --bun vite build 2>&1 | grep -E " error|✓ /" | tail -1
+XDG_DATA_HOME="$(mktemp -d)" bun test --timeout 60000 tests/history.test.ts
 unset VITE_PANES_RETAIN
 
 # Under vite dev, with only what's known to pass: `tests/tabs.test.ts` has two failures of its own.

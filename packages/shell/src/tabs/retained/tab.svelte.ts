@@ -83,6 +83,11 @@ export interface PageLike {
 }
 export type Stale = { all: boolean; resources: (string | URL | ((url: URL) => boolean))[] };
 type Entry = { key: number; state: Record<string, unknown> | null; url: URL };
+/** Its entries as JSON, for a reload of the window. */
+export type SavedHistory = { entries: { state: Entry['state']; url: string }[]; at: number };
+/** As many as a browser keeps. */
+const MAX_ENTRIES = 100;
+const replaced = (entries: Entry[], at: number, entry: Entry) => entries.map((e, i) => (i === at ? entry : e));
 
 const KEY = Symbol.for('kitop.tab');
 const DEPTH = Symbol.for('kitop.depth');
@@ -142,11 +147,14 @@ class Snapshots {
 	readonly snapshot_registrations = new Set<{ id: string; capture(): unknown; restore(value: unknown): void; reset?(): void }>();
 	readonly navigation_snapshots: Record<number, Record<string, string>> = {};
 	get_idle_history_index: () => number | null = () => null;
+	/** Whether the page on screen is the current entry's: its router says. */
+	here: () => boolean = () => true;
 	#kit: WindowKit;
 	constructor(kit: WindowKit) {
 		this.#kit = kit;
 	}
 	capture = (index: number) => {
+		if (!this.here()) return;
 		if (!this.snapshot_registrations.size) return void delete this.navigation_snapshots[index];
 		this.navigation_snapshots[index] = Object.fromEntries([...this.snapshot_registrations].map(({ id, capture }) => [id, this.#kit.stringify(capture())]));
 	};
@@ -198,6 +206,13 @@ export class RetainedTab {
 	closed = false;
 	title: string | undefined;
 	entry: Entry;
+	/** Where it was and where it is, with `history: 'tab'`: Back and Forward stay in it. */
+	#past = $state.raw<{ entries: Entry[]; at: number }>({ entries: [], at: 0 });
+	/** It went back while its page was on its way: its router isn't there yet. */
+	#behind = false;
+	/** A traversal its page can still cancel, and those asked meanwhile: each starts from where the one before ends. */
+	#asking: PopStateEvent | null = null;
+	#next: number[] = [];
 	/** Whether the window's history has its entry: Back can go there. */
 	written = false;
 	/** SvelteKit's tables of scroll positions and snapshots (sessionStorage, in a window). */
@@ -217,6 +232,7 @@ export class RetainedTab {
 		this.group = group;
 		this.id = id;
 		this.entry = { key: ++seq, state: null, url };
+		this.#past = { entries: [this.entry], at: 0 };
 		const { kit } = group;
 		const page = this.#state;
 		this.page = Object.defineProperties({}, Object.fromEntries(PAGE.map((key) => [key, { enumerable: true, get: () => page[key] }]))) as PageLike;
@@ -292,13 +308,14 @@ export class RetainedTab {
 	}
 
 	/** The page the window has already: the tab it opened with, or a navigation of the window's own router. */
-	take(): void {
+	take(went = false): void {
 		const { kit } = this.group;
 		this.props.tree = this.#layouts(true);
 		this.props = Object.assign(new kit.Props({ page: this.page, tree: this.props.tree, form: kit.props.form, error: kit.props.error, onerror: this.props.onerror }), { components: this.props.components });
 		Object.assign(this.#state, pageOf(kit.page));
 		this.result = kit.current;
 		this.#setEntry({ state: history.state, url: new URL(location.href) });
+		this.#record(went);
 		if (this.router) {
 			this.router.stop();
 			this.router = null;
@@ -331,6 +348,11 @@ export class RetainedTab {
 				const url = new URL(this.entry.url);
 				return back ? this.router!.return_to(url) : this.router!.navigate({ type: 'enter', url, replace_state: true });
 			})
+			.then(() => {
+				if (!this.#behind || !this.ready || this.closed) return;
+				this.#behind = false;
+				this.#traverse();
+			})
 			.finally(() => (this.#loading = null)));
 	}
 
@@ -343,6 +365,8 @@ export class RetainedTab {
 		this.result = null;
 		this.ready = false;
 		this.#left++;
+		this.#asking = null;
+		this.#next = [];
 		this.stale = null;
 		this.#navigation = null;
 		this.#inside.clear();
@@ -362,14 +386,15 @@ export class RetainedTab {
 
 	close(): void {
 		this.closed = true;
+		this.#next = [];
 		this.router?.stop();
 		this.router = null;
 		this.#listeners.clear();
 	}
 
 	/** Runs what SvelteKit listens to in a window: for a tab, only what's its own. */
-	dispatch(type: string, event: unknown = {}): void {
-		for (const fn of this.#listeners.get(type) ?? []) void fn(event);
+	dispatch(type: string, event: unknown = {}): unknown[] {
+		return (this.#listeners.get(type) ?? []).map((fn) => fn(event));
 	}
 
 	/** An entry of its own, back in the window's history: its router goes there. */
@@ -378,10 +403,93 @@ export class RetainedTab {
 		this.#setEntry(entry, entry.key);
 		this.#before = from;
 		this.written = true;
-		if (this.router && this.ready) this.dispatch('popstate', { state: entry.state });
+		if (this.router && this.ready) this.dispatch('popstate', new PopStateEvent('popstate', { state: entry.state }));
 	}
 	/** Where it was before a traversal, if its page cancels it. */
 	#before: Entry | null = null;
+
+	// --- Its own history (`history: 'tab'`): the window's has one entry, at the address of the tab in focus ---
+
+	/** The current entry is a new one, or changed. */
+	#record(added: boolean): void {
+		if (!this.group.perTab) return;
+		const { entries, at } = this.#past;
+		const next = added ? [...entries.slice(0, at + 1), this.entry].slice(-MAX_ENTRIES) : replaced(entries, at, this.entry);
+		this.#past = { entries: next, at: added ? next.length - 1 : at };
+	}
+	#moveTo(at: number): void {
+		const { entries } = this.#past;
+		this.#past = { entries, at };
+		this.entry = entries[at]!;
+		this.group.moved(this);
+		this.group.wrote(this, true);
+	}
+	/** How many pages it went through and can go to. */
+	get length(): number {
+		return this.#past.entries.length;
+	}
+	/** Reactive. */
+	can(delta: number): boolean {
+		return delta !== 0 && !this.closed && !!this.#past.entries[this.#past.at + delta];
+	}
+	/** `history.go()`, in this tab. False: nothing that way. */
+	go(delta: number): boolean {
+		if (!delta || this.closed || !this.#past.entries[this.#next.reduce((to, more) => to + more, this.#past.at + delta)]) return false;
+		if (this.#asking) this.#next.push(delta);
+		// The window just opened: its page is there, not its router.
+		else if (this.ready && !this.router) void this.group.connected.then(() => this.go(delta));
+		else this.#step(delta);
+		return true;
+	}
+	#step(delta: number): void {
+		if (!this.can(delta)) return;
+		this.#moveTo(this.#past.at + delta);
+		// Its page isn't here (`retain.max`): it comes at this entry once the tab is shown.
+		if (this.router && this.ready) this.#traverse();
+		else this.#behind = !!this.router;
+	}
+	#traverse(): void {
+		const event = (this.#asking = new PopStateEvent('popstate', { state: this.entry.state }));
+		// Once it's over, if nothing said so before: a shallow entry.
+		void Promise.all(this.dispatch('popstate', event)).finally(() => this.answered(event));
+	}
+	/** Its router goes where this traversal asked, or stays: the next one. */
+	answered(event: unknown): void {
+		if (!event || this.#asking !== event) return;
+		queueMicrotask(() => {
+			if (this.#asking !== event) return;
+			this.#asking = null;
+			while (!this.#asking && this.#next.length) this.#step(this.#next.shift()!);
+		});
+	}
+	/** Another navigation began since, whatever traversal was asked or this one: those that waited for it go with it. */
+	superseded(event: unknown = this.#asking): void {
+		if (this.#asking !== event) return;
+		this.#asking = null;
+		this.#next = [];
+	}
+	/** A page it went back to sent it elsewhere: that entry, wherever the tab is by now, is the page it ended at. */
+	#redirected(url: URL, moved: Pick<Metadata, 'historyIndex' | 'navigationIndex'>): void {
+		const key = this.group.kit.HISTORY_METADATA_KEY;
+		const { entries, at } = this.#past;
+		const metadata = (entry: Entry) => entry.state?.[key] as Metadata | undefined;
+		const i = entries.findIndex((entry) => metadata(entry)?.historyIndex === moved.historyIndex);
+		if (i < 0) return;
+		const state = { ...entries[i]!.state, [key]: { ...metadata(entries[i]!), ...moved, pageUrl: undefined } };
+		if (i === at) this.#write(state, url, true);
+		else this.#past = { entries: replaced(entries, i, { ...entries[i]!, state, url: new URL(url) }), at };
+	}
+	get history(): SavedHistory {
+		const { entries, at } = this.#past;
+		return { entries: entries.map(({ state, url }) => ({ state, url: url.href })), at };
+	}
+	/** The window was reloaded: what it had, around the page it's at. */
+	recall({ entries, at }: SavedHistory): void {
+		if (entries[at]?.url !== this.entry.url.href) return;
+		const saved = entries.map(({ state, url }) => ({ key: ++seq, state, url: new URL(url) }));
+		this.entry = { ...this.entry, state: this.entry.state ?? saved[at]!.state };
+		this.#past = { entries: replaced(saved, at, this.entry), at };
+	}
 
 	#setEntry(entry: { state: Record<string, unknown> | null; url: URL }, key = ++seq): void {
 		this.entry = { key, state: entry.state, url: entry.url };
@@ -392,7 +500,8 @@ export class RetainedTab {
 		const to = url == null || url === '' ? this.entry.url : new URL(url, this.entry.url);
 		this.#before = null;
 		this.#setEntry({ state, url: new URL(to) }, replace ? this.entry.key : ++seq);
-		if (!replace) this.written = false;
+		this.#record(!replace);
+		if (!replace) this.#behind = this.written = false;
 		this.group.wrote(this, replace);
 	}
 
@@ -449,7 +558,12 @@ export class RetainedTab {
 				pushState: (state: any, _: string, url?: string | URL) => this.#write(state, url, false),
 				replaceState: (state: any, _: string, url?: string | URL) => this.#write(state, url, true),
 				// Only to take back a traversal its page cancelled.
-				go: () => {
+				go: (delta: number) => {
+					const { entries, at } = this.#past;
+					if (this.group.perTab) {
+						this.#moveTo(Math.max(0, Math.min(at + delta, entries.length - 1)));
+						return this.answered(this.#asking);
+					}
 					if (this.#before) this.entry = this.#before;
 					this.group.takeBack(this);
 				},
@@ -533,9 +647,10 @@ export class RetainedTab {
 	leaves(result: Result): boolean {
 		return this.group.leaves(result);
 	}
-	applied(state: RouterState): void {
+	applied(state: RouterState, moved?: Pick<Metadata, 'historyIndex' | 'navigationIndex'>): void {
 		this.ready = true;
 		this.result = state;
+		if (moved && this.group.perTab) this.#redirected(state.url, moved);
 		this.group.applied(this);
 	}
 

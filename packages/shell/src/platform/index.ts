@@ -2033,4 +2033,6 @@ export const view = {
 	onFocused: (cb: (e: { id: string }) => void) => onPlatform('viewFocused', cb),
 	/** The page's URL changed, within a document too (a site's own router). */
 	onUrl: (cb: (e: { id: string; url: string }) => void) => onPlatform('viewUrl', cb),
+	/** Where its history can go, once made and at each change: `webview.goBack({ viewId })`, `goForward`. */
+	onHistory: (cb: (e: { id: string; canGoBack: boolean; canGoForward: boolean }) => void) => onPlatform('viewHistory', cb),
 };

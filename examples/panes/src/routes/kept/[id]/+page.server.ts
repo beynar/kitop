@@ -9,6 +9,7 @@ export const load = async ({ params, url, depends }) => {
 	if (params.id === 'moved') redirect(307, '/kept/arrived');
 	const wait = Number(url.searchParams.get('wait'));
 	if (wait) await Bun.sleep(Math.min(wait, 5000));
+	if (/^once\d?$/.test(params.id) && loads[params.id]! > 1) redirect(307, url.searchParams.get('to') ?? '/kept/arrived');
 	return { id: params.id, loads: loads[params.id]! };
 };
 

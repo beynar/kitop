@@ -756,9 +756,11 @@ static NSRect controls_rect(NSWindow *w, NSWindowButton b) {
 // e2e tests (launch() sets KITOP_TEST): a trackpad gesture (began / changed… / ended) through
 // the title-bar routing decision the scroll monitor uses, then to the window like a real one — WebKit
 // scrolls (or rubber-bands) for real. {x, y}: point in the window (top-left, points); dx/dy per step
-// (positive dy = scrolling up); steps. Answers mid-gesture; the gesture ends ~200 ms later.
+// (positive dy = scrolling up); steps; `cancelled`: how it ends. Answers mid-gesture; the gesture ends ~200 ms later.
 static void send_scroll_step(NSWindow *w, NSPoint local, double dx, double dy, CGScrollPhase cgPhase, NSEventPhase phase) {
-  if (platform_title_bar_scroll_filter(w, local, phase, NSEventPhaseNone)) return; // what the monitor would swallow
+  // What the monitors would swallow.
+  if (platform_title_bar_scroll_filter(w, local, phase, NSEventPhaseNone)) return;
+  if (platform_swipe_filter(w, local, phase, NSEventPhaseNone, dx, dy, NSProcessInfo.processInfo.systemUptime)) return;
   CGEventRef e = CGEventCreateScrollWheelEvent2(NULL, kCGScrollEventUnitPixel, 2, (int32_t)dy, (int32_t)dx, 0);
   // A synthesized event has no window: AppKit reads its location as window coordinates when the
   // window dispatches it, so place it at the window-local point.
@@ -787,9 +789,16 @@ static void register_test_scroll(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(steps * 16 + 30) * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
       [c ok:nil];
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-        send_scroll_step(w, local, 0, 0, kCGScrollPhaseEnded, NSEventPhaseEnded);
+        if ([c boolean:@"cancelled" or:NO]) send_scroll_step(w, local, 0, 0, kCGScrollPhaseCancelled, NSEventPhaseCancelled);
+        else send_scroll_step(w, local, 0, 0, kCGScrollPhaseEnded, NSEventPhaseEnded);
       });
     });
+  });
+  // A mouse's side button (3: back, 4: forward) at {x, y}: whether the page was told.
+  platform_register(@"window", @"testSideButton", ^(PlatformCall *c) {
+    NSWindow *w = platform_window(platform_resolve_window(c));
+    if (!w) return [c fail:@"invalid_args" message:@"window.testSideButton: no such window"];
+    [c ok:@(platform_side_button_filter(w, NSMakePoint([c number:@"x" or:100], NSHeight(w.frame) - [c number:@"y" or:100]), (NSInteger)[c number:@"button" or:3], YES))];
   });
 }
 

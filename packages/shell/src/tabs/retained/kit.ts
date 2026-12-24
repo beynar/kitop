@@ -172,7 +172,7 @@ export function tabRouter(code: string, id: string): Edited {
   }
   if (values.size) throw new Unsupported(`no ${[...values].join(", ")} in client.js`);
   if (body.some((n, i) => n.type === "ImportDeclaration" && body.slice(0, i).some((b) => b.type !== "ImportDeclaration"))) throw new Unsupported("client.js has imports after its code");
-  const missing = [...TAB_API, "server_fallback", "load_root_error_page", "load_nearest_error_page", "apply_navigation_result", "has_changed", "_start_router"].filter((name) => !functions.has(name));
+  const missing = [...TAB_API, "server_fallback", "load_root_error_page", "load_nearest_error_page", "apply_navigation_result", "has_changed", "get_navigation_intent", "_start_router"].filter((name) => !functions.has(name));
   if (missing.length) throw new Unsupported(`no ${missing.join(", ")}() in client.js`);
   // A global needs no import; the others are SvelteKit's, and would be missed under another name.
   const globals = ["history", "location", "addEventListener", "scrollTo"];
@@ -181,9 +181,21 @@ export function tabRouter(code: string, id: string): Edited {
 
   const change = (from: string, to: string, times = 1) => edit(source, code, from, to, times);
   // A tab restored or evicted has entries SvelteKit has no line for (vite.ts does the same for the window's).
-  change("history_info[index].scroll = scroll_state();", "(history_info[index] ??= {}).scroll = scroll_state();");
+  // An entry gone to whose page hasn't come has nothing on screen to keep.
+  change("history_info[index].scroll = scroll_state();", "if (kitop_here()) (history_info[index] ??= {}).scroll = scroll_state();");
+  change("if (props.components.some((c) => c?.snapshot)) {", "if (kitop_here() && props.components.some((c) => c?.snapshot)) {");
   // Where a navigation goes is the tabs' to say: a route outside their layout, one with a tab of its own.
-  change("\taccept();\n\n", "\tif (intent && (await kitop_tab.elsewhere(intent.route, { type, url, reset, replace_state, state, persist_state, event, intent, action_result }))) {\n\t\tif (navigation_token === nav_token) navigation_token = prev_token;\n\t\tif (invalidation_token === nav_token) invalidation_token = prev_invalidation_token;\n\t\tnav.fulfil(undefined);\n\t\treturn;\n\t}\n\n\taccept();\n\n");
+  change("\taccept();\n\n", "\tif (intent && (await kitop_tab.elsewhere(intent.route, { type, url, reset, replace_state, state, persist_state, event, intent, action_result }))) {\n\t\tif (navigation_token === nav_token) navigation_token = prev_token;\n\t\tif (invalidation_token === nav_token) invalidation_token = prev_invalidation_token;\n\t\tnav.fulfil(undefined);\n\t\treturn;\n\t}\n\n\tif (navigation_token !== nav_token) {\n\t\tnav.reject(new Error('navigation aborted'));\n\t\treturn kitop_tab.superseded(event);\n\t}\n\tif (popped) kitop_tab.answered(event);\n\telse kitop_tab.superseded();\n\taccept();\n\n");
+  // Another navigation began while this one looked for its route: it would ask `beforeNavigate`, and take back a
+  // traversal, for a place the tab has left.
+  change("\tintent ??= await get_navigation_intent(url, false);", "\tintent ??= await get_navigation_intent(url, false);\n\tif (navigation_token !== nav_token) return kitop_tab.superseded(event ?? {});");
+  // Back twice while the first page loads: an entry of the page being left isn't one of the page on screen.
+  change("navigation_index === current_navigation_index &&", "navigation_index === kitop_rendered &&");
+  // Rendered, unless another navigation began while `onNavigate` was at work. A page Back comes to may send
+  // elsewhere: its entry goes there with it.
+  change("\t\tconst target = popped?.shallow\n", "\t\tif (navigation_token !== nav_token) {\n\t\t\tnav.reject(new Error('navigation aborted'));\n\t\t\treturn;\n\t\t}\n\t\tif (popped && redirect_count) kitop_moved = { historyIndex: current_history_index, navigationIndex: (current_navigation_index = kitop_index()) };\n\t\tkitop_rendered = current_navigation_index;\n\t\tconst target = popped?.shallow\n");
+  // In place of an entry, another page: not the one its neighbours (a fragment, a shallow entry) were on.
+  change("navigationIndex: (current_navigation_index += change),", "navigationIndex: (current_navigation_index = replace_state ? kitop_index() : current_navigation_index + 1),");
   // The first page of a tab is one the window waits for, as for any other.
   change("if (started && nav.navigation.type !== 'enter') {", "if (started) {");
   // SvelteKit does it itself from 3.2 on.
@@ -220,9 +232,11 @@ async function server_fallback(url, route, error, replace_state) {
 	return load_root_error_page({ error, url, route });
 }
 function apply_navigation_result(result) {
+	const moved = kitop_moved;
+	kitop_moved = undefined;
 	if (kitop_tab.leaves(result)) return;
 	kitop_apply(result);
-	kitop_tab.applied(result.state);
+	kitop_tab.applied(result.state, moved);
 }
 // SvelteKit's own handling, for what the browser does by itself in a window.
 function kitop_fragment(url) {
@@ -230,15 +244,26 @@ function kitop_fragment(url) {
 	kitop_tab.dispatch('hashchange');
 	restore_scroll(url, true);
 }
+// The page on screen, by its entry's navigation index: the entry the tab is at has another while its page is on its way.
+let kitop_rendered;
+let kitop_moved;
+function kitop_here() {
+	return kitop_rendered === current_navigation_index;
+}
+/** No other entry's. */
+function kitop_index() {
+	return Math.floor(Math.random() * 1e15);
+}
 {
 	const from = kitop_tab.start;
 	current = from.current;
 	const entry = get_history_metadata();
 	current_history_index = entry?.historyIndex ?? Date.now();
-	current_navigation_index = entry?.navigationIndex ?? current_history_index;
+	current_navigation_index = kitop_rendered = entry?.navigationIndex ?? current_history_index;
 	current_reset_index = entry?.resetIndex ?? current_history_index;
 	if (!entry) history.replaceState({ [HISTORY_METADATA_KEY]: { historyIndex: current_history_index, navigationIndex: current_navigation_index, state: stringify({}), persistState: false, resetIndex: current_reset_index } }, '', location.href);
 	if (!history_info[current_history_index]) set_history_options(current_history_index, get_history_metadata());
+	kitop_tab.snapshots.here = kitop_here;
 	_start_router();
 }
 return {
@@ -247,10 +272,13 @@ return {
 	set current(value) { current = value; },
 	get metadata() { return get_history_metadata(); },
 	get scroll() { return history_info[current_history_index]?.scroll; },
-	/** Its page made again (its memory was freed): as when Back comes to it. */
-	return_to(url) {
+	/** Its page made again (its memory was freed): as when Back comes to it, over the page a shallow entry was on. */
+	async return_to(url) {
 		const entry = get_history_metadata();
-		return navigate({ type: 'popstate', url, popped: { state: entry ? parse(entry.state) : {}, scroll: history_info[current_history_index]?.scroll, delta: 0, shallow: null } });
+		const page_url = entry?.pageUrl && new URL(entry.pageUrl);
+		const over = page_url && (await get_navigation_intent(url, false));
+		const shallow = page_url ? { params: over?.params ?? null, route: over ? { id: over.route.id } : null, url } : null;
+		return navigate({ type: 'popstate', url: page_url || url, popped: { state: entry ? parse(entry.state) : {}, scroll: history_info[current_history_index]?.scroll, delta: 0, shallow } });
 	},
 	/** The latest layout data, loaded for another tab. */
 	adopt(i, node) { current.branch[i] = node; },

@@ -8,7 +8,8 @@
 // Bounds are CSS px from the top-left of the window's page area. `autoresize`:
 // "width" | "height" | "both" | "none" (default) — follow window resizes, keeping
 // the right / bottom margins.
-// Events: viewLoaded {id, url}, viewNavigated {id, url}, viewFailed {id, error}, viewTitle {id, title}.
+// Events: viewLoaded {id, url}, viewNavigated {id, url}, viewFailed {id, error}, viewTitle {id, title},
+// viewHistory {id, canGoBack, canGoForward}.
 // Any origin may load (it's a browser view); the platform bridge only answers the
 // app origin's top frame, so third-party content can't call native. Views live in
 // the window's GtkOverlay, above the page.
@@ -162,6 +163,14 @@ static void on_view_uri(GObject *obj, GParamSpec *, gpointer data) {
   if (it != g_views.end() && !it->second->provisional) emit("viewUrl", json{{"id", it->second->ident}, {"url", uri ? uri : ""}});
 }
 
+static void tell_history(View *v) {
+  emit("viewHistory", json{{"id", v->ident}, {"canGoBack", (bool)webkit_web_view_can_go_back(v->wv)}, {"canGoForward", (bool)webkit_web_view_can_go_forward(v->wv)}});
+}
+static void on_view_history(WebKitBackForwardList *, WebKitBackForwardListItem *, gpointer, gpointer data) {
+  auto it = g_views.find(static_cast<const char *>(data));
+  if (it != g_views.end()) tell_history(it->second);
+}
+
 bool view_at_app(int native_id) {
   const std::string origin = app_origin();
   WebKitWebView *wv = view_owner(native_id) ? webview_for(native_id) : nullptr;
@@ -196,7 +205,8 @@ static void destroy_view(View *v) {
   if (Window *w = find_window(v->window); w && v->sizeHandler) g_signal_handler_disconnect(w->overlay, v->sizeHandler);
   detach_webview(v->nativeId);
   if (v->wv) {
-    g_signal_handlers_disconnect_matched(v->wv, G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, (gpointer)v->ident.c_str());
+    for (gpointer from : {(gpointer)v->wv, (gpointer)webkit_web_view_get_back_forward_list(v->wv)})
+      g_signal_handlers_disconnect_matched(from, G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, (gpointer)v->ident.c_str());
     webkit_web_view_stop_loading(v->wv);
     if (find_window(v->window)) gtk_widget_destroy(GTK_WIDGET(v->wv));
   }
@@ -269,6 +279,7 @@ void register_view() {
     g_signal_connect(v->wv, "notify::title", G_CALLBACK(on_view_title), key);
     g_signal_connect(v->wv, "focus-in-event", G_CALLBACK(on_view_focus), key);
     g_signal_connect(v->wv, "notify::uri", G_CALLBACK(on_view_uri), key);
+    g_signal_connect(webkit_web_view_get_back_forward_list(v->wv), "changed", G_CALLBACK(on_view_history), key);
     if (c->flag("transparent", false)) {
       GdkRGBA clear{0, 0, 0, 0};
       webkit_web_view_set_background_color(v->wv, &clear);
@@ -282,6 +293,7 @@ void register_view() {
     gtk_overlay_add_overlay(GTK_OVERLAY(w->overlay), wid);
     if (!c->flag("hidden", false)) gtk_widget_show(wid);
     if (v->autoresize != "none") v->sizeHandler = g_signal_connect(w->overlay, "size-allocate", G_CALLBACK(on_overlay_size), key);
+    tell_history(v); // the one before of the same id had another
     session_load(v->wv, url);
     c->ok(json{{"id", ident}, {"windowId", public_id(w->id)}});
   });

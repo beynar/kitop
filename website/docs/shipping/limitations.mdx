@@ -77,7 +77,7 @@ These are shell API limits. The page still has the web APIs its installed web en
   - `shell.previewFile`: Windows has no system previewer. Opening the default app under this name would be something else, and `shell.openPath` does that. It rejects with `unsupported`.
   - `power.getThermalState`: no public Windows call says this. It rejects with `unavailable`, and `thermalStateChanged` never fires.
   - `permissions.guide`, `guideState`, `cancelGuide`: no system panel to float a guide over, nor anything to drag into it. They reject with `unknown`, and `host.permissions.guide()` opens the settings page and reads the status.
-  - `notifications.simulateResponse`, `window.testScroll`: test-only hooks of the macOS build. They reject with `unsupported`.
+  - `notifications.simulateResponse`, `window.testScroll`, `window.testSideButton`: test-only hooks of the macOS build. They reject with `unsupported`.
   - `window.setRepresentedFilename`, `getRepresentedFilename`: macOS's title bar document icon. Windows' title bar has no such thing.
   - `window.setTrafficLightPosition`, `getTrafficLightPosition`: macOS's own buttons. Windows has no call that moves its caption buttons.
   - `window.setVisibleOnAllWorkspaces`, `isVisibleOnAllWorkspaces`: no public Windows call pins a window to every virtual desktop.
@@ -109,7 +109,7 @@ These are shell API limits. The page still has the web APIs its installed web en
   - `shell.share`: Linux desktops have no system share menu.
   - `secureStorage.authenticate`, `system.biometrics`: there's no desktop-wide way for an app to ask who the user is. polkit needs an action installed as root, and `fprintd` only knows fingerprints.
   - `permissions.guide`, `guideState`, `cancelGuide`: there's no privacy panel to walk the user through. `host.permissions.guide()` falls back as on Windows.
-  - `notifications.simulateResponse`, `window.testScroll`: test-only hooks of the macOS build.
+  - `notifications.simulateResponse`, `window.testScroll`, `window.testSideButton`: test-only hooks of the macOS build.
   - `window.setRepresentedFilename`, `getRepresentedFilename`, `setTrafficLightPosition`, `getTrafficLightPosition`: macOS's title bar. The window manager draws Linux's.
   - `window.setContentProtected`, `isContentProtected`: X11 lets any client read any window, and Wayland has no such request.
   - `window.setHasShadow`, `hasShadow`, `invalidateShadow`: the compositor draws shadows, and no standard hint asks it not to.

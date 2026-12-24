@@ -22,6 +22,7 @@
 	import TabContent from './TabContent.svelte';
 	import Panes from './Panes.svelte';
 	import { connectPaneView } from './panes-drag.ts';
+	import type { SwipeRender } from './swipe.svelte.ts';
 	import { canRetain } from './retained/group.svelte.ts';
 
 	type Tab = TabLike;
@@ -41,8 +42,10 @@
 		/** Keep each tab's page in the window, hidden while another is shown: back to it, nothing loads,
 		 *  nothing is made again, and what was typed, scrolled or opened is as it was. With `split`, the
 		 *  panes show these pages, under your one layout. `max`: how many are kept; beyond, the least
-		 *  recently shown is let go and loads again. Set once, at start. Default false. */
-		retain?: boolean | { max?: number };
+		 *  recently shown is let go and loads again. `history: 'tab'`: each tab goes back and forward in its
+		 *  own pages, with `api.back()`, a two-finger swipe (macOS) or a mouse's side buttons; 'window'
+		 *  (default): in one history for all. Set once, at start. Default false. */
+		retain?: boolean | { max?: number; history?: 'window' | 'tab' };
 		/** The smallest a pane gets when resized (px). Default 180. */
 		minPaneSize?: number;
 		/** Accessible name of the line between two panes. Default 'Resize panes'. */
@@ -69,6 +72,9 @@
 		api?: TabGroup<Tab>;
 		/** Each tab (default: its title and a close button). */
 		tab?: Snippet<[TabRender]>;
+		/** A two-finger swipe back or forward going on (macOS, `history: 'tab'`), over the page it's for
+		 *  (default: a bubble with an arrow, growing from the edge). */
+		swipe?: Snippet<[SwipeRender]>;
 		/** Where the bar and the content go (default: the bar above the content). */
 		layout?: Snippet<[{ bar: Snippet<[BarProps?]>; content: Snippet<[{ class?: string; bar?: BarProps }?]>; api: TabGroup<Tab> }]>;
 		/** The page in a tab's own web view. While it loads, the window uses this same
@@ -94,6 +100,7 @@
 		value = $bindable(),
 		api = $bindable(),
 		tab,
+		swipe,
 		layout,
 		embedded: embeddedSnippet,
 	}: Props = $props();
@@ -168,9 +175,9 @@
 
 {#snippet content(props: { class?: string; bar?: BarProps } = {})}
 	{#if paned}
-		<Panes class={props.class} bar={props.bar} {tab} {minPaneSize} {resizeLabel} embedded={embeddedSnippet} {page} />
+		<Panes class={props.class} bar={props.bar} {tab} {minPaneSize} {resizeLabel} embedded={embeddedSnippet} {page} {swipe} />
 	{:else}
-		<TabContent class={props.class} embedded={embeddedSnippet}>{@render page()}</TabContent>
+		<TabContent class={props.class} embedded={embeddedSnippet} {swipe}>{@render page()}</TabContent>
 	{/if}
 {/snippet}
 

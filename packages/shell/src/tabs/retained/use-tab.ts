@@ -16,9 +16,24 @@ export interface CurrentTab {
 	readonly navigating: typeof windowNavigating;
 	/** SvelteKit's `goto()`, for this tab whichever has the focus; nothing once it's closed. */
 	goto: typeof windowGoto;
+	/** With `retain: { history: 'tab' }`: a page back or forward in this tab, whichever has the focus.
+	 *  False: nothing that way. Otherwise, in the window's history. */
+	back(): boolean;
+	forward(): boolean;
+	/** Whether it has a page that way. Reactive. Without `history: 'tab'`, nobody knows: true. */
+	readonly canGoBack: boolean;
+	readonly canGoForward: boolean;
 }
 
-const WINDOW: CurrentTab = { id: undefined, shown: true, focused: true, page: windowPage, navigating: windowNavigating, goto: (...args) => windowGoto(...args) };
+const group = () => (globalThis as { __desktopTabs?: RetainedTabs }).__desktopTabs;
+const go = (delta: number) => (history.go(delta), true);
+const WINDOW: CurrentTab = {
+	id: undefined, shown: true, focused: true, page: windowPage, navigating: windowNavigating, goto: (...args) => windowGoto(...args),
+	back: () => WINDOW.canGoBack && go(-1),
+	forward: () => WINDOW.canGoForward && go(1),
+	get canGoBack() { return group()?.perTab ? group()!.canFront(-1) : true; },
+	get canGoForward() { return group()?.perTab ? group()!.canFront(1) : true; },
+};
 
 const made = new WeakMap<RetainedTab, CurrentTab>();
 function handle(tab: RetainedTab): CurrentTab {
@@ -37,6 +52,10 @@ function handle(tab: RetainedTab): CurrentTab {
 					if (!tab.router) await tab.load();
 					await tab.router?.goto(...args);
 				},
+				back: () => (tab.group.perTab ? tab.go(-1) : go(-1)),
+				forward: () => (tab.group.perTab ? tab.go(1) : go(1)),
+				get canGoBack() { return !tab.group.perTab || tab.can(-1); },
+				get canGoForward() { return !tab.group.perTab || tab.can(1); },
 			}),
 		);
 	return own;
@@ -52,6 +71,6 @@ export function useTab(): CurrentTab {
 /** The tab a function is called for: the component running, the event being handled, else the tab in
  *  focus. For your modules: call it first, and use what it gives after an `await`. */
 export function currentTab(): CurrentTab {
-	const tab = (globalThis as { __desktopTabs?: RetainedTabs }).__desktopTabs?.current();
+	const tab = group()?.current();
 	return tab ? handle(tab) : WINDOW;
 }

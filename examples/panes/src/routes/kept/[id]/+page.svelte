@@ -22,7 +22,7 @@
 	onDestroy(() => typeof window === 'undefined' || seen.destroyed.push(params.id));
 	const said = (what: string, type: string) => void seen.navigations.push(`${params.id} ${what} ${type}`);
 	beforeNavigate((n) => (said('before', n.type), seen.cancel === params.id && n.cancel()));
-	onNavigate((n) => said('on', n.type));
+	onNavigate((n) => (said('on', n.type), seen.hold?.shift()));
 	afterNavigate((n) => (navigations++, said('after', n.type)));
 	$effect(() => void (beat.count, seen.beats.push(params.id)));
 	$effect(() => void seen.shown.push(`${params.id} ${tab.shown} ${tab.focused}`));

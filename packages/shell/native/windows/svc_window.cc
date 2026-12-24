@@ -8,7 +8,7 @@
 // destroys it with it, but doesn't move it along. Not registered, see limitations.mdx: the represented
 // file and the traffic lights (macOS's own), setMovableByWindowBackground (the page covers the window),
 // invalidateShadow (DWM keeps a shadow in step itself), setVisibleOnAllWorkspaces (no public call pins a
-// window to every desktop), setMaterialRegions (a backdrop fills the window), testScroll.
+// window to every desktop), setMaterialRegions (a backdrop fills the window), testScroll, testSideButton.
 #include "win.hpp"
 
 #include <dwmapi.h>
