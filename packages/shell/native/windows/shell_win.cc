@@ -1174,7 +1174,7 @@ void view_destroy(View *v) {
     v->webview->remove_PermissionRequested(v->tokens[5]);
     v->webview->remove_FrameNavigationStarting(v->tokens[8]);
     v->webview->remove_SourceChanged(v->tokens[13]);
-  v->webview->remove_HistoryChanged(v->tokens[16]);
+    v->webview->remove_HistoryChanged(v->tokens[16]);
     v->webview->remove_ContentLoading(v->tokens[14]);
     if (v->holdsRequests) v->webview->remove_WebResourceRequested(v->tokens[11]);
     if (v->tagsViewHeader) v->webview->remove_WebResourceRequested(v->tokens[15]);

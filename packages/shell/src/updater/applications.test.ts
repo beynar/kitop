@@ -616,7 +616,16 @@ describe.if(process.platform === "darwin")("moveToApplications", () => {
 		expect(built.success).toBe(true);
 		makeApp(disk, "1.0.0", { from: binary });
 		mkdirSync(mount, { recursive: true });
-		run("/usr/bin/hdiutil", "create", "-quiet", "-volname", "Move test", "-srcfolder", disk, "-fs", "HFS+", "-format", "UDRO", image);
+		// "Resource busy", now and then, on GitHub's Macs.
+		for (let left = 3; ; left--) {
+			try {
+				run("/usr/bin/hdiutil", "create", "-ov", "-volname", "Move test", "-srcfolder", disk, "-fs", "HFS+", "-format", "UDRO", image);
+				break;
+			} catch (error) {
+				if (!left) throw error;
+				await Bun.sleep(3000);
+			}
+		}
 		run("/usr/bin/hdiutil", "attach", "-quiet", "-nobrowse", "-readonly", "-mountpoint", mount, image);
 		try {
 			const start = async (app: string, env: Record<string, string> = {}) => {

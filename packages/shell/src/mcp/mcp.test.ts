@@ -23,7 +23,11 @@ async function startApp(id: McpIdentity = identity) {
   const proc = Bun.spawn(["bun", here("./fixture-app.ts"), JSON.stringify(id)], { stdin: "pipe", stdout: "pipe", stderr: "inherit", env: { ...process.env, ...envHome } });
   const reader = proc.stdout.getReader();
   let line = "";
-  while (!line.includes("\n")) line += new TextDecoder().decode((await reader.read()).value);
+  while (!line.includes("\n")) {
+    const { done, value } = await reader.read();
+    if (done) throw new Error("the app ended before it said where it is"); // else this never ends, nor the tests after it
+    line += new TextDecoder().decode(value);
+  }
   const files = JSON.parse(line) as { endpoint: string; tools: string };
   return { proc, ...files, quit: () => (proc.stdin.write("quit\n"), proc.stdin.flush(), proc.exited) };
 }
@@ -49,7 +53,7 @@ async function waitForCount(c: Client, key: "calls" | "stopped", expected: numbe
 let app: Awaited<ReturnType<typeof startApp>>;
 beforeAll(async () => {
   app = await startApp();
-});
+}, 60_000);
 afterAll(async () => {
   app?.proc.kill();
   await app?.proc.exited;
