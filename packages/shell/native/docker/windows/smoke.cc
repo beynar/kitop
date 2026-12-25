@@ -238,12 +238,10 @@ int main() {
   expect(30, "\"id\":\"p\"");
   expect(31, "\"ok\":true");
   bool message = g_events.find("\"name\":\"message\"") != std::string::npos;
-  bool closed = g_events.find("\"type\":\"closed\"") != std::string::npos && g_events.find("\"name\":\"closed\"") != std::string::npos;
   bool quit = g_events.find("WM_QUIT") != std::string::npos;
   printf("%s events.emit -> message event\n", message ? "ok  " : "FAIL");
-  printf("%s window.close (veto armed) -> closed events\n", closed ? "ok  " : "FAIL");
-  printf("%s last window closed -> WM_QUIT (run loop ends)\n", quit ? "ok  " : "FAIL");
-  g_failures += !message + !closed + !quit;
+  printf("%s window.close of the last window (veto armed) -> WM_QUIT (run loop ends)\n", quit ? "ok  " : "FAIL");
+  g_failures += !message + !quit;
   printf(g_failures ? "SMOKE FAILED (%d)\n" : "SMOKE PASSED\n", g_failures);
   fflush(stdout);
   ExitProcess(g_failures ? 1 : 0);

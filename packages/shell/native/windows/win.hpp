@@ -204,6 +204,7 @@ struct Window {
   bool wasFullscreen = false; // … and the window already did
   RECT savedRect{};
   LONG_PTR savedStyle = 0;
+  bool closing = false;   // programmatic close: bypasses the veto
   bool documentEdited = false;
   double opacity = 1;
   bool ignoreMouse = false;

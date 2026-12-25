@@ -672,9 +672,7 @@ class WindowStateNamespace extends PlatformNamespace {
 		const mine = ++this.#saves;
 		this.saving = true;
 		try {
-			const state = await windowStateSvc.save(options);
-			if (mine === this.#saves) this.persisted = state; // or a newer one is what's saved
-			return state;
+			return (this.persisted = await windowStateSvc.save(options));
 		} finally {
 			if (mine === this.#saves) this.saving = false;
 		}

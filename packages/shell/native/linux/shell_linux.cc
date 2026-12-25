@@ -324,10 +324,10 @@ static gboolean on_delete(GtkWidget *, GdkEvent *, gpointer data) {
     emit("willClose", json{{"windowId", public_id(w->id)}});
     return TRUE; // refuse
   }
+  if (w) w->closing = false; // the next close asks the veto again
   // The last window: its document stays until every quit guard has answered. (window.close
   // included: `closing` only bypasses the veto.)
   if (w && g_quit_on_last_window && last_family(w)) {
-    w->closing = false; // the next close asks the veto again
     quit_request("lastWindowClosed");
     return TRUE;
   }
@@ -338,7 +338,6 @@ static gboolean on_delete(GtkWidget *, GdkEvent *, gpointer data) {
     for (int id : g_order)
       if (id != w->id && find_window(id) && gtk_widget_get_visible(find_window(id)->window)) other = true;
     if (!other) {
-      w->closing = false; // the next close asks the veto again
       hide_window(w);
       return TRUE;
     }

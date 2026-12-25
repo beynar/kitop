@@ -50,28 +50,36 @@ async function setFrameSize({ width, height }: Size): Promise<void> {
 	if (x + y > 0 && x >= 0 && x < 40 && y >= 0 && y < 120) await windows.setSize(width - x, height - y);
 }
 
+async function snapshot(flags: WindowStateFlag[]): Promise<PersistedWindowState> {
+	const { bounds, state } = await windows.getBounds();
+	const persisted: PersistedWindowState = { bounds, savedAt: Date.now(), flags };
+	if (flags.includes('size'))
+		persisted.contentSize = await windows.getSize().catch((e) => {
+			if (e?.code !== 'denied') throw e; // not in every app's bridge.allow: the frame will do
+			return undefined;
+		});
+	if (flags.includes('maximized') || flags.includes('fullscreen')) {
+		persisted.state = state;
+	}
+	if (flags.includes('visible')) {
+		// No isVisible pull op exists — minimized is the visible-proxy;
+		// backends without isMinimized fall back to `true`.
+		const min = await windows.isMinimized().catch(() => null);
+		persisted.visible = min == null ? true : !(min as { minimized?: boolean }).minimized;
+	}
+	await writeAppFile('userData', FILE_NAME, JSON.stringify(persisted, null, 2));
+	return persisted;
+}
+
+let saving: Promise<unknown> = Promise.resolve();
+
 export const windowState = {
 	/** Snapshot the live window state to disk — `flags` picks which aspects. */
-	async save(options: { flags?: WindowStateFlag[] } = {}): Promise<PersistedWindowState> {
-		const flags = options.flags ?? ALL_FLAGS;
-		const { bounds, state } = await windows.getBounds();
-		const persisted: PersistedWindowState = { bounds, savedAt: Date.now(), flags };
-		if (flags.includes('size'))
-			persisted.contentSize = await windows.getSize().catch((e) => {
-				if (e?.code !== 'denied') throw e; // not in every app's bridge.allow: the frame will do
-				return undefined;
-			});
-		if (flags.includes('maximized') || flags.includes('fullscreen')) {
-			persisted.state = state;
-		}
-		if (flags.includes('visible')) {
-			// No isVisible pull op exists — minimized is the visible-proxy;
-			// backends without isMinimized fall back to `true`.
-			const min = await windows.isMinimized().catch(() => null);
-			persisted.visible = min == null ? true : !(min as { minimized?: boolean }).minimized;
-		}
-		await writeAppFile('userData', FILE_NAME, JSON.stringify(persisted, null, 2));
-		return persisted;
+	save(options: { flags?: WindowStateFlag[] } = {}): Promise<PersistedWindowState> {
+		// One at a time: the last one asked is the one that stays.
+		const saved = saving.then(() => snapshot(options.flags ?? ALL_FLAGS));
+		saving = saved.catch(() => {});
+		return saved;
 	},
 
 	/** Read the persisted state without applying it. Null when absent/corrupt. */

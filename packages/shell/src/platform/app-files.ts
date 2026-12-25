@@ -197,9 +197,15 @@ export function serveAppFiles(): void {
 	if ((globalThis as Globals).__sdAppFiles) return;
 	(globalThis as Globals).__sdAppFiles = true;
 	const saving = new Set<string>(); // the files of the pages that save their tabs
+	// The last window closed by the user: only the main one's tabs come back. The page of another is still
+	// there while the app quits, and would write its file again (restore-windows.ts deletes it).
+	let lastClosed = false;
+	const over = (name: string) => lastClosed && name.startsWith('tabs-') && name !== tabsFile();
 	void import('./app-lifecycle').then(({ appLifecycle }) =>
-		// The last window closed by the user: only the main one's tabs come back.
-		appLifecycle.onBeforeQuit(({ reason }) => savePages([...saving].filter((name) => reason !== 'lastWindowClosed' || name === tabsFile()))),
+		appLifecycle.onBeforeQuit(({ reason }) => {
+			lastClosed = reason === 'lastWindowClosed';
+			return savePages([...saving].filter((name) => !over(name)));
+		}),
 	);
 	onPlatform<{ channel: string; data: { name: string; on: boolean } }>('message', (m) => {
 		if (m?.channel !== CHANNEL.saves || typeof m.data?.name !== 'string') return;
@@ -213,7 +219,10 @@ export function serveAppFiles(): void {
 		try {
 			if ((r.op !== 'read' && r.op !== 'write' && r.op !== 'place') || r.dir !== 'userData') throw new Error('invalid request');
 			if (!pageMayUse(r.op, r.name)) throw new Error(`app file ${r.name}: not one a page can ${r.op}. Do it in server code`);
-			reply = { nonce: r.nonce, ok: true, text: r.op === 'place' ? JSON.stringify(await onScreenNow(JSON.parse(r.text ?? ''))) : await local(r.op, r.dir, r.name, r.text) };
+			let text: string | null = null;
+			if (r.op === 'place') text = JSON.stringify(await onScreenNow(JSON.parse(r.text ?? '')));
+			else if (r.op === 'read' || !over(r.name)) text = await local(r.op, r.dir, r.name, r.text);
+			reply = { nonce: r.nonce, ok: true, text };
 		} catch (err) {
 			reply = { nonce: r.nonce, ok: false, error: (err as Error).message };
 		}

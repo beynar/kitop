@@ -55,6 +55,9 @@ interface BusState {
 	channels: Map<number, Channel<unknown>>;
 	nextChannelId: number;
 	watched: Set<string>;
+	/** The app's folders, once asked for: on Linux and Windows its last writes come after the native run loop
+	 *  has stopped, when nothing answers a platform call any more. */
+	dirs: Map<string, string>;
 	links: {
 		waiting: Links[];
 		past: Links[];
@@ -76,6 +79,7 @@ const S: BusState = (globalThis as Shared)[Symbol.for('kitop.bus')] ?? ((globalT
 	channels: new Map(),
 	nextChannelId: 1,
 	watched: new Set(),
+	dirs: new Map(),
 	links: { waiting: [], past: [], draining: false, kept: false, claims: new Set(), observers: new Set() },
 });
 /** Op S.allowlist from initPlatform's opts — null means everything passes. */
@@ -94,9 +98,7 @@ function applyInitOptions(opts?: PlatformInitOptions) {
 	S.allowlist = opts?.allow?.length ? new Set(opts.allow) : null;
 }
 
-/** The app's folders, once asked for: on Linux and Windows its last writes come after the native run loop
- *  has stopped, when nothing answers a platform call any more. */
-export const appDirs = new Map<string, string>();
+export const appDirs = S.dirs;
 
 /** Re-bind side effects shared by initPlatform/initPlatformForTests:
  * in-flight pendings can never resolve against the new backend — reject

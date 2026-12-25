@@ -71,6 +71,13 @@ test("what an app's bridge.allow had no reason to name isn't needed", async () =
   expect(bounds).toEqual(place);
 });
 
+test("two saves at once: the last one asked is what stays, though the first has more to ask", async () => {
+  bounds = { ...place };
+  const both = Promise.all([windowState.save(), windowState.save({ flags: ["position"] })]);
+  expect((await both)[1].flags).toEqual(["position"]);
+  expect((await windowState.load())!.flags).toEqual(["position"]);
+});
+
 test("a query that fails for another reason isn't saved as if it had an answer", async () => {
   bounds = { ...place };
   denied = ["window.getSize"];

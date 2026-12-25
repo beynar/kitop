@@ -147,7 +147,7 @@ export async function restoreWindows({ origin, dir, mainReady }: RestoreDeps): P
       const { windowId } = await callPlatform<{ windowId: number }>("window", "create", {
         ...w.options,
         ...(start && { path: start, url: undefined }),
-        ...(!w.focused && { focus: false }),
+        focus: !!w.focused,
         restore: true,
         animate: false,
       });

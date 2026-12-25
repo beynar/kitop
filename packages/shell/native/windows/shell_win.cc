@@ -1710,10 +1710,11 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       }
       break;
     case WM_CLOSE:
-      if (w->veto) {
+      if (w->veto && !w->closing) {
         emit("willClose", json{{"windowId", window_event_id(w->id)}});
         return 0;
       }
+      w->closing = false; // the next close asks the veto again
       // The last window: its document stays until every quit guard has answered.
       if (g_quit_on_last_window && last_family(w)) {
         quit_request("lastWindowClosed");

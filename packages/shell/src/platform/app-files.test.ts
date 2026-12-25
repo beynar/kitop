@@ -101,6 +101,9 @@ test("before a quit, the pages that save write what still waits; no other is wai
   flushed.length = 0;
   expect(await quit("lastWindowClosed")).toBeLessThan(1500);
   expect(flushed).toEqual(["tabs-app.json"]);
+  // What it saves by itself afterwards isn't kept either.
+  await Promise.all([page.writeAppFile("userData", other, "later"), page.writeAppFile("userData", "tabs-app.json", "later")]);
+  expect([read("tabs-app.json"), read(other)]).toEqual(["later", "other"]);
   offMain();
   offLate();
 });

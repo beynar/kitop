@@ -172,5 +172,19 @@ export default async (t: Harness) => {
   await t.sleep(100);
   t.check("list back to 1", (await t.call("window", "list")).value.length === 1);
   t.check("page bridge: window.getTitle resolves caller window", (await t.pageCall("window", "getTitle") as any).value === "Hi ✓");
+  // The last window, closed by code: the quit guards are asked with its page still there. One keeps it, and its veto.
+  await t.call("app", "subscribeQuit", { token: "last-window", phase: "quitRequested" });
+  await t.call("window", "setCloseVeto", { enabled: true });
+  const asked = t.waitEvent("quitRequested");
+  await t.call("window", "close");
+  const request = await asked;
+  const cancelled = t.waitEvent("quitCancelled");
+  await t.call("app", "replyQuit", { token: "last-window", phase: "quitRequested", requestId: request?.requestId, decision: "cancel" });
+  t.check("close op on the last window: the quit guards are asked, and can keep it", request?.reason === "lastWindowClosed" && !!(await cancelled) && (await t.page("return 40 + 2")) === 42, request);
+  const again = t.waitEvent("willClose");
+  t.native.shell_window_close(t.windowId);
+  t.check("… its veto is still armed", (await again)?.windowId === 0);
+  await t.call("window", "setCloseVeto", { enabled: false });
+  await t.call("app", "unsubscribeQuit", { token: "last-window" });
   t.skip("setFullscreen / showCharacterPalette / setCursorPosition / setCursorHidden / requestAttention", "Space transition or moves the user's cursor");
 };

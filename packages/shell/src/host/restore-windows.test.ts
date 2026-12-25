@@ -90,7 +90,7 @@ test("windows open at the quit come back where they were, on the page they were 
   app = launch(dir);
   await app.start();
   expect(existsSync(join(dir, "restore-windows.json"))).toBe(false); // nothing to write for an app that has none
-  app.create({ label: "note-1", path: "/notes/1", restore: true, title: "One", width: 500, height: 400, animate: { duration: 200 } });
+  app.create({ label: "note-1", path: "/notes/1", restore: true, focus: false, title: "One", width: 500, height: 400, animate: { duration: 200 } });
   app.create({ label: "note-2", path: "/notes/2", restore: true });
   app.create({ label: "about", path: "/about" });
   app.create({ label: "sheet", path: "/pick", restore: true, parentId: 2, modal: true });
@@ -106,8 +106,7 @@ test("windows open at the quit come back where they were, on the page they were 
   const [first, second] = app.created();
   // The last one with the keyboard comes last, above the others, and takes it.
   expect(first).toMatchObject({ label: "note-2", path: "/notes/2", restore: true, focus: false });
-  expect(second).toMatchObject({ label: "note-1", path: "/notes/7?edit#end", title: "One", restore: true, animate: false });
-  expect(second.focus).toBeUndefined();
+  expect(second).toMatchObject({ label: "note-1", path: "/notes/7?edit#end", title: "One", restore: true, animate: false, focus: true });
   expect(app.wins.map((w) => w.label)).toEqual(["main", "note-2", "note-1"]);
   expect(app.named("note-1")!.bounds).toEqual({ x: 300, y: 200, width: 640, height: 480 });
   expect(app.named("note-2")!.state).toBe("maximized");

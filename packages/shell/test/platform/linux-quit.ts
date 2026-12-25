@@ -50,7 +50,12 @@ export default async (t: Harness) => {
   t.check("no beforeQuit after a veto", !t.events.get("beforeQuit")?.length);
   await vetoed("SIGTERM", "signal", () => process.kill(process.pid, "SIGTERM"));
   await vetoed("closing the last window", "lastWindowClosed", () => t.native.shell_window_close(t.windowId));
+  await t.call("window", "setCloseVeto", { enabled: true });
   await vetoed("window.close on the last window", "lastWindowClosed", () => t.call("window", "close"));
+  const again = t.waitEvent("willClose");
+  t.native.shell_window_close(t.windowId);
+  t.check("… its veto is still armed", (await again)?.windowId === 0);
+  await t.call("window", "setCloseVeto", { enabled: false });
   await t.call("menu", "setAppMenu", { menus: [{ name: "App", items: [{ role: "quit", accelerator: "CmdOrCtrl+Shift+Q" }] }] });
   await t.call("window", "focus");
   await t.sleep(300);

@@ -1103,13 +1103,17 @@ void platform_register_window(void) {
     platform_window_leave_fullscreen(id, ^{ hide_owned_window(w, ^{ [c ok:nil]; }); });
   });
   reg(@"close", ^(PlatformCall *c, NSWindow *w, int id) {
-    platform_set_close_veto(id, NO); // programmatic close bypasses the veto
     if ([objc_getAssociatedObject(w, &kModalWindow) boolValue]) {
       close_owned_window(w, ^{ [c ok:nil]; });
       return;
     }
     [c ok:nil];
-    platform_window_leave_fullscreen(id, ^{ platform_window_perform_close(w); });
+    platform_window_leave_fullscreen(id, ^{
+      BOOL veto = platform_close_veto(id);
+      platform_set_close_veto(id, NO); // programmatic close bypasses the veto
+      platform_window_perform_close(w);
+      platform_set_close_veto(id, veto); // still there, hidden or kept by a quit guard: the next close asks again
+    });
   });
   reg(@"setCloseVeto", ^(PlatformCall *c, NSWindow *, int id) {
     BOOL on = [c boolean:@"enabled" or:YES];
