@@ -517,6 +517,17 @@ export function createUpdater(options: UpdaterOptions): Updater {
 		return { pid };
 	}
 
+	/** Windows: an antivirus holds a program that was just written, for a moment. */
+	async function move(from: string, to: string): Promise<void> {
+		for (let tries = 0; ; tries++)
+			try {
+				return await rename(from, to);
+			} catch (err) {
+				if (platform !== "win32" || tries === 20 || !["EBUSY", "EPERM", "EACCES"].includes((err as NodeJS.ErrnoException).code ?? "")) throw err;
+				await Bun.sleep(100);
+			}
+	}
+
 	/** The new file is still on its way: the helper hadn't come to its rename. */
 	const waits = async (m: Move) => (await exists(m.src)) || (!!m.via && (await exists(m.via)));
 
@@ -536,8 +547,8 @@ export function createUpdater(options: UpdaterOptions): Updater {
 			const bad = `${m.dest}.kitop-bad`;
 			await rmQuiet(bad);
 			// Rename rather than delete: works for a running exe on Windows too.
-			if (await exists(m.dest)) await rename(m.dest, bad);
-			if (await exists(m.backup)) await rename(m.backup, m.dest);
+			if (await exists(m.dest)) await move(m.dest, bad);
+			if (await exists(m.backup)) await move(m.backup, m.dest);
 			await rmQuiet(bad);
 		}
 		return true;
@@ -565,9 +576,9 @@ export function createUpdater(options: UpdaterOptions): Updater {
 		try {
 			for (const m of moves) {
 				if (!m.via || !(await exists(m.via))) continue;
-				if ((await exists(m.dest)) && !(await exists(m.backup))) await rename(m.dest, m.backup);
+				if ((await exists(m.dest)) && !(await exists(m.backup))) await move(m.dest, m.backup);
 				await rm(m.dest, { recursive: true, force: true });
-				await rename(m.via, m.dest);
+				await move(m.via, m.dest);
 			}
 		} catch {
 			// What's in place says it.
@@ -591,7 +602,7 @@ export function createUpdater(options: UpdaterOptions): Updater {
 				const started = (await present(moves.map((m) => m.src))) < moves.length && (await present(moves.map((m) => m.backup))) > 0;
 				const restored = started && (isNew || from === currentVersion) && (await restoreBackups(moves));
 				// Or at least nothing missing.
-				if (!restored) for (const m of moves) if (!(await exists(m.dest)) && (await exists(m.backup))) await rename(m.backup, m.dest);
+				if (!restored) for (const m of moves) if (!(await exists(m.dest)) && (await exists(m.backup))) await move(m.backup, m.dest);
 				await writeState(statePath, { ...state, phase: "failed", code: "helper_stopped", error: "update helper did not finish", updatedAt: new Date().toISOString() });
 				return restored && isNew;
 			}

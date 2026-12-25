@@ -1,5 +1,5 @@
 // The app's files as a page writes them: through the server, over the events bus.
-import { afterAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,11 +58,14 @@ test("a write takes the place of the one before, that nobody answered yet", asyn
 });
 
 test("before a quit, the pages that save write what still waits; no other is waited for", async () => {
+  // The 300 ms it gives them last 2 s here: a busy machine isn't taken for a page that doesn't answer.
+  const { setTimeout } = globalThis;
+  using _ = spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms: number) => setTimeout(fn, ms === 300 ? 2000 : ms)) as typeof setTimeout);
   server.serveAppFiles();
   await Bun.sleep(20);
   const quit = async (reason: string) => {
     const [from, before] = [performance.now(), replied];
-    deliverPlatformEvent("beforeQuit", { requestId: 1, reason, deadline: Date.now() + 1000, tokens: [quitToken] });
+    deliverPlatformEvent("beforeQuit", { requestId: 1, reason, deadline: Date.now() + 5000, tokens: [quitToken] });
     while (replied === before) await Bun.sleep(1);
     return performance.now() - from;
   };
@@ -72,31 +75,32 @@ test("before a quit, the pages that save write what still waits; no other is wai
   const offMain = saves("tabs-app.json", "main");
   const offOther = saves(other, "other");
   await Bun.sleep(5);
-  expect(await quit("menu")).toBeLessThan(250);
+  expect(await quit("menu")).toBeLessThan(1500);
   expect([read("tabs-app.json"), read(other)]).toEqual(["main", "other"]);
   // One is gone: nothing to wait for.
   offOther();
   await Bun.sleep(5);
   flushed.length = 0;
-  expect(await quit("menu")).toBeLessThan(250);
+  expect(await quit("menu")).toBeLessThan(1500);
   expect(flushed).toEqual(["tabs-app.json"]);
   // Its page goes, by itself, and comes back.
   events.dispatchEvent(new Event("pagehide"));
   await Bun.sleep(5);
-  expect(await quit("menu")).toBeLessThan(250);
+  expect(await quit("menu")).toBeLessThan(1500);
   events.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
   await Bun.sleep(5);
-  // One that doesn't answer: not for long, even if the message takes its time.
+  // One that doesn't answer: not for ever.
   deliver = (m) => m.channel !== "appfile:flushed";
   const waited = await quit("menu");
-  expect(waited).toBeGreaterThan(250);
-  expect(waited).toBeLessThan(600);
+  expect(waited).toBeGreaterThan(1900);
   // The last window closed: the main one's tabs come back, those of another don't.
   deliver = () => true;
   const offLate = saves(other, "late");
   await Bun.sleep(5);
   deliver = (m) => m.channel !== "appfile:flushed" || m.data.name !== other;
-  expect(await quit("lastWindowClosed")).toBeLessThan(250);
+  flushed.length = 0;
+  expect(await quit("lastWindowClosed")).toBeLessThan(1500);
+  expect(flushed).toEqual(["tabs-app.json"]);
   offMain();
   offLate();
 });

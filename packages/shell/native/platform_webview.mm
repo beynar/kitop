@@ -75,13 +75,13 @@ static void cut_fullscreen(WKWebView *wv) {
 }
 static void once_out_of_fullscreen(WKWebView *wv, int looks, BOOL (^answered)(void), void (^then)(void)) {
   if (looks == 60 || !platform_webview_in_fullscreen(wv)) return then();
-  if (looks == 20 && !answered()) cut_fullscreen(wv);
+  if ((looks == 20 && !answered()) || looks == 40) cut_fullscreen(wv);
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ once_out_of_fullscreen(wv, looks + 1, answered, then); });
 }
 void platform_webview_leave_fullscreen(WKWebView *wv, void (^then)(void)) {
   if (!platform_webview_in_fullscreen(wv)) return then();
   __block BOOL answered = NO;
-  [wv evaluateJavaScript:@"document.exitFullscreen().catch(()=>{}),0" inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:^(id, NSError *) { answered = YES; }];
+  [wv evaluateJavaScript:@"(async()=>{for(let i=9;i--&&document.fullscreenElement;)await document.exitFullscreen()})().catch(()=>{}),0" inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:^(id, NSError *) { answered = YES; }];
   once_out_of_fullscreen(wv, 0, ^BOOL { return answered; }, then);
 }
 

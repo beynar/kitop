@@ -212,7 +212,6 @@ struct Window {
   std::string autosaveName;
   bool startMaximized = false; // restored autosave placement was maximized
   HMENU menu = nullptr;   // menu bar (owned)
-  bool closing = false;   // window.close: it goes, whatever the last window's rule says
   double aspect = 0;      // content width / height kept while resizing (0 = free)
   bool movable = true;    // the user can move it (the shell's own moves always work)
   std::string vibrancy;   // setVibrancy's material ("" = no system backdrop)

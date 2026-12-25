@@ -1715,7 +1715,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
       }
       // The last window: its document stays until every quit guard has answered.
-      if (!w->closing && g_quit_on_last_window && last_family(w)) {
+      if (g_quit_on_last_window && last_family(w)) {
         quit_request("lastWindowClosed");
         return 0;
       }

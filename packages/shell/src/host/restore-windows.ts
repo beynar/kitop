@@ -28,7 +28,7 @@ export interface RestoreDeps {
   origin: string;
   /** The folder of `app.getPath('userData')`. */
   dir: string;
-  /** Once the main window's page is there: the others come after it. */
+  /** Once a page is ready, or it took too long. */
   mainReady: Promise<unknown>;
 }
 
@@ -123,9 +123,11 @@ export async function restoreWindows({ origin, dir, mainReady }: RestoreDeps): P
   const already = async () => new Map((await windows.list()).map((row) => [row.label, row]));
   // A row's `visible` isn't enough: on macOS a window is there, see-through, until its page is.
   const seen = (windowId: number) => callPlatform<boolean>("window", "isVisible", { windowId }).catch(() => false);
-  // Before its page is there, the app has no session yet that the others could have.
-  if (!(await seen(0))) await mainReady;
-  const shown: Saved[] = [];
+  // Before the main window is on a page of the app, there's no session yet that the others could have. Whether
+  // it shows doesn't say: with a splash, or `hiddenUntilReady: false`, it does from the start.
+  const mainThere = await webview.getInfo({ windowId: 0 }).then(({ url, loading }) => !loading && !!pageAt(url, origin).path, () => false);
+  if (!mainThere) await mainReady;
+  const shown: { w: Saved; id: number }[] = [];
   const list = [...waiting.values()].sort((a, b) => Number(a.focused ?? false) - Number(b.focused ?? false)); // that one above the others
   for (const w of list) {
     if (quitting) return;
@@ -150,7 +152,7 @@ export async function restoreWindows({ origin, dir, mainReady }: RestoreDeps): P
         animate: false,
       });
       if (w.bounds && w.size && !w.options.anchor) await putBack(w.bounds, w.size, windowId);
-      if (w.options.visible !== false) shown.push(w);
+      if (w.options.visible !== false) shown.push({ w, id: windowId });
     } catch (err) {
       console.error(`[shell] the window ${label} could not be opened again:`, err);
     } finally {
@@ -160,11 +162,11 @@ export async function restoreWindows({ origin, dir, mainReady }: RestoreDeps): P
   // Once they show: maximizing would show one before its page is there.
   for (const end = Date.now() + SHOWN_MS; Date.now() < end; await Bun.sleep(50)) {
     const rows = await already();
-    const there = shown.flatMap((w) => rows.get(w.options.label) ?? []); // or closed meanwhile
+    const there = shown.flatMap(({ w }) => rows.get(w.options.label) ?? []); // or closed meanwhile
     if ((await Promise.all(there.map((row) => seen(row.windowId)))).every(Boolean)) break;
   }
-  // The main window keeps the keyboard, above the ones that came after it. Windows gives it to a window it
-  // maximizes: that doesn't count. The user gives it to the one they click, and it stays there.
+  // Windows gives the keyboard to a window it maximizes: the one that had it gets it back. The user gives it to
+  // the one they click, and it stays there.
   const focused = async () => [...(await already()).values()].find((row) => row.focused)?.label;
   await sync();
   let last = await focused();
@@ -173,16 +175,19 @@ export async function restoreWindows({ origin, dir, mainReady }: RestoreDeps): P
     const now = await focused();
     if (now !== last) front = now;
   };
-  for (const w of shown) {
-    if (w.state !== "maximized" || open.get(w.options.label) !== w) continue; // or another by that name, since
+  for (const { w, id } of shown) {
+    if (w.state !== "maximized") continue;
     await byUser();
     const row = (await already()).get(w.options.label);
-    if (row) await windows.maximize(row.windowId).catch(() => {});
+    // Or another by that name, since. The first window's id is 0, whichever that is by now.
+    if (!row?.restore || (row.windowId !== id && row.windowId !== 0) || open.get(w.options.label) !== w) continue;
+    await windows.maximize(row.windowId).catch(() => {});
     last = await focused();
   }
   await byUser();
   placing.clear();
-  const first = (await already()).get("main");
-  if (front === "main" && first && !list.some((w) => w.focused)) await windows.focus(first.windowId).catch(() => {});
+  const back = front === undefined ? undefined : (await already()).get(front);
+  // The main window goes above the ones that came after it too, unless one of them was the last in use.
+  if (back && (!back.focused || (front === "main" && !list.some((w) => w.focused)))) await windows.focus(back.windowId).catch(() => {});
   if (!quitting) await sync();
 }

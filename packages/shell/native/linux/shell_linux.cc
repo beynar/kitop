@@ -325,14 +325,14 @@ static gboolean on_delete(GtkWidget *, GdkEvent *, gpointer data) {
     return TRUE; // refuse
   }
   // The last window: its document stays until every quit guard has answered. (window.close
-  // destroys it: on_destroy asks.)
-  if (w && !w->closing && g_quit_on_last_window && last_family(w)) {
+  // included: `closing` only bypasses the veto.)
+  if (w && g_quit_on_last_window && last_family(w)) {
+    w->closing = false; // the next close asks the veto again
     quit_request("lastWindowClosed");
     return TRUE;
   }
   // quitOnLastWindowClosed: false — the last visible window hides instead (as on macOS): the app,
   // its page and its push connection live on; a notification click or a second launch shows it.
-  // (window.close included: `closing` only bypasses the veto.)
   if (w && !g_quit_on_last_window) {
     bool other = false;
     for (int id : g_order)

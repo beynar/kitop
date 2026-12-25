@@ -78,7 +78,7 @@ async function scenario(layout: Layout, extra: Partial<UpdaterOptions> = {}) {
 	});
 	cleanups.push(host.stop);
 
-	const make = (currentVersion: string) =>
+	const make = (currentVersion: string, more: Partial<UpdaterOptions> = {}) =>
 		createUpdater({
 			manifestUrl: `${host.base}/update.json`,
 			publicKey: keys.publicKey,
@@ -90,6 +90,7 @@ async function scenario(layout: Layout, extra: Partial<UpdaterOptions> = {}) {
 			installPath,
 			relaunchCommand,
 			...extra,
+			...more,
 		});
 	return { dir, marker, installDir, installPath, make, v1: make("1.0.0"), v2: make("2.0.0") };
 }
@@ -145,6 +146,18 @@ describe.if(sh)("apply: bare executable + sibling files (Linux/Windows layout)",
 		expect(await exists(join(s.installDir, "libnative.so.kitop-old"))).toBe(false);
 		expect(await dirExists(staged.stagingDir)).toBe(false);
 		expect(await s.v2.check()).toBeNull();
+	});
+
+	test("rollback on Windows: a file held for a moment is moved once it's let go", async () => {
+		const s = await scenario("exe");
+		await runUpdate(s, { relaunch: false });
+		const v2 = s.make("2.0.0", { platform: "win32" });
+		expect(await v2.rollbackIfNeeded()).toBe(false);
+		await chmod(s.installDir, 0o555); // EACCES, as Windows can say
+		const [back] = await Promise.all([v2.rollbackIfNeeded(), Bun.sleep(300).then(() => chmod(s.installDir, 0o755))]);
+		expect(back).toBe(true);
+		expect(await read(s.installPath)).toContain("1.0.0");
+		expect(await read(join(s.installDir, "libnative.so"))).toBe("native-1");
 	});
 
 	test("rollback: two unconfirmed starts restore the previous version", async () => {

@@ -94,11 +94,16 @@ function applyInitOptions(opts?: PlatformInitOptions) {
 	S.allowlist = opts?.allow?.length ? new Set(opts.allow) : null;
 }
 
+/** The app's folders, once asked for: on Linux and Windows its last writes come after the native run loop
+ *  has stopped, when nothing answers a platform call any more. */
+export const appDirs = new Map<string, string>();
+
 /** Re-bind side effects shared by initPlatform/initPlatformForTests:
  * in-flight pendings can never resolve against the new backend — reject
- * them; channels belong to the old transport — drop them. Event listeners
+ * them; channels and folders belong to the old transport — drop them. Event listeners
  * are logical subscriptions and deliberately survive a re-bind. */
 function resetForRebind() {
+	appDirs.clear();
 	for (const { reject } of pending.values()) {
 		reject(new NativeApiError('unavailable', 'platform layer re-bound while the call was in flight'));
 	}

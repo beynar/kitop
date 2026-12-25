@@ -659,6 +659,7 @@ class WindowStateNamespace extends PlatformNamespace {
 	/** The persisted JSON — what save() wrote / load() read. */
 	persisted = $state<PersistedWindowState | null>(null);
 	saving = $state(false);
+	#saves = 0;
 
 	async init(): Promise<this> {
 		this.persisted = await windowStateSvc.load();
@@ -668,12 +669,14 @@ class WindowStateNamespace extends PlatformNamespace {
 	load = windowStateSvc.load;
 	/** `flags` picks which aspects to capture (default: all). */
 	async save(options?: { flags?: WindowStateFlag[] }) {
+		const mine = ++this.#saves;
 		this.saving = true;
 		try {
-			this.persisted = await windowStateSvc.save(options);
-			return this.persisted;
+			const state = await windowStateSvc.save(options);
+			if (mine === this.#saves) this.persisted = state; // or a newer one is what's saved
+			return state;
 		} finally {
-			this.saving = false;
+			if (mine === this.#saves) this.saving = false;
 		}
 	}
 	/** `flags` picks which aspects to apply (default: the snapshot's own, else all). */

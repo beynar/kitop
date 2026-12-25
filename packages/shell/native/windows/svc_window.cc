@@ -135,7 +135,7 @@ bool leave_page_fullscreen(int native_id) {
   Window *w = find_window(owner ? owner : native_id);
   View *v = find_view(native_id);
   if (!w || !v || w->pageFullscreen != native_id) return false;
-  if (v->webview) v->webview->ExecuteScript(L"document.exitFullscreen().catch(()=>{})", nullptr);
+  if (v->webview) v->webview->ExecuteScript(L"(async()=>{for(let i=9;i--&&document.fullscreenElement;)await document.exitFullscreen()})().catch(()=>{})", nullptr);
   after_delay(1500, [native_id, window = w->id, now = w->pageFullscreens] {
     Window *x = find_window(window);
     if (x && x->pageFullscreens == now) page_fullscreen(native_id, false); // a page that doesn't answer keeps nobody in
@@ -499,7 +499,6 @@ void register_window() {
   wreg("close", [](CallPtr c, Window *w) {
     c->ok();
     w->veto = false; // programmatic close bypasses the veto
-    w->closing = true;
     PostMessageW(w->hwnd, WM_CLOSE, 0, 0);
   });
   wreg("setCloseVeto", [](CallPtr c, Window *w) {

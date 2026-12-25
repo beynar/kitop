@@ -14,7 +14,7 @@ afterEach(() => {
 	}
 });
 
-// One test: the module's state (the path it remembers) lasts as long as the file.
+// One test: the module's state lasts as long as the file.
 test('what server code just set is written at quit, once nothing answers platform calls', async () => {
 	const dir = mkdtempSync(join(tmpdir(), 'sd-store-'));
 	const t = new PlatformTransport();

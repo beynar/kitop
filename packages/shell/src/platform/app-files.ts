@@ -2,7 +2,7 @@
 // Server code reads and writes them; a page asks the app's server process over the `events` bus,
 // so there is one owner and every window sees the same file. In a plain browser tab (no native
 // layer): localStorage.
-import { callPlatform, onPlatform, platformReady } from './bus';
+import { appDirs, callPlatform, onPlatform, platformReady } from './bus';
 import { onScreenNow } from './on-screen';
 
 // `userData` only: this app's own directory. The OS app-data root is shared with every other app.
@@ -34,14 +34,10 @@ export function tabsFile(label?: string): string {
 	return `tabs-app.${label.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 40)}-${digest.toString(16)}.json`;
 }
 
-// Remembered: on Linux and Windows the last write comes after the native run loop has stopped, when
-// nothing answers a platform call any more.
-const dirPaths = new Map<AppDir, string>();
-
 async function filePath(dir: AppDir, name: string): Promise<string> {
 	if (!validName(name)) throw new Error(`app file: invalid name ${name}`);
-	let path = dirPaths.get(dir);
-	if (!path) dirPaths.set(dir, (path = await callPlatform<string>('app', 'getPath', { name: dir })));
+	let path = appDirs.get(dir);
+	if (!path) appDirs.set(dir, (path = await callPlatform<string>('app', 'getPath', { name: dir })));
 	return `${path}/${name}`;
 }
 
@@ -160,8 +156,8 @@ export const writeAppFile = (dir: AppDir, name: string, text: string) => run('wr
 export function onSaveBeforeQuit(name: string, flush: () => Promise<void> | undefined): () => void {
 	if (!platformReady()) return () => {};
 	const tell = (channel: string, data: object) => void callPlatform('events', 'emit', { channel, data }).catch(() => {});
-	const off = onPlatform<{ channel: string; data: { nonce: string } }>('message', async (m) => {
-		if (m?.channel !== CHANNEL.flush) return;
+	const off = onPlatform<{ channel: string; data: { nonce: string; files: string[] } }>('message', async (m) => {
+		if (m?.channel !== CHANNEL.flush || !m.data.files.includes(name)) return;
 		await flush();
 		tell(CHANNEL.flushed, { nonce: m.data.nonce, name });
 	});
@@ -189,7 +185,7 @@ async function savePages(files: Iterable<string>): Promise<void> {
 	const off = onPlatform<{ channel: string; data: { nonce: string; name: string } }>('message', (m) => {
 		if (m?.channel === CHANNEL.flushed && m.data?.nonce === nonce && left.delete(m.data.name) && !left.size) resolve();
 	});
-	callPlatform('events', 'emit', { channel: CHANNEL.flush, data: { nonce } }).catch(resolve);
+	callPlatform('events', 'emit', { channel: CHANNEL.flush, data: { nonce, files: [...left] } }).catch(resolve);
 	await promise;
 	clearTimeout(timer);
 	off();

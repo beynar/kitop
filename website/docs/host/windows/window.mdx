@@ -118,7 +118,7 @@ const disarm = await host.window.onCloseRequested(() => {
 await disarm();
 ```
 
-The veto is one native flag per window. Use one guard at a time; disarming one registration also drops the flag used by another. `close()` is a programmatic close and bypasses the veto. This helper subscribes to the event stream without filtering `windowId`; when several windows install guards, use [`host.windows.onWillClose()`](/host/windows/windows#events) and explicit IDs to filter requests yourself.
+The veto is one native flag per window. Use one guard at a time; disarming one registration also drops the flag used by another. `close()` is a programmatic close and bypasses the veto. On the last window it asks the app to quit, and a [quit guard](/host/app/app#cancellable-quit) can still cancel. This helper subscribes to the event stream without filtering `windowId`; when several windows install guards, use [`host.windows.onWillClose()`](/host/windows/windows#events) and explicit IDs to filter requests yourself.
 
 ### Store event methods
 

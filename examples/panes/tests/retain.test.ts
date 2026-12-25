@@ -78,7 +78,7 @@ describe('a tab and back', () => {
 		expect(await at()).toBe('/kept/b');
 		const before = await requests();
 		await activate(a);
-		await Bun.sleep(100);
+		await until(() => inTab(a, `document.activeElement === window.__a`), 'the focus back', 3000).catch(() => {});
 		expect(await inTab(a, `({ same: el.querySelector('.text') === window.__a, typed: window.__a.value, selection: [window.__a.selectionStart, window.__a.selectionEnd], focused: document.activeElement === window.__a, count: el.querySelector('.count').textContent, box: el.querySelector('.box').scrollTop, page: el.scrollTop, loads: el.querySelector('.loads').textContent })`)).toMatchObject({ same: true, typed: 'typed', selection: [1, 3], focused: true, count: '2', box: 321, page: 200 });
 		expect(await requests()).toBe(before);
 		expect(await kept('mounted')).toEqual(['a', 'b']);
