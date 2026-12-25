@@ -75,7 +75,7 @@ export async function restoreWindows({ origin, dir, mainReady }: RestoreDeps): P
         lastFocused = [...rows.values()].find((row) => row.focused)?.label ?? lastFocused;
         for (const [label, w] of open) {
           const row = rows.get(label);
-          if (!row) forget(label);
+          if (!row?.restore) forget(label); // closed, or another by that name since
           else if (row.visible && !placing.has(w)) await look(w, row).catch(() => {}); // closed meanwhile: the next time says so
         }
         save();
@@ -121,8 +121,10 @@ export async function restoreWindows({ origin, dir, mainReady }: RestoreDeps): P
   if (!waiting.size) return;
 
   const already = async () => new Map((await windows.list()).map((row) => [row.label, row]));
-  const main = [...(await already()).values()].find((row) => row.windowId === 0);
-  if (!main?.visible) await mainReady;
+  // A row's `visible` isn't enough: on macOS a window is there, see-through, until its page is.
+  const seen = (windowId: number) => callPlatform<boolean>("window", "isVisible", { windowId }).catch(() => false);
+  // Before its page is there, the app has no session yet that the others could have.
+  if (!(await seen(0))) await mainReady;
   const shown: Saved[] = [];
   const list = [...waiting.values()].sort((a, b) => Number(a.focused ?? false) - Number(b.focused ?? false)); // that one above the others
   for (const w of list) {
@@ -158,20 +160,29 @@ export async function restoreWindows({ origin, dir, mainReady }: RestoreDeps): P
   // Once they show: maximizing would show one before its page is there.
   for (const end = Date.now() + SHOWN_MS; Date.now() < end; await Bun.sleep(50)) {
     const rows = await already();
-    if (shown.every((w) => rows.get(w.options.label)?.visible !== false)) break;
+    const there = shown.flatMap((w) => rows.get(w.options.label) ?? []); // or closed meanwhile
+    if ((await Promise.all(there.map((row) => seen(row.windowId)))).every(Boolean)) break;
   }
-  for (const w of shown)
-    if (w.state === "maximized") {
-      const row = (await already()).get(w.options.label);
-      if (row) await windows.maximize(row.windowId).catch(() => {});
-    }
+  // The main window keeps the keyboard, above the ones that came after it. Windows gives it to a window it
+  // maximizes: that doesn't count. The user gives it to the one they click, and it stays there.
+  const focused = async () => [...(await already()).values()].find((row) => row.focused)?.label;
+  await sync();
+  let last = await focused();
+  let front = last;
+  const byUser = async () => {
+    const now = await focused();
+    if (now !== last) front = now;
+  };
+  for (const w of shown) {
+    if (w.state !== "maximized" || open.get(w.options.label) !== w) continue; // or another by that name, since
+    await byUser();
+    const row = (await already()).get(w.options.label);
+    if (row) await windows.maximize(row.windowId).catch(() => {});
+    last = await focused();
+  }
+  await byUser();
   placing.clear();
-  // The main window had the keyboard, and has it back: above the ones that came after it, which Windows
-  // brings to the front when it maximizes one. Not if the user is in another app by now.
-  const rows = [...(await already()).values()];
-  if (!list.some((w) => w.focused) && rows.some((row) => row.focused && (row.label === "main" || shown.some((w) => w.options.label === row.label)))) {
-    const first = rows.find((row) => row.label === "main");
-    if (first?.visible) await windows.focus(first.windowId).catch(() => {});
-  }
+  const first = (await already()).get("main");
+  if (front === "main" && first && !list.some((w) => w.focused)) await windows.focus(first.windowId).catch(() => {});
   if (!quitting) await sync();
 }

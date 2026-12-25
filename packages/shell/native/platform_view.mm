@@ -73,6 +73,7 @@ static void hide_view(SDView *v) {
   if (focusWindow) [focusWindow makeFirstResponder:platform_webview(v.windowNative)];
 }
 static void back_from_fullscreen(SDView *v) {
+  if (platform_webview_in_fullscreen(v.webview)) return; // again, already
   if (NSValue *frame = v.frameWhenBack) v.webview.frame = frame.rectValue;
   v.frameWhenBack = nil;
   if (v.hideWhenBack) hide_view(v);
@@ -90,7 +91,10 @@ static void back_from_fullscreen(SDView *v) {
   // The URL also moves within a document (a site's own router), which nothing else tells.
   if ([keyPath isEqual:@"URL"]) { if (!self.provisional) platform_emit(@"viewUrl", @{@"id" : self.ident, @"url" : self.webview.URL.absoluteString ?: @""}); }
   else if ([keyPath hasPrefix:@"canGo"]) tell_history(self);
-  else if ([keyPath isEqual:@"fullscreenState"]) { if (!platform_webview_in_fullscreen(self.webview)) back_from_fullscreen(self); }
+  else if ([keyPath isEqual:@"fullscreenState"]) {
+    // Later: WebKit says so in the middle of putting the web view back.
+    if (!platform_webview_in_fullscreen(self.webview)) dispatch_async(dispatch_get_main_queue(), ^{ back_from_fullscreen(self); });
+  }
   else platform_emit(@"viewTitle", @{@"id" : self.ident, @"title" : self.webview.title ?: @""});
 }
 - (void)webView:(WKWebView *)wv decidePolicyForNavigationAction:(WKNavigationAction *)action
@@ -173,7 +177,7 @@ static NSArray<NSString *> *observed_keys(void) {
   return @[ @"title", @"URL", @"canGoBack", @"canGoForward" ];
 }
 
-static void destroy_view(SDView *v) {
+static void destroy_view(SDView *v, void (^then)(void)) {
   NSWindow *focusWindow = window_focusing_view(v);
   @try {
     for (NSString *key in observed_keys()) [v.webview removeObserver:v forKeyPath:key];
@@ -181,7 +185,10 @@ static void destroy_view(SDView *v) {
   }
   platform_detach_webview(v.nativeId);
   [v.webview stopLoading];
-  platform_webview_leave_fullscreen(v.webview, ^{ [v.webview removeFromSuperview]; });
+  platform_webview_leave_fullscreen(v.webview, ^{
+    [v.webview removeFromSuperview];
+    then();
+  });
   if (focusWindow) [focusWindow makeFirstResponder:platform_webview(v.windowNative)];
   [g_views removeObjectForKey:v.ident];
 }
@@ -192,7 +199,7 @@ static void reg(NSString *op, ViewOp body) {
     SDView *v = g_views[[c string:@"id"] ?: @""];
     if (!v) return [c fail:@"invalid_args" message:[NSString stringWithFormat:@"view.%@: unknown view `%@`", c.op, [c string:@"id"]]];
     if (!platform_window(v.windowNative)) {
-      destroy_view(v);
+      destroy_view(v, ^{});
       return [c fail:@"invalid_args" message:@"view: its window is closed"];
     }
     body(c, v);
@@ -240,7 +247,7 @@ int platform_view_last_owner(int nativeId) { return g_owners[@(nativeId)].intVal
 
 void platform_views_window_closed(int windowNative) {
   for (SDView *v in g_views.allValues)
-    if (v.windowNative == windowNative) destroy_view(v);
+    if (v.windowNative == windowNative) destroy_view(v, ^{});
 }
 
 WKWebView *platform_view_focused(NSWindow *window) {
@@ -290,7 +297,7 @@ void platform_register_view(void) {
     NSURL *url = url_from(c);
     if (!url) return [c fail:@"invalid_args" message:@"view.create: `url` or `route` is required"];
     NSString *ident = [c string:@"id"] ?: [NSString stringWithFormat:@"view-%d", g_next_view];
-    if (SDView *old = g_views[ident]) destroy_view(old);
+    if (SDView *old = g_views[ident]) destroy_view(old, ^{});
 
     SDView *v = [SDView new];
     v.ident = ident;
@@ -376,8 +383,12 @@ void platform_register_view(void) {
   reg(@"hide", ^(PlatformCall *c, SDView *v) {
     if (platform_webview_in_fullscreen(v.webview)) {
       v.hideWhenBack = YES;
-      platform_webview_leave_fullscreen(v.webview, ^{});
-    } else hide_view(v);
+      return platform_webview_leave_fullscreen(v.webview, ^{
+        back_from_fullscreen(v);
+        [c ok:nil];
+      });
+    }
+    hide_view(v);
     [c ok:nil];
   });
   reg(@"focus", ^(PlatformCall *c, SDView *v) {
@@ -398,7 +409,7 @@ void platform_register_view(void) {
   });
   reg(@"getInfo", ^(PlatformCall *c, SDView *v) {
     [c ok:@{@"id" : v.ident, @"url" : v.webview.URL.absoluteString ?: NSNull.null, @"title" : v.webview.title ?: @"",
-            @"loading" : @(v.webview.isLoading), @"hidden" : @(!v.webview.superview || v.seeThrough)}];
+            @"loading" : @(v.webview.isLoading), @"hidden" : @(!v.webview.superview || v.seeThrough || v.hideWhenBack)}];
   });
   reg(@"executeJavaScript", ^(PlatformCall *c, SDView *v) {
     NSString *code = [c string:@"code"];
@@ -412,8 +423,7 @@ void platform_register_view(void) {
                  }];
   });
   reg(@"destroy", ^(PlatformCall *c, SDView *v) {
-    destroy_view(v);
-    [c ok:@{@"destroyed" : @YES}];
+    destroy_view(v, ^{ [c ok:@{@"destroyed" : @YES}]; });
   });
   platform_register(@"view", @"list", ^(PlatformCall *c) {
     NSMutableArray *out = [NSMutableArray array];

@@ -8,7 +8,7 @@ import { onScreenNow } from './on-screen';
 // `userData` only: this app's own directory. The OS app-data root is shared with every other app.
 export type AppDir = 'userData';
 
-const CHANNEL = { request: 'appfile:request', reply: 'appfile:reply', flush: 'appfile:flush', flushed: 'appfile:flushed' } as const;
+const CHANNEL = { request: 'appfile:request', reply: 'appfile:reply', saves: 'appfile:saves', flush: 'appfile:flush', flushed: 'appfile:flushed' } as const;
 const FLUSH_MS = 300; // the quit waits no longer for pages: one may be gone, or stuck
 type Request = { op: 'read' | 'write' | 'place'; dir: AppDir; name: string; text?: string; nonce: string };
 type Reply = { nonce: string; ok: true; text: string | null } | { nonce: string; ok: false; error: string };
@@ -95,12 +95,24 @@ async function local(op: 'read' | 'write', dir: AppDir, name: string, text?: str
 	return (await file.exists()) ? file.text() : null;
 }
 
+// The write of each file the server hasn't answered yet. A newer one takes its place: asked again after
+// it, the older one would come back over it.
+const writing = new Map<string, (by: Promise<string | null>) => void>();
+
 function viaServer(op: Request['op'], dir: AppDir, name: string, text?: string): Promise<string | null> {
 	const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
 	const request: Request = { op, dir, name, text, nonce };
-	return new Promise((resolve, reject) => {
+	const older = op === 'write' ? writing.get(name) : undefined;
+	const answer = new Promise<string | null>((resolve, reject) => {
 		let resend: ReturnType<typeof setInterval>;
-		const done = () => (clearInterval(resend), clearTimeout(timer), off());
+		const replaced = (by: Promise<string | null>) => (done(), resolve(by));
+		const done = () => {
+			clearInterval(resend);
+			clearTimeout(timer);
+			off();
+			if (writing.get(name) === replaced) writing.delete(name);
+		};
+		if (op === 'write') writing.set(name, replaced);
 		const off = onPlatform<{ channel: string; data: Reply }>('message', (m) => {
 			if (m?.channel !== CHANNEL.reply || m.data?.nonce !== nonce) return;
 			done();
@@ -117,6 +129,8 @@ function viaServer(op: Request['op'], dir: AppDir, name: string, text?: string):
 		const timer = setTimeout(() => (done(), reject(new Error(`app file ${name}: no answer from the app server`))), 10_000);
 		send();
 	});
+	older?.(answer);
+	return answer;
 }
 
 async function run(op: 'read' | 'write', dir: AppDir, name: string, text?: string): Promise<string | null> {
@@ -141,27 +155,43 @@ export async function placeOnScreen<T extends { x: number; y: number; width: num
 export const readAppFile = (dir: AppDir, name: string) => run('read', dir, name);
 export const writeAppFile = (dir: AppDir, name: string, text: string) => run('write', dir, name, text).then(() => undefined);
 
-/** Page code that saves its tabs a moment after they change: `flush` sends what still waits, before the
- *  app quits. `file`: the one it saves, or null. */
-export const onSaveBeforeQuit = (file: () => string | null, flush: () => Promise<void> | undefined): (() => void) =>
-	onPlatform<{ channel: string; data: { nonce: string } }>('message', async (m) => {
-		const name = m?.channel === CHANNEL.flush && file();
-		if (!name) return;
+/** Page code that saves its tabs in `name` a moment after they change: `flush` sends what still waits, and
+ *  ends once it's written. The app asks for it before it quits, until the returned function is called. */
+export function onSaveBeforeQuit(name: string, flush: () => Promise<void> | undefined): () => void {
+	if (!platformReady()) return () => {};
+	const tell = (channel: string, data: object) => void callPlatform('events', 'emit', { channel, data }).catch(() => {});
+	const off = onPlatform<{ channel: string; data: { nonce: string } }>('message', async (m) => {
+		if (m?.channel !== CHANNEL.flush) return;
 		await flush();
-		void callPlatform('events', 'emit', { channel: CHANNEL.flushed, data: { nonce: m.data.nonce, name } }).catch(() => {});
+		tell(CHANNEL.flushed, { nonce: m.data.nonce, name });
 	});
+	const saves = (on: boolean) => tell(CHANNEL.saves, { name, on });
+	const gone = () => saves(false);
+	const back = (e: PageTransitionEvent) => e.persisted && saves(true);
+	saves(true);
+	addEventListener('pagehide', gone);
+	addEventListener('pageshow', back);
+	return () => {
+		off();
+		removeEventListener('pagehide', gone);
+		removeEventListener('pageshow', back);
+		gone();
+	};
+}
 
-/** Has the pages save what they were about to, and waits for those that have tabs. */
-async function savePages(files: ReadonlySet<string>): Promise<void> {
+/** Has the pages save what they were about to, and waits for those: `files`, one for each. */
+async function savePages(files: Iterable<string>): Promise<void> {
 	const left = new Set(files);
 	if (!left.size) return;
 	const nonce = crypto.randomUUID();
 	const { promise, resolve } = Promise.withResolvers<void>();
+	const timer = setTimeout(resolve, FLUSH_MS);
 	const off = onPlatform<{ channel: string; data: { nonce: string; name: string } }>('message', (m) => {
 		if (m?.channel === CHANNEL.flushed && m.data?.nonce === nonce && left.delete(m.data.name) && !left.size) resolve();
 	});
-	await callPlatform('events', 'emit', { channel: CHANNEL.flush, data: { nonce } }).catch(() => {});
-	await Promise.race([promise, new Promise((done) => setTimeout(done, FLUSH_MS))]);
+	callPlatform('events', 'emit', { channel: CHANNEL.flush, data: { nonce } }).catch(resolve);
+	await promise;
+	clearTimeout(timer);
 	off();
 }
 
@@ -170,8 +200,15 @@ export function serveAppFiles(): void {
 	type Globals = { __sdAppFiles?: boolean };
 	if ((globalThis as Globals).__sdAppFiles) return;
 	(globalThis as Globals).__sdAppFiles = true;
-	const tabs = new Set<string>(); // the files of the windows that have some
-	void import('./app-lifecycle').then(({ appLifecycle }) => appLifecycle.onBeforeQuit(({ reason }) => (reason === 'lastWindowClosed' ? undefined : savePages(tabs))));
+	const saving = new Set<string>(); // the files of the pages that save their tabs
+	void import('./app-lifecycle').then(({ appLifecycle }) =>
+		// The last window closed by the user: only the main one's tabs come back.
+		appLifecycle.onBeforeQuit(({ reason }) => savePages([...saving].filter((name) => reason !== 'lastWindowClosed' || name === tabsFile()))),
+	);
+	onPlatform<{ channel: string; data: { name: string; on: boolean } }>('message', (m) => {
+		if (m?.channel !== CHANNEL.saves || typeof m.data?.name !== 'string') return;
+		m.data.on ? saving.add(m.data.name) : saving.delete(m.data.name);
+	});
 	onPlatform<{ channel: string; data: Request }>('message', async (m) => {
 		if (m?.channel !== CHANNEL.request) return;
 		const r = m.data;
@@ -180,7 +217,6 @@ export function serveAppFiles(): void {
 		try {
 			if ((r.op !== 'read' && r.op !== 'write' && r.op !== 'place') || r.dir !== 'userData') throw new Error('invalid request');
 			if (!pageMayUse(r.op, r.name)) throw new Error(`app file ${r.name}: not one a page can ${r.op}. Do it in server code`);
-			if (r.name.startsWith('tabs-')) tabs.add(r.name);
 			reply = { nonce: r.nonce, ok: true, text: r.op === 'place' ? JSON.stringify(await onScreenNow(JSON.parse(r.text ?? ''))) : await local(r.op, r.dir, r.name, r.text) };
 		} catch (err) {
 			reply = { nonce: r.nonce, ok: false, error: (err as Error).message };

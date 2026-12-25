@@ -1266,7 +1266,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 		const persist = o.restore ?? true;
 		let restored = false;
 		// Where this window's tabs are saved: null for a window that isn't opened again.
-		let file: string | null = null;
+		let file = $state<string | null>(null);
 		let ready = $state(false);
 		// What a notification's click waits for, to go to its tab.
 		let tabsBack: (() => void) | undefined;
@@ -1314,6 +1314,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 			$effect.root(() => {
 				let timer: ReturnType<typeof setTimeout> | undefined;
 				let save: (() => Promise<void>) | undefined;
+				let saved: Promise<void> | undefined; // the last one sent
 				$effect(() => {
 					// `start`: where the window opens next time (the shell reads it): the active tab's
 					// page, or the last page shown under a tab in its own view (its view comes over it).
@@ -1345,14 +1346,13 @@ export class TabGroup<T extends TabLike = TabLike> {
 				// The window closing or the app quitting: a save still waiting goes out now.
 				const flush = (): Promise<void> | undefined => {
 					clearTimeout(timer);
-					const last = save;
+					if (save) saved = save();
 					save = undefined;
-					return last?.();
+					return saved;
 				};
-				const offQuit = onSaveBeforeQuit(() => file, flush);
+				$effect(() => (file ? onSaveBeforeQuit(file, flush) : undefined));
 				if (isPage) addEventListener('pagehide', flush);
 				return () => {
-					offQuit();
 					if (isPage) removeEventListener('pagehide', flush);
 					void flush();
 				};

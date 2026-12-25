@@ -118,8 +118,6 @@ void set_fullscreen(Window *w, bool on) {
   if (!on && w->pageFullscreen) leave_page_fullscreen(w->pageFullscreen); // its element goes with it
 }
 
-static unsigned g_page_fullscreens = 0; // one more each time one begins or ends
-
 // WebView2 makes the element fill its web view: the window, and the web views over it, are the app's.
 void page_fullscreen(int native_id, bool on) {
   int owner = view_owner(native_id);
@@ -127,7 +125,7 @@ void page_fullscreen(int native_id, bool on) {
   if (!w || (w->pageFullscreen == native_id) == on) return;
   if (on && !w->pageFullscreen) w->wasFullscreen = w->fullscreen || w->simpleFullscreen;
   w->pageFullscreen = on ? native_id : 0;
-  g_page_fullscreens++;
+  w->pageFullscreens++;
   if (!w->wasFullscreen) set_fullscreen(w, on);
   embedded_views_resized(w);
 }
@@ -138,10 +136,17 @@ bool leave_page_fullscreen(int native_id) {
   View *v = find_view(native_id);
   if (!w || !v || w->pageFullscreen != native_id) return false;
   if (v->webview) v->webview->ExecuteScript(L"document.exitFullscreen().catch(()=>{})", nullptr);
-  after_delay(1500, [native_id, now = g_page_fullscreens] {
-    if (g_page_fullscreens == now) page_fullscreen(native_id, false); // a page that doesn't answer keeps nobody in
+  after_delay(1500, [native_id, window = w->id, now = w->pageFullscreens] {
+    Window *x = find_window(window);
+    if (x && x->pageFullscreens == now) page_fullscreen(native_id, false); // a page that doesn't answer keeps nobody in
   });
   return true;
+}
+
+bool escape_page_fullscreen(int native_id) {
+  int owner = view_owner(native_id);
+  Window *w = find_window(owner ? owner : native_id);
+  return w && w->pageFullscreen && leave_page_fullscreen(w->pageFullscreen);
 }
 
 void hide_window(Window *w) {

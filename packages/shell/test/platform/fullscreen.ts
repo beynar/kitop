@@ -7,7 +7,7 @@ import { windowState } from "../../src/platform/windowState.ts";
 import type { Harness } from "../harness-worker.ts";
 
 const enter = `(() => { document.getElementById('full')?.remove(); const el = document.createElement('div'); el.id = 'full'; el.style.background = 'navy'; document.body.append(el);
-  return Promise.race([el.requestFullscreen().then(() => 'in', (e) => String(e)), new Promise((r) => setTimeout(r, 6000, 'no answer'))]); })()`;
+  return Promise.race([el.requestFullscreen().then(() => 'in', (e) => e + ' ' + JSON.stringify({ enabled: document.fullscreenEnabled, active: navigator.userActivation?.isActive, seen: document.visibilityState, focus: document.hasFocus() })), new Promise((r) => setTimeout(r, 6000, 'no answer'))]); })()`;
 const state = `({ full: !!document.fullscreenElement, width: innerWidth, height: innerHeight, sw: screen.width, sh: screen.height, at: document.getElementById('full')?.getBoundingClientRect().toJSON() })`;
 type State = { full: boolean; width: number; height: number; sw: number; sh: number; at?: { x: number; y: number; width: number; height: number } };
 
@@ -21,6 +21,18 @@ export default async (t: Pick<Harness, "call" | "waitEvent" | "check" | "sleep">
     return v;
   };
   const covers = (s: State) => s.full && s.width === s.sw && s.height === s.sh && s.at?.x === 0 && s.at.y === 0 && s.at.width === s.sw && s.at.height === s.sh;
+  /** Asks for it, and looks until the element has the whole screen. */
+  const enters = async (name: string, run: (code: string) => Promise<unknown>, focus: [string, string, object] = ["view", "focusPage", { windowId: 0 }]) => {
+    if (process.platform === "win32") { // Chromium grants it to the page with the keyboard: where the user pressed
+      await t.call("window", "focus", { windowId: 0 });
+      await t.call(focus[0], focus[1], focus[2] as Record<string, unknown>);
+      await until(() => run(`document.hasFocus()`), Boolean, 2000);
+    }
+    if (mac) await t.sleep(500); // WebKit isn't done yet with the one that just left (shipping/limitations)
+    const asked = await run(enter);
+    const s = (asked === "in" ? await until(() => run(state) as Promise<State>, covers) : null);
+    t.check(name, !!s && covers(s), { asked, s });
+  };
   const bounds = async (id: string) => (await t.call("view", "getBounds", { id })).value;
   const windowSize = async () => (await t.call("window", "getBounds", { windowId: 0 })).value.bounds;
   const same = (a: any, b: any) => (["x", "y", "width", "height"] as const).every((k) => Math.abs(a[k] - b[k]) < 2);
@@ -34,9 +46,8 @@ export default async (t: Pick<Harness, "call" | "waitEvent" | "check" | "sleep">
   await loaded;
   const before = await windowSize();
   const inner = await inWindow<State>(state);
-  t.check("requestFullscreen: there, and granted", (await inWindow(enter)) === "in");
-  let s = await until(() => inWindow<State>(state), covers);
-  t.check("the element has the whole screen", covers(s), s);
+  await enters("the element has the whole screen", inWindow);
+  let s: State;
   // Nothing of the app's is over it: a point where the view was gets the element.
   t.check("the view over the page isn't over the element", (await inWindow(`document.elementFromPoint(60, 60)?.id`)) === "full");
   t.check("… and its bounds are still its own", same(await bounds("side"), place), await bounds("side"));
@@ -51,9 +62,7 @@ export default async (t: Pick<Harness, "call" | "waitEvent" | "check" | "sleep">
   const loaded2 = t.waitEvent("viewLoaded", 6000);
   await t.call("view", "create", { id: "zz", route: "/?in=other", bounds: { x: 0, y: 0, width: 300, height: 300 } });
   await loaded2;
-  t.check("in a view: granted", (await inView("side", enter)) === "in");
-  s = await until(() => inView<State>("side", state), covers);
-  t.check("a view's element has the whole screen", covers(s), s);
+  await enters("a view's element has the whole screen", (code) => inView("side", code), ["view", "focus", { id: "side" }]);
   const moved = { x: 30, y: 40, width: 220, height: 160 };
   await t.call("view", "setBounds", { id: "side", ...moved });
   t.check("setBounds meanwhile: for once it's back", same(await bounds("side"), moved) && covers(await inView<State>("side", state)), await bounds("side"));
@@ -63,7 +72,7 @@ export default async (t: Pick<Harness, "call" | "waitEvent" | "check" | "sleep">
   await until(windowSize, (b) => same(b, before));
 
   // ---- what ends it ------------------------------------------------------------------
-  t.check("again", (await inView("side", enter)) === "in" && covers(await until(() => inView<State>("side", state), covers)));
+  await enters("again", (code) => inView("side", code), ["view", "focus", { id: "side" }]);
   await t.call("view", "hide", { id: "side" });
   await until(windowSize, (b) => same(b, before));
   t.check("hide: the window is back", same(await windowSize(), before) && (await t.call("window", "isFullscreen", { windowId: 0 })).value === false, await windowSize());
@@ -72,16 +81,15 @@ export default async (t: Pick<Harness, "call" | "waitEvent" | "check" | "sleep">
   s = await until(() => inView<State>("side", state), (x) => !x.full && x.width === 220);
   t.check("… and shown again, in its place", !s.full && s.width === 220 && same(await bounds("side"), moved), s);
 
-  const again = await inView<string>("side", enter);
-  s = await until(() => inView<State>("side", state), covers);
-  t.check("once more", again === "in" && covers(s), { again, s });
+  await enters("once more", (code) => inView("side", code), ["view", "focus", { id: "side" }]);
   t.check("destroy", (await t.call("view", "destroy", { id: "side" })).ok);
   await until(windowSize, (b) => same(b, before));
   t.check("… the window is back", same(await windowSize(), before) && (await t.call("window", "isFullscreen", { windowId: 0 })).value === false, await windowSize());
-  t.check("… and the other view where it was", (await inView<State>("zz", state)).width === 300 && (await inWindow(`document.visibilityState`)) === "visible");
+  const left = { width: (await inView<State>("zz", state)).width, page: await until(() => inWindow(`document.visibilityState`), (v) => v === "visible") };
+  t.check("… and the other view where it was", left.width === 300 && left.page === "visible", left);
   await t.call("view", "destroy", { id: "zz" });
 
-  t.check("the window's page, once more", (await inWindow(enter)) === "in" && covers(await until(() => inWindow<State>(state), covers)));
+  await enters("the window's page, once more", inWindow);
   await t.call("window", "hide", { windowId: 0 });
   const unseen = await until(async () => (await t.call("window", "isVisible", { windowId: 0 })).value, (v) => v === false);
   t.check("the window hides: nothing is left on screen", unseen === false, unseen);
@@ -89,13 +97,14 @@ export default async (t: Pick<Harness, "call" | "waitEvent" | "check" | "sleep">
   t.check("… and the page is told", !s.full, s);
   await t.call("window", "show", { windowId: 0 });
   const shown = await until(windowSize, (b) => same(b, before));
-  t.check("… shown again, it is a window", same(shown, before) && (await t.call("window", "isFullscreen", { windowId: 0 })).value === false, { shown, before });
+  s = await until(() => inWindow<State>(state), (x) => x.width === inner.width);
+  t.check("… shown again, it is a window", same(shown, before) && (await t.call("window", "isFullscreen", { windowId: 0 })).value === false && s.width === inner.width, { shown, before, s });
 
   const w = await t.call("window", "create", { label: "second", path: "/", width: 400, height: 300 });
   const second = w.value.windowId;
   await until(() => inWindow<string>("document.readyState", second), (r) => r === "complete");
   await t.sleep(500);
-  t.check("another window's page", (await inWindow(enter, second)) === "in" && covers(await until(() => inWindow<State>(state, second), covers)));
+  await enters("another window's page", (code) => inWindow(code, second), ["window", "focus", { windowId: second }]);
   await t.call("window", "close", { windowId: second });
   const rows = await until(async () => (await t.call("window", "list")).value as any[], (l) => l.length === 1);
   t.check("close: it goes, full screen or not", rows.length === 1, rows);
@@ -105,7 +114,7 @@ export default async (t: Pick<Harness, "call" | "waitEvent" | "check" | "sleep">
   if (!mac) {
     await t.call("window", "setFullscreen", { windowId: 0, fullscreen: true });
     await until(async () => (await t.call("window", "isFullscreen", { windowId: 0 })).value, Boolean);
-    t.check("in a window already full screen", (await inWindow(enter)) === "in" && covers(await until(() => inWindow<State>(state), covers)));
+    await enters("in a window already full screen", inWindow);
     await inWindow(`document.exitFullscreen().then(() => 1)`);
     await until(() => inWindow<State>(state), (x) => !x.full);
     await t.sleep(700);
@@ -113,7 +122,7 @@ export default async (t: Pick<Harness, "call" | "waitEvent" | "check" | "sleep">
     await t.call("window", "setFullscreen", { windowId: 0, fullscreen: false });
     await until(windowSize, (b) => same(b, before));
     // The app takes its window out of full screen: the element goes with it.
-    t.check("out by the window", (await inWindow(enter)) === "in" && covers(await until(() => inWindow<State>(state), covers)));
+    await enters("out by the window", inWindow);
     await t.call("window", "setFullscreen", { windowId: 0, fullscreen: false });
     s = await until(() => inWindow<State>(state), (x) => !x.full && x.width === inner.width);
     t.check("… the page is told", !s.full && s.width === inner.width, s);

@@ -200,6 +200,7 @@ struct Window {
   bool fullscreen = false;
   bool simpleFullscreen = false;
   int pageFullscreen = 0; // the page or view an element of which has the whole screen (native id)
+  unsigned pageFullscreens = 0; // one more each time one begins or ends
   bool wasFullscreen = false; // … and the window already did
   RECT savedRect{};
   LONG_PTR savedStyle = 0;
@@ -322,6 +323,7 @@ void set_fullscreen(Window *w, bool on);
 void page_fullscreen(int native_id, bool on);
 /// Asks the page out of it. false: none of its elements is full screen. (svc_window.cc)
 bool leave_page_fullscreen(int native_id);
+bool escape_page_fullscreen(int native_id); // whichever of the window's pages it is, from any of them
 void hide_window(Window *w); // out of an element's full screen first
 void after_delay(int ms, std::function<void()> fn); // on the UI thread
 /// The mode of setContextMenu, on WebView2's own menu. (svc_webview.cc)

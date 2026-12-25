@@ -35,10 +35,19 @@ type Size = { width: number; height: number };
 
 /** Puts a window back there, with that size if there's one: its page's. Under Linux, a window that doesn't
  *  show yet has no title bar to count in its own. */
-export async function putBack(bounds: WindowBounds, content: Size | null, windowId?: number): Promise<void> {
+export async function putBack(bounds: WindowBounds, content: Size | null, windowId?: number): Promise<WindowBounds> {
 	const to = await placeOnScreen(bounds);
 	await windows.setPosition(to.x, to.y, windowId);
 	if (content) await windows.setSize(content.width + to.width - bounds.width, content.height + to.height - bounds.height, windowId);
+	return to;
+}
+
+/** To a size that counts the title bar: one saved before 0.1.10, or without `getSize`. */
+async function setFrameSize({ width, height }: Size): Promise<void> {
+	await windows.setSize(width, height);
+	const now = await windows.getBounds().then((n) => n.bounds, () => null);
+	const [x, y] = now ? [now.width - width, now.height - height] : [0, 0];
+	if (x + y > 0 && x >= 0 && x < 40 && y >= 0 && y < 120) await windows.setSize(width - x, height - y);
 }
 
 export const windowState = {
@@ -47,8 +56,11 @@ export const windowState = {
 		const flags = options.flags ?? ALL_FLAGS;
 		const { bounds, state } = await windows.getBounds();
 		const persisted: PersistedWindowState = { bounds, savedAt: Date.now(), flags };
-		// Not in every app's bridge.allow: without it, the size is the frame's, as it was before 0.1.10.
-		if (flags.includes('size')) persisted.contentSize = await windows.getSize().catch(() => undefined);
+		if (flags.includes('size'))
+			persisted.contentSize = await windows.getSize().catch((e) => {
+				if (e?.code !== 'denied') throw e; // not in every app's bridge.allow: the frame will do
+				return undefined;
+			});
 		if (flags.includes('maximized') || flags.includes('fullscreen')) {
 			persisted.state = state;
 		}
@@ -94,12 +106,13 @@ export const windowState = {
 		const state = await windowState.load();
 		if (!state) return null;
 		const flags = options.flags ?? state.flags ?? ALL_FLAGS;
-		const size = flags.includes('size') ? (state.contentSize ?? state.bounds) : null;
-		if (flags.includes('position')) {
+		const [position, size, content] = [flags.includes('position'), flags.includes('size'), state.contentSize];
+		if (position) {
 			const { width, height } = size ? state.bounds : await windows.getBounds().then((now) => now.bounds, () => state.bounds);
-			await putBack({ ...state.bounds, width, height }, size);
+			const to = await putBack({ ...state.bounds, width, height }, size && content ? content : null);
+			if (size && !content) await setFrameSize(to);
 		} else if (size) {
-			await windows.setSize(size.width, size.height);
+			content ? await windows.setSize(content.width, content.height) : await setFrameSize(state.bounds);
 		}
 		if (flags.includes('maximized') && state.state != null) {
 			if (state.state === 'maximized') await windows.maximize();

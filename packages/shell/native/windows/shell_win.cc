@@ -1034,7 +1034,7 @@ static void setup_controller(View *v, ICoreWebView2Controller *ctl) {
           bool was = leaving;
           COREWEBVIEW2_PHYSICAL_KEY_STATUS key{};
           args->get_PhysicalKeyStatus(&key);
-          leaving = down && (leave_page_fullscreen(id) || (was && key.WasKeyDown));
+          leaving = down && (escape_page_fullscreen(id) || (was && key.WasKeyDown));
           if (leaving || (was && !down)) return args->put_Handled(TRUE), S_OK;
         }
         if (input_policy_key(id, vk, args, menus)) {

@@ -9,10 +9,10 @@ import { restoreWindows } from "./restore-windows.ts";
 
 const ORIGIN = "http://127.0.0.1:4000";
 const TITLE_BAR = 28;
-type Win = { label: string; restore: boolean; focused: boolean; visible: boolean; state: string; minimized: boolean; bounds: { x: number; y: number; width: number; height: number }; url: string };
+type Win = { label: string; restore: boolean; focused: boolean; visible: boolean; state: string; minimized: boolean; shown?: boolean; bounds: { x: number; y: number; width: number; height: number }; url: string };
 
 /** One run of the app: its windows, and the calls that made them. */
-function launch(dir: string) {
+function launch(dir: string, { mainReady = Promise.resolve() as Promise<unknown> } = {}) {
   const wins: Win[] = [{ label: "main", restore: false, focused: true, visible: true, state: "normal", minimized: false, bounds: { x: 0, y: 0, width: 800, height: 600 }, url: `${ORIGIN}/` }];
   const calls: { op: string; args: any }[] = [];
   let quitToken = "";
@@ -39,7 +39,11 @@ function launch(dir: string) {
     "window.isMinimized": (a) => ({ minimized: at(a.windowId).minimized }),
     "window.setPosition": (a) => void Object.assign(at(a.windowId).bounds, { x: a.x, y: a.y }),
     "window.setSize": (a) => void Object.assign(at(a.windowId).bounds, { width: a.width, height: a.height + TITLE_BAR }),
-    "window.maximize": (a) => void (at(a.windowId).state = "maximized"),
+    "window.isVisible": (a) => at(a.windowId).visible && at(a.windowId).shown !== false,
+    "window.maximize": (a) => {
+      at(a.windowId).state = "maximized";
+      wins.forEach((w) => (w.focused = w === at(a.windowId))); // Windows does
+    },
     "window.focus": (a) => wins.forEach((w) => (w.focused = w === at(a.windowId))),
     "webview.getInfo": (a) => ({ url: at(a.windowId).url }),
   };
@@ -68,7 +72,7 @@ function launch(dir: string) {
       deliverPlatformEvent("beforeQuit", { requestId: 1, reason, deadline: Date.now() + 1000, tokens: [quitToken] });
       while (!calls.some((c) => c.op === "app.replyQuit")) await Bun.sleep(1);
     },
-    start: () => restoreWindows({ origin: ORIGIN, dir, mainReady: Promise.resolve() }),
+    start: () => restoreWindows({ origin: ORIGIN, dir, mainReady }),
   };
 }
 const folder = () => mkdtempSync(join(tmpdir(), "kitop-windows-"));
@@ -164,7 +168,7 @@ test("a window already there is left alone, one that can't be opened doesn't hol
 test("one takes its time: the others keep what they were, and the app's own window by a saved name is its own", async () => {
   const dir = folder();
   const w = (label: string, options = {}) => ({ options: { label, path: "/", restore: true, ...options }, bounds: { x: 100, y: 100, width: 300, height: 200 }, size: { width: 300, height: 200 - TITLE_BAR }, state: "maximized" });
-  writeFileSync(join(dir, "restore-windows.json"), JSON.stringify({ windows: [w("first"), w("app-own"), w("app-kept"), w("slow", { slow: true })] }));
+  writeFileSync(join(dir, "restore-windows.json"), JSON.stringify({ windows: [w("first"), w("app-own"), w("app-kept"), w("closed"), w("slow", { slow: true })] }));
   app = launch(dir);
   app.create({ label: "app-own", path: "/new" });
   const done = app.start();
@@ -173,12 +177,34 @@ test("one takes its time: the others keep what they were, and the app's own wind
   deliverPlatformEvent("boundsChanged", { windowId: 2 });
   await Bun.sleep(600); // looked at meanwhile
   expect(app.named("first")!.state).toBe("normal"); // not before they all show
+  // Closed, and another made by that name meanwhile. The user is in one of the others.
+  app.close("closed");
+  app.create({ label: "closed", path: "/other" });
+  app.wins.forEach((x) => (x.focused = x.label === "app-own"));
   app.named("slow")!.visible = true;
   await done;
+  expect(app.named("closed")!.state).toBe("normal");
+  expect(app.focused()).toEqual([]);
   expect([app.named("first")!.state, app.named("slow")!.state]).toEqual(["maximized", "maximized"]);
   expect([app.named("app-own")!.state, app.named("app-kept")!.state]).toEqual(["normal", "normal"]);
   expect(saved(dir).map((x: any) => [x.options.label, x.options.path, x.state])).toEqual(expect.arrayContaining([["first", "/", "maximized"], ["slow", "/", "maximized"], ["app-kept", "/new", "normal"]]));
   expect(saved(dir).length).toBe(3);
+});
+
+test("the main window's page first, then the others, under it", async () => {
+  const dir = folder();
+  const w = (label: string) => ({ options: { label, path: "/", restore: true }, bounds: { x: 100, y: 100, width: 300, height: 200 }, size: { width: 300, height: 200 - TITLE_BAR }, state: "maximized" });
+  writeFileSync(join(dir, "restore-windows.json"), JSON.stringify({ windows: [w("one"), w("two")] }));
+  let ready = () => {};
+  app = launch(dir, { mainReady: new Promise<void>((resolve) => (ready = resolve)) });
+  app.named("main")!.shown = false; // macOS: see-through until its page is there
+  const done = app.start();
+  await Bun.sleep(30);
+  expect(app.created()).toEqual([]);
+  ready();
+  await done;
+  expect([app.named("one")!.state, app.named("two")!.state]).toEqual(["maximized", "maximized"]);
+  expect(app.named("main")!.focused).toBe(true);
 });
 
 test("tabsFile: a file for each label, on a disk that ignores case too", () => {

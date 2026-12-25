@@ -63,6 +63,7 @@ These are shell API limits. The page still has the web APIs its installed web en
 - **Screen capture** needs macOS 12.3 for source discovery, Screen Recording permission and macOS 14 for stills.
 - **Notifications need a bundled app.** Under `vite dev`, notification calls return `unavailable`; location and speech consent also need testing in a built bundle.
 - **Some WebKit delegates use private SPI.** Location, speech and display-capture consent can vary with the installed macOS/WebKit version.
+- **An element that goes full screen right after another left**, within about a tenth of a second, can leave its page 0 px wide until its view or window is resized: WebKit isn't done with the first one. Change what one element shows, or wait.
 - **The macOS 26 icon** (`Assets.car`) needs Xcode 26. See [App icon](/shipping/app-icon).
 
 ## Windows

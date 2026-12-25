@@ -10,6 +10,7 @@ const TITLE_BAR = 28;
 let bounds = { x: 0, y: 0, width: 0, height: 0 };
 let screens = [{ x: 0, y: 25, width: 1440, height: 875 }];
 let denied: string[] = [];
+let code = "denied";
 let calls: string[] = [];
 const dir = mkdtempSync(join(tmpdir(), "kitop-window-state-"));
 const ops: Record<string, (a: any) => unknown> = {
@@ -28,7 +29,7 @@ beforeEach(() => {
     platformCall(request) {
       const { service, op, args } = JSON.parse(request);
       calls.push(`${service}.${op}`);
-      if (denied.includes(`${service}.${op}`)) return JSON.stringify({ ok: false, error: { code: "denied", message: op } });
+      if (denied.includes(`${service}.${op}`)) return JSON.stringify({ ok: false, error: { code, message: op } });
       return JSON.stringify({ ok: true, value: ops[`${service}.${op}`]?.(args) ?? null });
     },
   });
@@ -64,5 +65,16 @@ test("what an app's bridge.allow had no reason to name isn't needed", async () =
   const saved = await windowState.save({ flags: ["position", "size"] });
   expect(saved.contentSize).toBeUndefined();
   await windowState.restore();
-  expect(bounds).toEqual({ ...place, height: place.height + TITLE_BAR }); // as before 0.1.10
+  expect(bounds).toEqual(place);
+  denied = [];
+  await windowState.restore({ flags: ["size"] });
+  expect(bounds).toEqual(place);
+});
+
+test("a query that fails for another reason isn't saved as if it had an answer", async () => {
+  bounds = { ...place };
+  denied = ["window.getSize"];
+  code = "internal";
+  await expect(windowState.save({ flags: ["size"] })).rejects.toThrow();
+  code = "denied";
 });
