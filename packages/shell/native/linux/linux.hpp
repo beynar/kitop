@@ -182,6 +182,7 @@ void web_control_attach(int native_id, WebKitWebView *wv);
 void web_control_detach(WebKitWebView *wv);
 /// No element of this page is full screen any more: the window is as before.
 void page_fullscreen_ended(int native_id);
+void hide_window(Window *w); // out of an element's full screen first
 /// The navigation policy holds this navigation (it answers `d` later): the decide-policy handler returns TRUE.
 bool web_navigation_held(WebKitWebView *wv, WebKitPolicyDecision *d, const std::string &url);
 json web_control_info(WebKitWebView *wv); // getInfo's fileDrop, contextMenu, backgroundThrottling, recovery

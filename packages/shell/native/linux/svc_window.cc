@@ -466,7 +466,7 @@ void register_window() {
     settle(c, w->id, [](Window *x) { return (bool)gtk_widget_get_mapped(x->window); }, [](Window *) { return json(nullptr); });
   });
   op("hide", [](CallPtr c, Window *w) {
-    gtk_widget_hide(w->window);
+    hide_window(w);
     c->ok();
   });
   op("close", [](CallPtr c, Window *w) {

@@ -31,6 +31,13 @@ void platform_register_input(void) {
   }));
   monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown | NSEventMaskKeyUp handler:^NSEvent *(NSEvent *event) {
     NSDictionary *policy = window_policy(event.window);
+    // Always a way out of an element's full screen, as in a browser.
+    static BOOL leaving; // Escape, down since then
+    if (policy && event.keyCode == 53) {
+      BOOL down = event.type == NSEventTypeKeyDown, was = leaving;
+      leaving = down && ((was && event.isARepeat) || platform_window(platform_window_of(event.window)) != event.window);
+      if (leaving || (was && !down)) return event;
+    }
     for (NSDictionary *shortcut in policy[@"intercept"]) {
       if (![input_key(event.charactersIgnoringModifiers ?: @"") isEqual:shortcut[@"nativeKey"]] ||
           (event.modifierFlags & inputFlags) != [shortcut[@"mask"] unsignedLongLongValue]) continue;

@@ -325,7 +325,7 @@ static void install_close_veto_hook(NSWindow *win) {
                       for (auto &[id, x] : g_windows)
                         if (x != w && x->window.isVisible) other = true;
                       if (!other) {
-                        [sender orderOut:nil];
+                        platform_window_leave_fullscreen(w->id, ^{ [sender orderOut:nil]; });
                         return NO;
                       }
                     }
@@ -749,7 +749,7 @@ int shell_window_set_size(int id, int width, int height) {
   WITH_WINDOW(id, webview_set_size(w->wv, width, height, WEBVIEW_HINT_NONE));
 }
 int shell_window_show(int id) { WITH_WINDOW(id, { w->shown = false; reveal(w); }); }
-int shell_window_hide(int id) { WITH_WINDOW(id, [w->window orderOut:nil]); }
+int shell_window_hide(int id) { WITH_WINDOW(id, { NSWindow *win = w->window; platform_window_leave_fullscreen(id, ^{ [win orderOut:nil]; }); }); }
 int shell_window_focus(int id) {
   WITH_WINDOW(id, {
     [NSApp activateIgnoringOtherApps:YES];

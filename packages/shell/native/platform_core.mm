@@ -343,7 +343,10 @@ void platform_detach_webview(int native_id) {
   platform_session_detach(native_id);
   auto it = g_webviews.find(native_id);
   if (it == g_webviews.end()) return;
-  if (WKWebView *wv = it->second) [wv.configuration.userContentController removeScriptMessageHandlerForName:@"__shell__"];
+  if (WKWebView *wv = it->second) {
+    [wv.configuration.userContentController removeScriptMessageHandlerForName:@"__shell__"];
+    platform_webview_forget(wv);
+  }
   g_webviews.erase(it);
   g_ready_pages.erase(native_id);
   platform_page_replaced(native_id);

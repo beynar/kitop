@@ -322,6 +322,8 @@ void set_fullscreen(Window *w, bool on);
 void page_fullscreen(int native_id, bool on);
 /// Asks the page out of it. false: none of its elements is full screen. (svc_window.cc)
 bool leave_page_fullscreen(int native_id);
+void hide_window(Window *w); // out of an element's full screen first
+void after_delay(int ms, std::function<void()> fn); // on the UI thread
 /// The mode of setContextMenu, on WebView2's own menu. (svc_webview.cc)
 void context_menu_attach(View *v);
 

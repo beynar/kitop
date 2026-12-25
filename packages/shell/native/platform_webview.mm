@@ -68,14 +68,20 @@ BOOL platform_webview_in_fullscreen(WKWebView *wv) {
   if (@available(macOS 13.0, *)) return wv && wv.fullscreenState != WKFullscreenStateNotInFullscreen;
   return NO;
 }
-static void once_out_of_fullscreen(WKWebView *wv, int tries, void (^then)(void)) {
-  if (!tries || !platform_webview_in_fullscreen(wv)) return then();
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ once_out_of_fullscreen(wv, tries - 1, then); });
+// At once, without the page: macOS hasn't finished with the screen when WebKit has, and throws out an element
+// that goes full screen again right after.
+static void cut_fullscreen(WKWebView *wv) {
+  if (@available(macOS 12.0, *)) [wv closeAllMediaPresentationsWithCompletionHandler:^{}];
+}
+static void once_out_of_fullscreen(WKWebView *wv, int looks, void (^then)(void)) {
+  if (looks == 60 || !platform_webview_in_fullscreen(wv)) return then();
+  if (looks == 20) cut_fullscreen(wv); // the page doesn't answer
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ once_out_of_fullscreen(wv, looks + 1, then); });
 }
 void platform_webview_leave_fullscreen(WKWebView *wv, void (^then)(void)) {
   if (!platform_webview_in_fullscreen(wv)) return then();
-  if (@available(macOS 12.0, *)) [wv closeAllMediaPresentationsWithCompletionHandler:^{}];
-  once_out_of_fullscreen(wv, 40, then); // its state, and not that call's answer, which a stuck page never gives
+  [wv evaluateJavaScript:@"document.exitFullscreen().catch(()=>{}),0" inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:nil];
+  once_out_of_fullscreen(wv, 0, then);
 }
 
 void platform_webview_set_pinch_zoom(WKWebView *wv, BOOL enabled) {
@@ -225,6 +231,12 @@ static void emit_for(SDWebViewState *s, NSString *name, NSDictionary *data) {
 
 static SDWebViewState *state_of(WKWebView *wv) { return wv ? objc_getAssociatedObject(wv, &kStateKey) : nil; }
 
+void platform_window_leave_fullscreen(int nativeId, void (^then)(void)) {
+  for (SDWebViewState *s in states().objectEnumerator)
+    if (platform_webview_in_fullscreen(s.webview) && (s.nativeId == nativeId || platform_view_owner(s.nativeId) == nativeId)) return platform_webview_leave_fullscreen(s.webview, then);
+  then();
+}
+
 int platform_window_of(NSWindow *w) {
   if (!w) return 0;
   for (NSNumber *n in platform_window_ids())
@@ -251,7 +263,7 @@ static void present_alert(SDWebViewState *s, NSAlert *alert, NSString *type, NSS
   s.activeAlert = alert;
   s.activeType = type;
   SDWebViewState *__weak weak = s;
-  if (platform_webview_in_fullscreen(s.webview)) platform_webview_leave_fullscreen(s.webview, ^{}); // it asks in the page's window
+  if (platform_webview_in_fullscreen(s.webview)) cut_fullscreen(s.webview); // it asks in the page's window, and holds the page meanwhile
   void (^finish)(NSModalResponse) = ^(NSModalResponse r) {
     handler(r);
     SDWebViewState *st = weak;
@@ -324,6 +336,11 @@ void platform_webview_responsive(WKWebView *wv) {
   if (!s.stuck) return;
   s.stuck = NO;
   if (NSWindow *sheet = s.stuckAlert.window) [sheet.sheetParent endSheet:sheet returnCode:NSModalResponseCancel];
+}
+
+void platform_webview_forget(WKWebView *wv) {
+  state_of(wv).asked = 0;
+  platform_webview_responsive(wv); // the sheet is its window's, which stays
 }
 
 // WebKit only counts keys and the wheel: a press waits behind the pointer's moves, which don't count.
@@ -1146,7 +1163,7 @@ void platform_register_webview(void) {
   });
   reg(@"getZoom", ^(PlatformCall *c, SDWebViewState *s, WKWebView *wv) { [c ok:@{@"zoom" : @(wv.pageZoom)}]; });
   reg(@"setPinchZoom", ^(PlatformCall *c, SDWebViewState *s, WKWebView *wv) {
-    if (![c.args[@"enabled"] isKindOfClass:NSNumber.class]) return [c fail:@"invalid_args" message:@"webview.setPinchZoom: `enabled` must be a boolean"];
+    if (c.args[@"enabled"] != (id)kCFBooleanTrue && c.args[@"enabled"] != (id)kCFBooleanFalse) return [c fail:@"invalid_args" message:@"webview.setPinchZoom: `enabled` must be a boolean"];
     platform_webview_set_pinch_zoom(wv, [c boolean:@"enabled" or:YES]);
     [c ok:nil];
   });

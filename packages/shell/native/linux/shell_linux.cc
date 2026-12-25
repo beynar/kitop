@@ -339,7 +339,7 @@ static gboolean on_delete(GtkWidget *, GdkEvent *, gpointer data) {
       if (id != w->id && find_window(id) && gtk_widget_get_visible(find_window(id)->window)) other = true;
     if (!other) {
       w->closing = false; // the next close asks the veto again
-      gtk_widget_hide(w->window);
+      hide_window(w);
       return TRUE;
     }
   }
@@ -1020,7 +1020,7 @@ SHELL_API int shell_window_show(int id) {
     lx::reveal(w);
   });
 }
-SHELL_API int shell_window_hide(int id) { ON_WINDOW(id, gtk_widget_hide(w->window)); }
+SHELL_API int shell_window_hide(int id) { ON_WINDOW(id, hide_window(w)); }
 SHELL_API int shell_window_focus(int id) {
   ON_WINDOW(id, {
     lx::reveal(w);

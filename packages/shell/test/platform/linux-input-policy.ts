@@ -45,6 +45,13 @@ export default async (t: Harness) => {
   await press("Escape");
   t.check("a named key, no modifier", events().some((e) => e.key === "Escape" && e.type === "keyDown") && !(await keys()).includes("Escape"));
   t.check("a key's release is intercepted too, keyUp", events().some((e) => e.key === "Escape" && e.type === "keyUp"), events());
+  await t.page(`await document.documentElement.requestFullscreen(); return 1`);
+  await t.sleep(700);
+  const escapes = events().filter((e) => e.key === "Escape").length;
+  await press("Escape");
+  await t.sleep(500);
+  t.check("Escape leaves an element's full screen all the same", (await t.page(`return !document.fullscreenElement`)) === true && events().filter((e) => e.key === "Escape").length === escapes, events());
+  await keys();
   const inPage = (await t.page(`return __seen`)) as any[];
   t.check("the page hears beforeInput, marked as its own window's", inPage.some((e) => e.key === "k" && e.target === true), inPage);
   t.check("…the Worker's has no target", !("target" in (down ?? {})));

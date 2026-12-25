@@ -1028,13 +1028,20 @@ static void setup_controller(View *v, ICoreWebView2Controller *ctl) {
         args->get_KeyEventKind(&kind);
         UINT vk = 0;
         args->get_VirtualKey(&vk);
-        bool menus = true;
+        bool menus = true, down = kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN;
+        static bool leaving = false; // Escape, down since it left an element's full screen
+        if (vk == VK_ESCAPE) { // always a way out, as in a browser
+          bool was = leaving;
+          COREWEBVIEW2_PHYSICAL_KEY_STATUS key{};
+          args->get_PhysicalKeyStatus(&key);
+          leaving = down && (leave_page_fullscreen(id) || (was && key.WasKeyDown));
+          if (leaving || (was && !down)) return args->put_Handled(TRUE), S_OK;
+        }
         if (input_policy_key(id, vk, args, menus)) {
           args->put_Handled(TRUE);
           return S_OK;
         }
-        if (kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN) return S_OK;
-        if (vk == VK_ESCAPE && leave_page_fullscreen(id)) return args->put_Handled(TRUE), S_OK; // always a way out, as in a browser
+        if (!down) return S_OK;
         if (popover_key(id, vk) || sheet_key(id, vk) || (menus && handle_accelerator(vk, find_window_unchecked(id) ? id : 0))) args->put_Handled(TRUE);
         return S_OK;
       });
@@ -1265,7 +1272,7 @@ void view_execute(View *v, const std::string &code,
 static double now_seconds() { return GetTickCount64() / 1000.0; }
 
 /// Runs on the main thread after `ms`.
-static void after_delay(int ms, std::function<void()> fn) {
+void after_delay(int ms, std::function<void()> fn) {
   std::thread([ms, fn = std::move(fn)] {
     Sleep((DWORD)ms);
     backend_run_on_main(fn);
@@ -1302,6 +1309,7 @@ static void on_render_process_exit(int id) {
 
 // The browser process runs every view of its environment: when it keeps dying, no page can say so.
 static void on_browser_process_exit(int id) {
+  page_fullscreen(id, false);
   quit_page_unloaded(id);
   page_unloaded(id);
   View *dead = find_view(id);
@@ -1719,7 +1727,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         for (int id : g_order)
           if (Window *o = find_window(id); o && o != w && IsWindowVisible(o->hwnd)) other = true;
         if (!other) {
-          ShowWindow(hwnd, SW_HIDE);
+          hide_window(w);
           return 0;
         }
       }
@@ -2202,7 +2210,7 @@ SHELL_API int shell_window_show(int id) {
 }
 
 SHELL_API int shell_window_hide(int id) {
-  return with_window(id, [](Window *w) { ShowWindow(w->hwnd, SW_HIDE); });
+  return with_window(id, hide_window);
 }
 
 SHELL_API int shell_window_focus(int id) {

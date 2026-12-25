@@ -5,6 +5,7 @@ import { afterAll, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { launch, type AppHandle } from 'kitop/test';
+import { tabsFile } from '../../../packages/shell/src/platform/app-files.ts';
 
 type Row = { windowId: number; label: string; visible: boolean; focused: boolean; restore: boolean };
 type Bounds = { x: number; y: number; width: number; height: number };
@@ -65,18 +66,22 @@ test('the windows open at the quit, where they were, on their page; not the clos
 	await Bun.sleep(1200);
 	const movedAt = await boundsOf(moved);
 
+	// Quit right after a tab is opened, in each window: it's there too.
+	await inWindow(moved, `(window.__tabs.open('/calendar', { reuse: false, activate: false }), true)`);
+	await app.eval(`(window.__tabs.open('/board', { reuse: false, activate: false }), true)`);
 	await app.close();
 	await start();
 	await until(async () => (await rows()).filter((w) => w.visible).length === 3, 'the three windows');
 	expect(await labels()).toEqual(['main', 'planning', moved].sort());
 	await until(() => inWindow('planning', `location.pathname === '/calendar'`), 'planning on its page');
 	await until(async () => near(await boundsOf('planning'), before), 'planning where it was').catch(async () => expect(await boundsOf('planning')).toEqual(before));
-	await until(() => inWindow(moved, `location.pathname === '/form' && window.__tabs?.items.length === 2 && window.__tabs.items[0].path === '/reports?week=last'`), 'its two tabs');
+	await until(() => inWindow(moved, `location.pathname === '/form' && window.__tabs?.items.length > 1 && window.__tabs.items[0].path === '/reports?week=last'`), 'its tabs');
+	expect(await inWindow(moved, `window.__tabs.items.map((t) => t.path)`)).toEqual(['/reports?week=last', '/form', '/calendar']);
 	await until(async () => near(await boundsOf(moved), movedAt), 'where it was').catch(async () => expect(await boundsOf(moved)).toEqual(movedAt));
-	expect(await app.eval(`window.__tabs.items.length`)).toBe(1); // the main window has its own
+	expect(await app.eval(`window.__tabs.items.map((t) => t.path)`)).toEqual(['/', '/board']); // the main window has its own
 
 	// Closed by the user, neither is there the time after, nor are the tabs it had saved.
-	const saved = join(await app.platform<string>('app', 'getPath', { name: 'userData' }), `tabs-app.${moved}.json`);
+	const saved = join(await app.platform<string>('app', 'getPath', { name: 'userData' }), tabsFile(moved));
 	expect(existsSync(saved)).toBe(true);
 	await app.platform('window', 'close', { windowId: (await row(moved))!.windowId });
 	await until(async () => !existsSync(saved), 'its tabs forgotten');

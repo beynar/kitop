@@ -1,6 +1,7 @@
 // An element of a page, full screen: of the window's own page, of a view under other views, and what
 // the app does to its window and views meanwhile. Then two-finger zoom, where there is one, and what
 // has windows come back where they were. On Windows: examples/notes/tests/windows-page.test.ts.
+import { mkdirSync } from "node:fs";
 import { deliverPlatformEvent, initPlatformForTests } from "../../src/platform/bus.ts";
 import { windowState } from "../../src/platform/windowState.ts";
 import type { Harness } from "../harness-worker.ts";
@@ -71,12 +72,24 @@ export default async (t: Pick<Harness, "call" | "waitEvent" | "check" | "sleep">
   s = await until(() => inView<State>("side", state), (x) => !x.full && x.width === 220);
   t.check("… and shown again, in its place", !s.full && s.width === 220 && same(await bounds("side"), moved), s);
 
-  t.check("once more", (await inView("side", enter)) === "in" && covers(await until(() => inView<State>("side", state), covers)));
+  const again = await inView<string>("side", enter);
+  s = await until(() => inView<State>("side", state), covers);
+  t.check("once more", again === "in" && covers(s), { again, s });
   t.check("destroy", (await t.call("view", "destroy", { id: "side" })).ok);
   await until(windowSize, (b) => same(b, before));
   t.check("… the window is back", same(await windowSize(), before) && (await t.call("window", "isFullscreen", { windowId: 0 })).value === false, await windowSize());
   t.check("… and the other view where it was", (await inView<State>("zz", state)).width === 300 && (await inWindow(`document.visibilityState`)) === "visible");
   await t.call("view", "destroy", { id: "zz" });
+
+  t.check("the window's page, once more", (await inWindow(enter)) === "in" && covers(await until(() => inWindow<State>(state), covers)));
+  await t.call("window", "hide", { windowId: 0 });
+  const unseen = await until(async () => (await t.call("window", "isVisible", { windowId: 0 })).value, (v) => v === false);
+  t.check("the window hides: nothing is left on screen", unseen === false, unseen);
+  s = await until(() => inWindow<State>(state), (x) => !x.full);
+  t.check("… and the page is told", !s.full, s);
+  await t.call("window", "show", { windowId: 0 });
+  const shown = await until(windowSize, (b) => same(b, before));
+  t.check("… shown again, it is a window", same(shown, before) && (await t.call("window", "isFullscreen", { windowId: 0 })).value === false, { shown, before });
 
   const w = await t.call("window", "create", { label: "second", path: "/", width: 400, height: 300 });
   const second = w.value.windowId;
@@ -134,6 +147,7 @@ export default async (t: Pick<Harness, "call" | "waitEvent" | "check" | "sleep">
       return JSON.stringify({ pending: true });
     },
   });
+  mkdirSync((await t.call("app", "getPath", { name: "userData" })).value, { recursive: true }); // as the app's server does at launch
   await t.call("window", "setTitleBarStyle", { windowId: 0, style: "default" });
   await t.call("window", "setBounds", { windowId: 0, x: 60, y: 70, width: 620, height: 500 });
   const put = await until(windowSize, (b) => same(b, { x: 60, y: 70, width: 620, height: 500 }));

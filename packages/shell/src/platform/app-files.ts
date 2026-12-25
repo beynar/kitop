@@ -3,12 +3,14 @@
 // so there is one owner and every window sees the same file. In a plain browser tab (no native
 // layer): localStorage.
 import { callPlatform, onPlatform, platformReady } from './bus';
+import { onScreenNow } from './on-screen';
 
 // `userData` only: this app's own directory. The OS app-data root is shared with every other app.
 export type AppDir = 'userData';
 
-const CHANNEL = { request: 'appfile:request', reply: 'appfile:reply' } as const;
-type Request = { op: 'read' | 'write'; dir: AppDir; name: string; text?: string; nonce: string };
+const CHANNEL = { request: 'appfile:request', reply: 'appfile:reply', flush: 'appfile:flush', flushed: 'appfile:flushed' } as const;
+const FLUSH_MS = 300; // the quit waits no longer for pages: one may be gone, or stuck
+type Request = { op: 'read' | 'write' | 'place'; dir: AppDir; name: string; text?: string; nonce: string };
 type Reply = { nonce: string; ok: true; text: string | null } | { nonce: string; ok: false; error: string };
 
 const isPage = typeof window !== 'undefined' && typeof document !== 'undefined';
@@ -23,8 +25,14 @@ const pageMayUse = (op: Request['op'], name: unknown) =>
 		(op === 'read' && name === 'kitop-store.json.bak') || (op === 'write' && name === 'kitop-store.json.corrupt'));
 
 /** The file <WindowTabs> saves its tabs in: the main window's, or that of a window opened again at the next
- *  launch — by its label's end, which is what tells it from another's. */
-export const tabsFile = (label?: string) => `tabs-app${label === undefined ? '' : `.${label.replace(/[^A-Za-z0-9_-]/g, '_').slice(-80)}`}.json`;
+ *  launch. Two labels never share one: what a name can't have is replaced, and some disks don't tell a
+ *  capital from a small letter, so a digest of the whole label (FNV-1a, 64 bits) ends it. */
+export function tabsFile(label?: string): string {
+	if (label === undefined) return 'tabs-app.json';
+	let digest = 0xcbf29ce484222325n;
+	for (const byte of new TextEncoder().encode(label)) digest = BigInt.asUintN(64, (digest ^ BigInt(byte)) * 0x100000001b3n);
+	return `tabs-app.${label.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 40)}-${digest.toString(16)}.json`;
+}
 
 // Remembered: on Linux and Windows the last write comes after the native run loop has stopped, when
 // nothing answers a platform call any more.
@@ -87,7 +95,7 @@ async function local(op: 'read' | 'write', dir: AppDir, name: string, text?: str
 	return (await file.exists()) ? file.text() : null;
 }
 
-function viaServer(op: 'read' | 'write', dir: AppDir, name: string, text?: string): Promise<string | null> {
+function viaServer(op: Request['op'], dir: AppDir, name: string, text?: string): Promise<string | null> {
 	const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
 	const request: Request = { op, dir, name, text, nonce };
 	return new Promise((resolve, reject) => {
@@ -121,23 +129,59 @@ async function run(op: 'read' | 'write', dir: AppDir, name: string, text?: strin
 	return viaServer(op, dir, name, text);
 }
 
+/** Where a window can go back to (on-screen.ts). A page asks the server, which may look at the screens: an
+ *  app's `bridge.allow` rarely has them. */
+export async function placeOnScreen<T extends { x: number; y: number; width: number; height: number }>(bounds: T): Promise<T> {
+	if (!isPage) return { ...bounds, ...(await onScreenNow(bounds)) };
+	if (!platformReady()) return bounds;
+	const text = await viaServer('place', 'userData', 'window-state.json', JSON.stringify(bounds)).catch(() => null);
+	return text ? JSON.parse(text) : bounds;
+}
+
 export const readAppFile = (dir: AppDir, name: string) => run('read', dir, name);
 export const writeAppFile = (dir: AppDir, name: string, text: string) => run('write', dir, name, text).then(() => undefined);
+
+/** Page code that saves its tabs a moment after they change: `flush` sends what still waits, before the
+ *  app quits. `file`: the one it saves, or null. */
+export const onSaveBeforeQuit = (file: () => string | null, flush: () => Promise<void> | undefined): (() => void) =>
+	onPlatform<{ channel: string; data: { nonce: string } }>('message', async (m) => {
+		const name = m?.channel === CHANNEL.flush && file();
+		if (!name) return;
+		await flush();
+		void callPlatform('events', 'emit', { channel: CHANNEL.flushed, data: { nonce: m.data.nonce, name } }).catch(() => {});
+	});
+
+/** Has the pages save what they were about to, and waits for those that have tabs. */
+async function savePages(files: ReadonlySet<string>): Promise<void> {
+	const left = new Set(files);
+	if (!left.size) return;
+	const nonce = crypto.randomUUID();
+	const { promise, resolve } = Promise.withResolvers<void>();
+	const off = onPlatform<{ channel: string; data: { nonce: string; name: string } }>('message', (m) => {
+		if (m?.channel === CHANNEL.flushed && m.data?.nonce === nonce && left.delete(m.data.name) && !left.size) resolve();
+	});
+	await callPlatform('events', 'emit', { channel: CHANNEL.flush, data: { nonce } }).catch(() => {});
+	await Promise.race([promise, new Promise((done) => setTimeout(done, FLUSH_MS))]);
+	off();
+}
 
 /** Server side: answer the pages (installed once with the server runtime). */
 export function serveAppFiles(): void {
 	type Globals = { __sdAppFiles?: boolean };
 	if ((globalThis as Globals).__sdAppFiles) return;
 	(globalThis as Globals).__sdAppFiles = true;
+	const tabs = new Set<string>(); // the files of the windows that have some
+	void import('./app-lifecycle').then(({ appLifecycle }) => appLifecycle.onBeforeQuit(({ reason }) => (reason === 'lastWindowClosed' ? undefined : savePages(tabs))));
 	onPlatform<{ channel: string; data: Request }>('message', async (m) => {
 		if (m?.channel !== CHANNEL.request) return;
 		const r = m.data;
 		if (!r || typeof r.nonce !== 'string') return;
 		let reply: Reply;
 		try {
-			if ((r.op !== 'read' && r.op !== 'write') || r.dir !== 'userData') throw new Error('invalid request');
+			if ((r.op !== 'read' && r.op !== 'write' && r.op !== 'place') || r.dir !== 'userData') throw new Error('invalid request');
 			if (!pageMayUse(r.op, r.name)) throw new Error(`app file ${r.name}: not one a page can ${r.op}. Do it in server code`);
-			reply = { nonce: r.nonce, ok: true, text: await local(r.op, r.dir, r.name, r.text) };
+			if (r.name.startsWith('tabs-')) tabs.add(r.name);
+			reply = { nonce: r.nonce, ok: true, text: r.op === 'place' ? JSON.stringify(await onScreenNow(JSON.parse(r.text ?? ''))) : await local(r.op, r.dir, r.name, r.text) };
 		} catch (err) {
 			reply = { nonce: r.nonce, ok: false, error: (err as Error).message };
 		}

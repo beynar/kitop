@@ -9,8 +9,8 @@
  * restore() falls back to them when the caller passes none, so a
  * partial snapshot never applies aspects it didn't capture.
  */
-import { screen, windows } from './index';
-import { readAppFile, writeAppFile } from './app-files';
+import { windows } from './index';
+import { placeOnScreen, readAppFile, writeAppFile } from './app-files';
 import type { WindowBounds, WindowStateName } from './index';
 
 export type WindowStateFlag = 'size' | 'position' | 'maximized' | 'visible' | 'fullscreen';
@@ -20,7 +20,7 @@ const ALL_FLAGS: WindowStateFlag[] = ['size', 'position', 'maximized', 'visible'
 export interface PersistedWindowState {
 	bounds: { x: number; y: number; width: number; height: number };
 	/** The page's, without the title bar. */
-	contentSize?: { width: number; height: number };
+	contentSize?: Size;
 	/** Window state at save time — captured when maximized|fullscreen flagged. */
 	state?: WindowStateName;
 	/** Visibility at save time — captured when 'visible' flagged. */
@@ -31,27 +31,14 @@ export interface PersistedWindowState {
 }
 
 const FILE_NAME = 'window-state.json';
+type Size = { width: number; height: number };
 
-/** Where a window goes back to: its place, if the user can still take hold of it there (enough of its
- *  top is on a screen), else the nearest screen — its monitor was unplugged, or is smaller now. */
-export function onScreen(b: WindowBounds, areas: WindowBounds[]): WindowBounds {
-	const overlap = (from: number, size: number, start: number, length: number) => Math.min(from + size, start + length) - Math.max(from, start);
-	if (!areas.length || areas.some((a) => overlap(b.x, b.width, a.x, a.width) >= Math.min(64, b.width) && overlap(b.y, 32, a.y, a.height) >= 16)) return b;
-	const away = (a: WindowBounds) => Math.hypot(b.x + b.width / 2 - a.x - a.width / 2, b.y + b.height / 2 - a.y - a.height / 2);
-	const area = areas.reduce((best, a) => (away(a) < away(best) ? a : best));
-	const width = Math.min(b.width, area.width);
-	const height = Math.min(b.height, area.height);
-	const within = (at: number, size: number, start: number, length: number) => Math.round(Math.max(start, Math.min(at, start + length - size)));
-	return { x: within(b.x, width, area.x, area.width), y: within(b.y, height, area.y, area.height), width, height };
-}
-
-/** Puts a window back there. By its page's size: under Linux, a window that doesn't show yet has no title
- *  bar to count in its own. */
-export async function putBack(bounds: WindowBounds, content: { width: number; height: number }, windowId?: number): Promise<void> {
-	const areas = (await screen.getAllDisplays().catch(() => [])).map((d) => d.workArea); // without the menu bar, the Dock, the taskbar
-	const to = onScreen(bounds, areas);
+/** Puts a window back there, with that size if there's one: its page's. Under Linux, a window that doesn't
+ *  show yet has no title bar to count in its own. */
+export async function putBack(bounds: WindowBounds, content: Size | null, windowId?: number): Promise<void> {
+	const to = await placeOnScreen(bounds);
 	await windows.setPosition(to.x, to.y, windowId);
-	await windows.setSize(content.width + to.width - bounds.width, content.height + to.height - bounds.height, windowId);
+	if (content) await windows.setSize(content.width + to.width - bounds.width, content.height + to.height - bounds.height, windowId);
 }
 
 export const windowState = {
@@ -59,7 +46,9 @@ export const windowState = {
 	async save(options: { flags?: WindowStateFlag[] } = {}): Promise<PersistedWindowState> {
 		const flags = options.flags ?? ALL_FLAGS;
 		const { bounds, state } = await windows.getBounds();
-		const persisted: PersistedWindowState = { bounds, contentSize: await windows.getSize(), savedAt: Date.now(), flags };
+		const persisted: PersistedWindowState = { bounds, savedAt: Date.now(), flags };
+		// Not in every app's bridge.allow: without it, the size is the frame's, as it was before 0.1.10.
+		if (flags.includes('size')) persisted.contentSize = await windows.getSize().catch(() => undefined);
 		if (flags.includes('maximized') || flags.includes('fullscreen')) {
 			persisted.state = state;
 		}
@@ -105,10 +94,10 @@ export const windowState = {
 		const state = await windowState.load();
 		if (!state) return null;
 		const flags = options.flags ?? state.flags ?? ALL_FLAGS;
-		const size = flags.includes('size') && (state.contentSize ?? state.bounds);
+		const size = flags.includes('size') ? (state.contentSize ?? state.bounds) : null;
 		if (flags.includes('position')) {
-			const { width, height } = size ? state.bounds : (await windows.getBounds()).bounds;
-			await putBack({ ...state.bounds, width, height }, size || (await windows.getSize()));
+			const { width, height } = size ? state.bounds : await windows.getBounds().then((now) => now.bounds, () => state.bounds);
+			await putBack({ ...state.bounds, width, height }, size);
 		} else if (size) {
 			await windows.setSize(size.width, size.height);
 		}

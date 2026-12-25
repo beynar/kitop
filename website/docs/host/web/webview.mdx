@@ -219,7 +219,7 @@ Choose the native context menu mode. `ContextMenuOptions` extends `WebviewTarget
 
 Resolves `{ mode: ContextMenuMode }`. `default` uses the engine menu. On macOS and Linux, `none` is the production default and retains editing items unless disabled; debug views default to `default`. `custom` adds your items, which emit `menuAction` through [menus](/host/input/menu). Invalid modes or custom item definitions reject with `invalid_args`.
 
-macOS and Linux support all options. Windows supports only `default` and `none`; `custom` rejects with `unsupported`, `items` are not applied, and `all` affects current views only. There, `none` keeps WebView2's own Cut, Copy, Paste and spelling items, and `editMenu: false` leaves no menu at all.
+macOS and Linux support all options. Windows supports only `default` and `none`; `custom` rejects with `unsupported`, `items` are not applied, and `all` affects current views only. There, `none` keeps WebView2's own Cut, Copy, Paste and spelling items, and `editMenu: false` leaves no menu, or only Inspect where the developer tools are on.
 
 ### `getContextMenu(target?)`
 

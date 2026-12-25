@@ -83,11 +83,14 @@ NSView *_Nullable platform_page_host(int native_id);
 BOOL platform_webview_in_fullscreen(WKWebView *_Nullable wv);
 /// Out of it, then `then`. At once when it isn't.
 void platform_webview_leave_fullscreen(WKWebView *wv, void (^then)(void));
+/// … whichever page of a window it's from: its own, or a view's.
+void platform_window_leave_fullscreen(int native_id, void (^then)(void));
 /// Its pages may use the Fullscreen API (macOS 13): windows and views, before the web view is made.
 void platform_webview_allow_fullscreen(WKWebViewConfiguration *configuration);
 /// The page stopped answering, and answers again (the navigation delegates).
 void platform_webview_unresponsive(WKWebView *wv);
 void platform_webview_pressed(WKWebView *wv); // the pointer went down in it
+void platform_webview_forget(WKWebView *wv);  // it's going: nothing is asked about it any more
 void platform_webview_responsive(WKWebView *wv);
 /// Two fingers apart zoom the page, as in Safari (off by default).
 void platform_webview_set_pinch_zoom(WKWebView *wv, BOOL enabled);

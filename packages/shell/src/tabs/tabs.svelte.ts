@@ -11,7 +11,7 @@
 import { getContext, setContext, tick, untrack } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
 import { callPlatform, onPlatform, platformReady, reducesMotion, STATE_CHANNEL, watchPlatformOp } from '../platform/bus';
-import { readAppFile, tabsFile, writeAppFile } from '../platform/app-files';
+import { onSaveBeforeQuit, readAppFile, tabsFile, writeAppFile } from '../platform/app-files';
 import type { WindowAnimation } from '../platform/index';
 import { whenStopped } from './panes-drag.ts';
 import { contentBox, deliverState, dropView, forgetMissed, navigateView, prepareView, navigationTaken, retargetView, viewComing, viewHistories, whenSettled, type GotoOptions } from './isolated.ts';
@@ -1295,7 +1295,10 @@ export class TabGroup<T extends TabLike = TabLike> {
 				},
 				(e) => console.warn('[tabs] window.getInfo failed: the tabs are not saved', e),
 			)
-			.catch(() => {})
+			.catch((e) => {
+				file = null; // what's in it is better than what would replace it
+				console.warn('[tabs] the saved tabs could not be read: this launch leaves them as they are', e);
+			})
 			.finally(() => {
 				if (!connected) return;
 				restored = true;
@@ -1310,7 +1313,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 		cleanups.push(
 			$effect.root(() => {
 				let timer: ReturnType<typeof setTimeout> | undefined;
-				let save: (() => void) | undefined;
+				let save: (() => Promise<void>) | undefined;
 				$effect(() => {
 					// `start`: where the window opens next time (the shell reads it): the active tab's
 					// page, or the last page shown under a tab in its own view (its view comes over it).
@@ -1320,8 +1323,8 @@ export class TabGroup<T extends TabLike = TabLike> {
 					void ready;
 					if (!restored || !file) return;
 					clearTimeout(timer);
-					save = () => void writeAppFile('userData', file!, state).catch(() => {});
-					timer = setTimeout(() => (save?.(), (save = undefined)), 300);
+					save = () => writeAppFile('userData', file!, state).catch(() => {});
+					timer = setTimeout(() => void flush(), 300);
 				});
 				// The window title follows the active tab.
 				$effect(() => {
@@ -1340,15 +1343,18 @@ export class TabGroup<T extends TabLike = TabLike> {
 						untrack(() => this.#settle());
 					});
 				// The window closing or the app quitting: a save still waiting goes out now.
-				const flush = () => {
+				const flush = (): Promise<void> | undefined => {
 					clearTimeout(timer);
-					save?.();
+					const last = save;
 					save = undefined;
+					return last?.();
 				};
+				const offQuit = onSaveBeforeQuit(() => file, flush);
 				if (isPage) addEventListener('pagehide', flush);
 				return () => {
+					offQuit();
 					if (isPage) removeEventListener('pagehide', flush);
-					flush();
+					void flush();
 				};
 			}),
 		);
@@ -1563,7 +1569,10 @@ export class TabGroup<T extends TabLike = TabLike> {
 
 	async #restore(file: string): Promise<void> {
 		const text = await readAppFile('userData', file);
-		const saved = text ? (JSON.parse(text) as { items: T[]; activeId: string | null; panes?: unknown }) : null;
+		let saved: { items: T[]; activeId: string | null; panes?: unknown } | null = null;
+		try {
+			saved = text ? JSON.parse(text) : null;
+		} catch {} // cut off: these tabs replace it
 		if (!saved?.items?.length) return;
 		const opened = this.active;
 		this.items = saved.items;

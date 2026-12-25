@@ -1118,6 +1118,7 @@ struct InputPolicy {
   std::vector<InputRule> rules;
   bool menuShortcuts = true;
   std::set<guint16> down; // GDK3 doesn't mark auto-repeat
+  bool leaving = false; // Escape, down since it left an element's full screen
 };
 
 static const guint kInputMods = GDK_CONTROL_MASK | GDK_MOD1_MASK | GDK_SHIFT_MASK | GDK_SUPER_MASK;
@@ -1140,6 +1141,12 @@ static gboolean on_window_key(GtkWidget *widget, GdkEventKey *ev, gpointer) {
   guint keyval = gdk_keyval_to_lower(ev->keyval), state = ev->state;
   if (keyval == GDK_KEY_KP_Enter) keyval = GDK_KEY_Return;
   if (keyval == GDK_KEY_ISO_Left_Tab) keyval = GDK_KEY_Tab;
+  if (keyval == GDK_KEY_Escape) { // always a way out of an element's full screen, as in a browser
+    if (press && !repeat) policy->leaving = false;
+    for (int id : window_ids())
+      if (Window *w = find_window(id); press && w->window == widget && w->pageFullscreen) policy->leaving = true;
+    if (press ? policy->leaving : std::exchange(policy->leaving, false)) return FALSE;
+  }
   GdkModifierType mods = (GdkModifierType)state;
   gdk_keymap_add_virtual_modifiers(gdk_keymap_get_for_display(gtk_widget_get_display(widget)), &mods); // Super is one of Mod2-5
   for (const InputRule &rule : policy->rules) {

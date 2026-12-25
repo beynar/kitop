@@ -7,12 +7,14 @@ Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.d
 - A page's element can take the whole screen: `element.requestFullscreen()`, a video's own button included. It works in a window's page and in a `host.view`, over the app's other views. Escape ends it, and the window comes back as it was. The call was refused before, or the element only filled its view. macOS needs 13 or newer. See [Full screen](https://kitop.beynar.workers.dev/ui/web-view#full-screen).
 - Spelling is checked while the user types. macOS has the **Spelling and Grammar** submenu at the end of its Edit menu, and keeps the user's choice; an `editMenu` role has it too, and `spellingMenu` puts it where you like. Linux uses the machine's hunspell dictionaries. Turn it off for a field with `spellcheck="false"`. See [Spelling](https://kitop.beynar.workers.dev/ui/web-view#spelling).
 - Windows: a right-click in a field shows Cut, Copy, Paste and spelling suggestions, as on macOS and Linux. No menu came before. `setContextMenu({ mode: 'none', editMenu: false })` removes them.
-- macOS and Linux: when a page stops answering, the user is asked whether to wait or reload it, as on Windows. Nothing happened before. The server gets `webcontent-unresponsive` there too, and with `recovery: 'manual'` nothing is asked. See [A page that stops answering](https://kitop.beynar.workers.dev/ui/web-view#a-page-that-stops-answering).
+- macOS and Linux: when a page stops answering, the user is asked whether to wait or reload it, as on Windows. Nothing happened before. The server gets `webcontent-unresponsive` there too, and after `host.webview.setRecovery('manual')` nothing is asked. See [A page that stops answering](https://kitop.beynar.workers.dev/ui/web-view#a-page-that-stops-answering).
 - `host.windows.create({ label, restore: true })`: a window still open when the app quits opens again at the next launch, where it was and on its page. See [Windows that open again](https://kitop.beynar.workers.dev/ui/windows#windows-that-open-again).
 - `<WindowTabs restore="windows">` does it for the windows tabs were dragged to, with their tabs. See [Restore the windows too](https://kitop.beynar.workers.dev/ui/tabs#restore-the-windows-too).
 - `pinchZoom: true`, for a window or a view, and `host.webview.setPinchZoom()`: the user zooms into the page with a pinch on the trackpad. It's off by default on macOS, as before, and Windows can now turn it off.
 - `host.windowState.restore()` no longer puts a window on a monitor that's gone: it goes to the nearest screen.
 - Fix `host.windowState.restore()` for a window with a title bar: it grew by the height of that bar at each launch.
+- Fix `<WindowTabs restore>`: a tab opened, moved or closed just before the app quits is there at the next launch. The last change could be lost.
+- Fix `<WindowTabs restore>` when the saved tabs can't be read: they are left as they are, with a warning. They were replaced.
 - Linux and Windows: `focus: false` shows a new window without taking the keyboard, as on macOS. It was ignored.
 
 ## 0.1.9

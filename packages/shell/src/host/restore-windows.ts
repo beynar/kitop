@@ -43,6 +43,7 @@ function pageAt(url: string | null, origin: string): WindowCreateOptions {
 export async function restoreWindows({ origin, dir, mainReady }: RestoreDeps): Promise<void> {
   const open = new Map<string, Saved>();
   const waiting = new Map<string, Saved>(); // of the last launch, not opened again yet
+  const placing = new Set<Saved>(); // open again, not as it was yet: its record stays as it is
   let lastFocused = "";
   let quitting = false;
   let written = "";
@@ -75,7 +76,7 @@ export async function restoreWindows({ origin, dir, mainReady }: RestoreDeps): P
         for (const [label, w] of open) {
           const row = rows.get(label);
           if (!row) forget(label);
-          else if (row.visible) await look(w, row).catch(() => {}); // closed meanwhile: the next time says so
+          else if (row.visible && !placing.has(w)) await look(w, row).catch(() => {}); // closed meanwhile: the next time says so
         }
         save();
       })
@@ -90,8 +91,9 @@ export async function restoreWindows({ origin, dir, mainReady }: RestoreDeps): P
   onPlatform<Saved["options"]>("windowToRestore", (options) => {
     const { label } = options;
     // A parent and its modal are of one run: the app opens them for something it's doing.
-    if (options.modal || options.parentId) return;
-    open.set(label, waiting.get(label) ?? { options });
+    if (options.modal || options.parentId != null) return;
+    const w = waiting.get(label);
+    open.set(label, w && placing.has(w) ? w : { options }); // or the app's own, by that name
     waiting.delete(label);
     syncSoon();
   });
@@ -121,16 +123,20 @@ export async function restoreWindows({ origin, dir, mainReady }: RestoreDeps): P
   const already = async () => new Map((await windows.list()).map((row) => [row.label, row]));
   const main = [...(await already()).values()].find((row) => row.windowId === 0);
   if (!main?.visible) await mainReady;
+  const shown: Saved[] = [];
   const list = [...waiting.values()].sort((a, b) => Number(a.focused ?? false) - Number(b.focused ?? false)); // that one above the others
   for (const w of list) {
     if (quitting) return;
     const { label } = w.options;
     // Opened by the app itself, or still there: `vite dev` started its server again.
-    if ((await already()).has(label)) {
-      if (!open.has(label)) open.set(label, w);
+    const there = (await already()).get(label);
+    if (there) {
       waiting.delete(label);
+      if (!there.restore) forget(label);
+      else if (!open.has(label)) open.set(label, w);
       continue;
     }
+    placing.add(w);
     try {
       const start = await startPath(join(dir, tabsFile(label)), "");
       // The options as they went to the system the first time: not through windows.create, which prepares them.
@@ -142,6 +148,7 @@ export async function restoreWindows({ origin, dir, mainReady }: RestoreDeps): P
         animate: false,
       });
       if (w.bounds && w.size && !w.options.anchor) await putBack(w.bounds, w.size, windowId);
+      if (w.options.visible !== false) shown.push(w);
     } catch (err) {
       console.error(`[shell] the window ${label} could not be opened again:`, err);
     } finally {
@@ -149,7 +156,6 @@ export async function restoreWindows({ origin, dir, mainReady }: RestoreDeps): P
     }
   }
   // Once they show: maximizing would show one before its page is there.
-  const shown = list.filter((w) => open.has(w.options.label) && w.options.visible !== false);
   for (const end = Date.now() + SHOWN_MS; Date.now() < end; await Bun.sleep(50)) {
     const rows = await already();
     if (shown.every((w) => rows.get(w.options.label)?.visible !== false)) break;
@@ -159,8 +165,13 @@ export async function restoreWindows({ origin, dir, mainReady }: RestoreDeps): P
       const row = (await already()).get(w.options.label);
       if (row) await windows.maximize(row.windowId).catch(() => {});
     }
-  // The main window had the keyboard, and still does: above the ones that came after it.
-  const first = (await already()).get("main");
-  if (first?.focused && !list.some((w) => w.focused)) await windows.focus(first.windowId).catch(() => {});
+  placing.clear();
+  // The main window had the keyboard, and has it back: above the ones that came after it, which Windows
+  // brings to the front when it maximizes one. Not if the user is in another app by now.
+  const rows = [...(await already()).values()];
+  if (!list.some((w) => w.focused) && rows.some((row) => row.focused && (row.label === "main" || shown.some((w) => w.options.label === row.label)))) {
+    const first = rows.find((row) => row.label === "main");
+    if (first?.visible) await windows.focus(first.windowId).catch(() => {});
+  }
   if (!quitting) await sync();
 }

@@ -756,6 +756,11 @@ void page_fullscreen_ended(int native_id) {
   if (!w->wasFullscreen) gtk_window_unfullscreen(GTK_WINDOW(w->window)); // the page hears of it by the window's state
 }
 
+void hide_window(Window *w) {
+  if (w->pageFullscreen) page_fullscreen_ended(w->pageFullscreen);
+  gtk_widget_hide(w->window);
+}
+
 static gboolean on_web_process_terminated(WebKitWebView *wv, WebKitWebProcessTerminationReason, Control *s) {
   answers_again(s); // whatever it was asked about is over
   page_fullscreen_ended(s->id);

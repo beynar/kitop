@@ -3,7 +3,8 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deliverPlatformEvent, initPlatformForTests } from "../platform/bus.ts";
-import { onScreen } from "../platform/windowState.ts";
+import { tabsFile } from "../platform/app-files.ts";
+import { onScreen } from "../platform/on-screen.ts";
 import { restoreWindows } from "./restore-windows.ts";
 
 const ORIGIN = "http://127.0.0.1:4000";
@@ -27,7 +28,7 @@ function launch(dir: string) {
     "window.list": () => wins.map((w) => ({ windowId: idOf(w), label: w.label, restore: w.restore, focused: w.focused, visible: w.visible, bounds: w.bounds })),
     "window.create": (a) => {
       if (a.fails || wins.some((w) => w.label === a.label)) throw new Error("invalid");
-      const w: Win = { label: a.label, restore: !!a.restore, focused: false, visible: true, state: "normal", minimized: false, bounds: { x: 100, y: 100, width: a.width ?? 1024, height: a.height ?? 720 }, url: a.url ?? ORIGIN + (a.path ?? "/") };
+      const w: Win = { label: a.label, restore: !!a.restore, focused: false, visible: !a.slow, state: "normal", minimized: false, bounds: { x: 100, y: 100, width: a.width ?? 1024, height: a.height ?? 720 }, url: a.url ?? ORIGIN + (a.path ?? "/") };
       wins.push(w);
       ids.set(next++, `id-${w.label}`);
       if (w.restore) deliverPlatformEvent("windowToRestore", a);
@@ -85,6 +86,7 @@ test("windows open at the quit come back where they were, on the page they were 
   app.create({ label: "note-2", path: "/notes/2", restore: true });
   app.create({ label: "about", path: "/about" });
   app.create({ label: "sheet", path: "/pick", restore: true, parentId: 2, modal: true });
+  app.create({ label: "child", path: "/pick", restore: true, parentId: 0 }); // the main window's
   Object.assign(app.named("note-1")!, { url: `${ORIGIN}/notes/7?edit#end`, bounds: { x: 300, y: 200, width: 640, height: 480 } });
   Object.assign(app.named("note-2")!, { state: "maximized", bounds: { x: 0, y: 25, width: 1440, height: 875 } });
   app.wins.forEach((w) => (w.focused = w.label === "note-1"));
@@ -111,10 +113,10 @@ test("a window the user closed doesn't, nor do its tabs", async () => {
   await app.start();
   app.create({ label: "app-t1", path: "/a", restore: true });
   app.create({ label: "app-t2", path: "/b", restore: true });
-  for (const name of ["tabs-app.json", "tabs-app.app-t1.json", "tabs-app.app-t1.json.bak", "tabs-app.app-t2.json"]) writeFileSync(join(dir, name), '{"start":"/b?tab"}');
+  for (const name of ["tabs-app.json", tabsFile("app-t1"), `${tabsFile("app-t1")}.bak`, tabsFile("app-t2")]) writeFileSync(join(dir, name), '{"start":"/b?tab"}');
   app.close("app-t1");
   await Bun.sleep(20);
-  expect(existsSync(join(dir, "tabs-app.app-t1.json")) || existsSync(join(dir, "tabs-app.app-t1.json.bak"))).toBe(false);
+  expect(existsSync(join(dir, tabsFile("app-t1"))) || existsSync(join(dir, `${tabsFile("app-t1")}.bak`))).toBe(false);
   expect(saved(dir).map((w: any) => w.options.label)).toEqual(["app-t2"]);
   // The main one goes first: the ids of the others change.
   app.close("main");
@@ -130,7 +132,7 @@ test("a window the user closed doesn't, nor do its tabs", async () => {
   app.close("main");
   await app.quit("lastWindowClosed");
   expect(saved(dir)).toEqual([]);
-  expect(existsSync(join(dir, "tabs-app.app-t2.json"))).toBe(false);
+  expect(existsSync(join(dir, tabsFile("app-t2")))).toBe(false);
   app = launch(dir);
   await app.start();
   expect(app.created()).toEqual([]);
@@ -157,6 +159,34 @@ test("a window already there is left alone, one that can't be opened doesn't hol
   await app.start();
   console.error = error;
   expect(app.wins.length).toBe(1);
+});
+
+test("one takes its time: the others keep what they were, and the app's own window by a saved name is its own", async () => {
+  const dir = folder();
+  const w = (label: string, options = {}) => ({ options: { label, path: "/", restore: true, ...options }, bounds: { x: 100, y: 100, width: 300, height: 200 }, size: { width: 300, height: 200 - TITLE_BAR }, state: "maximized" });
+  writeFileSync(join(dir, "restore-windows.json"), JSON.stringify({ windows: [w("first"), w("app-own"), w("app-kept"), w("slow", { slow: true })] }));
+  app = launch(dir);
+  app.create({ label: "app-own", path: "/new" });
+  const done = app.start();
+  app.create({ label: "app-kept", path: "/new", restore: true });
+  while (!app.named("slow")) await Bun.sleep(1);
+  deliverPlatformEvent("boundsChanged", { windowId: 2 });
+  await Bun.sleep(600); // looked at meanwhile
+  expect(app.named("first")!.state).toBe("normal"); // not before they all show
+  app.named("slow")!.visible = true;
+  await done;
+  expect([app.named("first")!.state, app.named("slow")!.state]).toEqual(["maximized", "maximized"]);
+  expect([app.named("app-own")!.state, app.named("app-kept")!.state]).toEqual(["normal", "normal"]);
+  expect(saved(dir).map((x: any) => [x.options.label, x.options.path, x.state])).toEqual(expect.arrayContaining([["first", "/", "maximized"], ["slow", "/", "maximized"], ["app-kept", "/new", "normal"]]));
+  expect(saved(dir).length).toBe(3);
+});
+
+test("tabsFile: a file for each label, on a disk that ignores case too", () => {
+  const labels = ["note:1", "note/1", "note_1", "Note_1", "x".repeat(200), `y${"x".repeat(199)}`, `${"x".repeat(199)}y`, "é", "è"];
+  const files = labels.map((label) => tabsFile(label).toLowerCase());
+  expect(new Set(files).size).toBe(labels.length);
+  for (const file of files) expect(file).toMatch(/^tabs-app\.[a-z0-9_-]{1,40}-[0-9a-f]{1,16}\.json$/);
+  expect(tabsFile()).toBe("tabs-app.json");
 });
 
 test("onScreen: as it was, or on the nearest screen", () => {
