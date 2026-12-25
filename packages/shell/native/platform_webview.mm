@@ -54,11 +54,39 @@ void platform_webview_prepare_configuration(WKWebViewConfiguration *configuratio
     pool = [[WKProcessPool alloc] _initWithConfiguration:policy];
   });
   if (pool) configuration.processPool = pool;
+  // Spelling is checked while typing, as in a browser. The user's choice (Edit > Spelling and Grammar) comes first:
+  // WebKit keeps it under this key, and reads it once, before its first page.
+  static dispatch_once_t spelling;
+  dispatch_once(&spelling, ^{ [NSUserDefaults.standardUserDefaults registerDefaults:@{@"WebContinuousSpellCheckingEnabled" : @YES}]; });
+}
+
+void platform_webview_allow_fullscreen(WKWebViewConfiguration *configuration) {
+  // 13.0, not 12.3: before, nothing tells when the web view is away (fullscreenState).
+  if (@available(macOS 13.0, *)) configuration.preferences.elementFullscreenEnabled = YES;
+}
+BOOL platform_webview_in_fullscreen(WKWebView *wv) {
+  if (@available(macOS 13.0, *)) return wv && wv.fullscreenState != WKFullscreenStateNotInFullscreen;
+  return NO;
+}
+static void once_out_of_fullscreen(WKWebView *wv, int tries, void (^then)(void)) {
+  if (!tries || !platform_webview_in_fullscreen(wv)) return then();
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ once_out_of_fullscreen(wv, tries - 1, then); });
+}
+void platform_webview_leave_fullscreen(WKWebView *wv, void (^then)(void)) {
+  if (!platform_webview_in_fullscreen(wv)) return then();
+  if (@available(macOS 12.0, *)) [wv closeAllMediaPresentationsWithCompletionHandler:^{}];
+  once_out_of_fullscreen(wv, 40, then); // its state, and not that call's answer, which a stuck page never gives
+}
+
+void platform_webview_set_pinch_zoom(WKWebView *wv, BOOL enabled) {
+  wv.allowsMagnification = enabled;
+  if (!enabled) wv.magnification = 1;
 }
 
 // The vendored main-window factory is C++, so its hook passes an untyped Objective-C pointer.
 extern "C" void webview_sd_configure_webkit(void *configuration) {
   platform_webview_prepare_configuration((__bridge WKWebViewConfiguration *)configuration);
+  platform_webview_allow_fullscreen((__bridge WKWebViewConfiguration *)configuration);
 }
 
 @class SDWebViewState;
@@ -124,6 +152,9 @@ static void run_outside_gcd(dispatch_block_t block) {
 @property(nonatomic, copy, nullable) NSString *activeType;
 @property(nonatomic, copy, nullable) NSDictionary *lastMenu; // test hook: identifiers before/after the policy
 @property(nonatomic) BOOL dismissMenus;                      // test hook: cancel tracking right away
+@property(nonatomic) BOOL stuck;                              // the page doesn't answer (platform_webview_unresponsive)
+@property(nonatomic, strong, nullable) NSAlert *stuckAlert;   // … and the user is asked about it
+@property(nonatomic) unsigned asked, asks;                    // whether it does, since this press (0: it did); how many so far
 - (BOOL)debug;
 - (NSDictionary *)source;
 @end
@@ -194,6 +225,24 @@ static void emit_for(SDWebViewState *s, NSString *name, NSDictionary *data) {
 
 static SDWebViewState *state_of(WKWebView *wv) { return wv ? objc_getAssociatedObject(wv, &kStateKey) : nil; }
 
+int platform_window_of(NSWindow *w) {
+  if (!w) return 0;
+  for (NSNumber *n in platform_window_ids())
+    if (platform_window(n.intValue) == w) return n.intValue;
+  for (SDWebViewState *s in states().objectEnumerator)
+    if (platform_webview_in_fullscreen(s.webview) && s.webview.window == w) return platform_window(s.nativeId) ? s.nativeId : platform_view_owner(s.nativeId);
+  return 0;
+}
+
+NSView *platform_page_host(int nativeId) {
+  static char kHost;
+  NSWindow *w = platform_window(nativeId);
+  if (!w) return nil;
+  WKWebView *page = platform_webview(nativeId);
+  if (page.superview && page.window == w) objc_setAssociatedObject(w, &kHost, page.superview, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  return objc_getAssociatedObject(w, &kHost) ?: w.contentView;
+}
+
 // ---------------------------------------------------------------------------
 // JS dialogs (alert / confirm / prompt), file input, media permission, close
 
@@ -202,6 +251,7 @@ static void present_alert(SDWebViewState *s, NSAlert *alert, NSString *type, NSS
   s.activeAlert = alert;
   s.activeType = type;
   SDWebViewState *__weak weak = s;
+  if (platform_webview_in_fullscreen(s.webview)) platform_webview_leave_fullscreen(s.webview, ^{}); // it asks in the page's window
   void (^finish)(NSModalResponse) = ^(NSModalResponse r) {
     handler(r);
     SDWebViewState *st = weak;
@@ -225,6 +275,71 @@ static void present_alert(SDWebViewState *s, NSAlert *alert, NSString *type, NSS
       finish([alert runModal]);
     });
   }
+}
+
+// ---------------------------------------------------------------------------
+// A page that stopped answering. WebKit says so 3 s after an input the page did nothing about. It may only be
+// busy, and a reload loses what's typed in it: the user chooses, as in a browser.
+
+static const NSTimeInterval kAskAgain = 10;
+
+static void ask_to_reload(SDWebViewState *s) {
+  WKWebView *wv = s.webview;
+  if (!s.stuck || s.stuckAlert || !wv) return;
+  SDWebViewState *__weak weak = s;
+  void (^later)(void) = ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kAskAgain * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (weak) ask_to_reload(weak); });
+  };
+  NSWindow *win = wv.window;
+  if (!win.isVisible || win.attachedSheet) return later(); // out of sight, or something else is asked there
+  NSAlert *alert = [NSAlert new];
+  alert.messageText = platform_l10n(@"This page isn’t responding");
+  alert.informativeText = platform_l10n(@"You can wait for it, or reload it and lose what isn’t saved in it.");
+  [alert addButtonWithTitle:platform_l10n(@"Wait")];
+  [alert addButtonWithTitle:platform_l10n(@"Reload")];
+  s.stuckAlert = alert;
+  [alert beginSheetModalForWindow:win completionHandler:^(NSModalResponse r) {
+    SDWebViewState *st = weak;
+    if (!st) return;
+    st.stuckAlert = nil;
+    if (!st.stuck) return;
+    if (r != NSAlertSecondButtonReturn) return later();
+    // Its process has to end first: it hears nothing, a reload included. The recovery reloads the page.
+    SEL process = NSSelectorFromString(@"_webProcessIdentifier");
+    pid_t pid = [st.webview respondsToSelector:process] ? ((pid_t (*)(id, SEL))objc_msgSend)(st.webview, process) : 0;
+    if (pid <= 1 || pid == getpid() || kill(pid, SIGKILL) != 0) platform_webview_reload(st.webview);
+  }];
+}
+
+void platform_webview_unresponsive(WKWebView *wv) {
+  SDWebViewState *s = state_of(wv);
+  if (!s || s.stuck) return;
+  s.stuck = YES;
+  shell_emit(@{@"type" : @"webcontent-unresponsive", @"window" : @(s.nativeId)});
+  if (![platform_lifecycle_recovery(wv) isEqual:@"manual"]) ask_to_reload(s);
+}
+
+void platform_webview_responsive(WKWebView *wv) {
+  SDWebViewState *s = state_of(wv);
+  if (!s.stuck) return;
+  s.stuck = NO;
+  if (NSWindow *sheet = s.stuckAlert.window) [sheet.sheetParent endSheet:sheet returnCode:NSModalResponseCancel];
+}
+
+// WebKit only counts keys and the wheel: a press waits behind the pointer's moves, which don't count.
+// So a press asks the page for an answer. (Not in debug: a page stopped in the inspector has none.)
+void platform_webview_pressed(WKWebView *wv) {
+  SDWebViewState *s = state_of(wv);
+  if (!s || s.asked || s.stuck || s.activeAlert || s.debug) return;
+  unsigned ask = s.asked = ++s.asks;
+  SDWebViewState *__weak weak = s;
+  [wv evaluateJavaScript:@"0" inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:^(id, NSError *) {
+    weak.asked = 0;
+    platform_webview_responsive(weak.webview);
+  }];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    if (weak.asked == ask && !weak.activeAlert) platform_webview_unresponsive(weak.webview);
+  });
 }
 
 static NSAlert *make_alert(NSString *message, NSArray<NSString *> *buttons) {
@@ -1029,6 +1144,11 @@ void platform_register_webview(void) {
     [c ok:@{@"zoom" : @(wv.pageZoom)}];
   });
   reg(@"getZoom", ^(PlatformCall *c, SDWebViewState *s, WKWebView *wv) { [c ok:@{@"zoom" : @(wv.pageZoom)}]; });
+  reg(@"setPinchZoom", ^(PlatformCall *c, SDWebViewState *s, WKWebView *wv) {
+    if (![c.args[@"enabled"] isKindOfClass:NSNumber.class]) return [c fail:@"invalid_args" message:@"webview.setPinchZoom: `enabled` must be a boolean"];
+    platform_webview_set_pinch_zoom(wv, [c boolean:@"enabled" or:YES]);
+    [c ok:nil];
+  });
 
   // -- find in page
   reg(@"find", ^(PlatformCall *c, SDWebViewState *s, WKWebView *wv) {

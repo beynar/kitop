@@ -740,7 +740,12 @@ static void setup_controller(View *v, ICoreWebView2Controller *ctl) {
   if (SUCCEEDED(v->webview->get_Settings(&settings)) && settings) {
     settings->put_AreDevToolsEnabled(v->debug ? TRUE : FALSE);
     settings->put_IsStatusBarEnabled(FALSE);
-    settings->put_AreDefaultContextMenusEnabled(v->contextMenu || v->debug ? TRUE : FALSE);
+    settings->put_AreDefaultContextMenusEnabled(v->contextMenu ? TRUE : FALSE); // and context_menu_attach
+    if (v->pinchZoom >= 0)
+      if (auto *s5 = query<ICoreWebView2Settings5>(settings, IID_ICoreWebView2Settings5)) {
+        s5->put_IsPinchZoomEnabled(v->pinchZoom ? TRUE : FALSE);
+        s5->Release();
+      }
     settings->put_AreDefaultScriptDialogsEnabled(FALSE); // svc_web_control.cc: ours can be answered
     settings->put_IsWebMessageEnabled(TRUE);
     settings->put_IsZoomControlEnabled(TRUE);
@@ -998,6 +1003,18 @@ static void setup_controller(View *v, ICoreWebView2Controller *ctl) {
     wv27->Release();
   }
 
+  auto *onFull = new Cb<ICoreWebView2ContainsFullScreenElementChangedEventHandler, ICoreWebView2 *, IUnknown *>(
+      IID_ICoreWebView2ContainsFullScreenElementChangedEventHandler, [id](ICoreWebView2 *sender, IUnknown *) -> HRESULT {
+        BOOL on = FALSE;
+        sender->get_ContainsFullScreenElement(&on);
+        page_fullscreen(id, on != FALSE);
+        return S_OK;
+      });
+  EventRegistrationToken fullToken{};
+  v->webview->add_ContainsFullScreenElementChanged(onFull, &fullToken);
+  onFull->Release();
+
+  context_menu_attach(v);
   downloads_attach(v);
   web_policy_attach(v);
   web_auth_attach(v);
@@ -1017,6 +1034,7 @@ static void setup_controller(View *v, ICoreWebView2Controller *ctl) {
           return S_OK;
         }
         if (kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN) return S_OK;
+        if (vk == VK_ESCAPE && leave_page_fullscreen(id)) return args->put_Handled(TRUE), S_OK; // always a way out, as in a browser
         if (popover_key(id, vk) || sheet_key(id, vk) || (menus && handle_accelerator(vk, find_window_unchecked(id) ? id : 0))) args->put_Handled(TRUE);
         return S_OK;
       });
@@ -1261,6 +1279,7 @@ static void on_render_process_exit(int id) {
   quit_page_unloaded(id);
   page_unloaded(id);
   web_control_navigating(id); // the page its dialog belongs to is gone
+  page_fullscreen(id, false);
   std::string recovery = web_control_recovery(id);
   bool manual = recovery == "manual";
   int delay = manual ? 0 : v->reloads.next(now_seconds());
@@ -1307,10 +1326,11 @@ static void on_browser_process_exit(int id) {
 
 static void ask_to_reload_unresponsive(int id) {
   View *v = find_view(id);
-  if (!v || v->askingToReload) return;
+  if (!v || v->askingToReload || web_control_recovery(id) == "manual") return;
   v->askingToReload = true;
   HWND parent = nullptr;
-  if (Window *w = find_window_unchecked(id)) parent = w->hwnd;
+  int owner = view_owner(id);
+  if (Window *w = find_window_unchecked(owner ? owner : id)) parent = w->hwnd;
   json o{{"message", "This page isn't responding"}, {"detail", "You can wait for it, or reload it and lose what isn't saved in it."}, {"buttons", json::array({"Wait", "Reload"})}, {"cancelId", 0}};
   run_message_box(o, parent, [id](int button) {
     View *v = find_view(id);
@@ -1376,7 +1396,7 @@ void reveal_window(Window *w) {
   if (w->shown) return;
   w->shown = true;
   if (!w->splash) KillTimer(w->hwnd, kRevealTimer);
-  bool focusable = !(GetWindowLongPtrW(w->hwnd, GWL_EXSTYLE) & WS_EX_NOACTIVATE);
+  bool focusable = w->focusOnShow && !(GetWindowLongPtrW(w->hwnd, GWL_EXSTYLE) & WS_EX_NOACTIVATE);
   ShowWindow(w->hwnd, w->startMaximized ? SW_SHOWMAXIMIZED : focusable ? SW_SHOWNORMAL : SW_SHOWNOACTIVATE);
   w->startMaximized = false;
   if (focusable) SetForegroundWindow(w->hwnd);
@@ -1470,6 +1490,7 @@ static void save_placement(Window *w) {
   if (w->autosaveName.empty()) return;
   WINDOWPLACEMENT wp{sizeof wp};
   if (!GetWindowPlacement(w->hwnd, &wp)) return;
+  if (w->fullscreen || w->simpleFullscreen) wp.rcNormalPosition = w->savedRect; // where it goes back to
   HKEY key = nullptr;
   if (RegCreateKeyExW(HKEY_CURRENT_USER, autosave_key(w->autosaveName).c_str(), 0, nullptr, 0, KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS)
     return;
@@ -1830,6 +1851,7 @@ static int create_window(const json &o) {
   if (!jbool(o, "focusable", true)) ex |= WS_EX_NOACTIVATE;
   w->aspect = std::max(0.0, jnum(o, "aspectRatio", 0));
   w->movable = jbool(o, "movable", true);
+  w->focusOnShow = jbool(o, "focus", true);
 
   // Size in DIPs at the target monitor's scale.
   POINT origin{0, 0};
@@ -1869,6 +1891,7 @@ static int create_window(const json &o) {
   w->view.host = hwnd;
   w->view.debug = jbool(o, "debug", false);
   w->view.contextMenu = w->view.debug;
+  if (jhas(o, "pinchZoom")) w->view.pinchZoom = jbool(o, "pinchZoom", true) ? 1 : 0;
   w->view.transparent = jbool(o, "transparent", false);
   w->view.session = session;
   g_views[w->id] = &w->view;
@@ -1930,13 +1953,18 @@ int create_app_window(const json &opts) {
     for (auto &[id, w] : g_windows)
       if (w->label == label) return -4;
   json o = opts.is_object() ? opts : json::object();
+  bool restore = jbool(o, "restore", false);
   std::string origin = app_origin();
   if (!origin.empty() && !jhas(o, "url") && !jhas(o, "html")) {
     std::string path = jstr(o, "path", "/");
     o["url"] = origin + (path.rfind('/', 0) == 0 ? path : "/" + path);
   }
   int id = create_window(o);
-  if (id > 0) emit("created", json{{"windowId", backend_public_window_id(id)}, {"label", find_window(id)->label}});
+  if (id <= 0) return id;
+  find_window(id)->restore = restore;
+  emit("created", json{{"windowId", backend_public_window_id(id)}, {"label", find_window(id)->label}});
+  // To the server alone, which opens it again at the next launch (src/host/restore-windows.ts).
+  if (restore) emit_raw(json{{"type", "platform"}, {"name", "windowToRestore"}, {"data", opts}});
   return id;
 }
 

@@ -2,7 +2,7 @@
 // MenuItemSpec (index.ts): {type, id, label, submenu, checked, disabled, role, icon}
 // plus `accelerator` ("CmdOrCtrl+Shift+K"). Items with an id emit menuAction {id}.
 // Roles: standard edit/window/app selectors, reload/zoom/devtools on the key
-// window's web view, and preset submenus appMenu/fileMenu/editMenu/viewMenu/windowMenu.
+// window's web view, and preset submenus appMenu/fileMenu/editMenu/viewMenu/windowMenu/spellingMenu.
 #import <objc/message.h>
 #import <objc/runtime.h>
 
@@ -28,10 +28,17 @@ static void select_radio(NSMenuItem *item, BOOL checked) {
   item.state = checked ? NSControlStateValueOn : NSControlStateValueOff;
 }
 
+/// "Check Spelling While Typing": WebKit keeps the choice there, whichever menu or page made it.
+static NSControlStateValue spell_checking_state(void) {
+  return [NSUserDefaults.standardUserDefaults boolForKey:@"WebContinuousSpellCheckingEnabled"] ? NSControlStateValueOn : NSControlStateValueOff;
+}
+
 @interface SDMenuDelegate : NSObject <NSMenuDelegate>
 @end
 @implementation SDMenuDelegate
 - (void)menuNeedsUpdate:(NSMenu *)menu {
+  for (NSMenuItem *item in menu.itemArray)
+    if (item.action == NSSelectorFromString(@"toggleContinuousSpellChecking:")) item.state = spell_checking_state();
   platform_emit(@"menuNeedsUpdate", @{@"id": objc_getAssociatedObject(menu, &menuIdKey) ?: @""});
 }
 - (void)menuWillOpen:(NSMenu *)menu {
@@ -61,8 +68,7 @@ static SDMenuTarget *menu_target(void) {
 static WKWebView *key_webview(void) {
   NSWindow *key = NSApp.keyWindow ?: NSApp.mainWindow;
   if (WKWebView *view = platform_view_focused(key)) return view; // a pane's, not the window's page under it
-  for (NSNumber *n in platform_window_ids())
-    if (platform_window(n.intValue) == key) return platform_webview(n.intValue);
+  if (int window = platform_window_of(key)) return platform_webview(window);
   NSArray *ids = platform_window_ids();
   return ids.count ? platform_webview([ids[0] intValue]) : nil;
 }
@@ -131,7 +137,11 @@ static NSArray *preset(NSString *role) {
       @{@"role" : @"undo", @"accelerator" : @"Cmd+Z"}, @{@"role" : @"redo", @"accelerator" : @"Cmd+Shift+Z"}, @{@"type" : @"separator"},
       @{@"role" : @"cut", @"accelerator" : @"Cmd+X"}, @{@"role" : @"copy", @"accelerator" : @"Cmd+C"},
       @{@"role" : @"paste", @"accelerator" : @"Cmd+V"}, @{@"role" : @"pasteAndMatchStyle", @"accelerator" : @"Cmd+Alt+Shift+V"},
-      @{@"role" : @"delete"}, @{@"role" : @"selectAll", @"accelerator" : @"Cmd+A"}
+      @{@"role" : @"delete"}, @{@"role" : @"selectAll", @"accelerator" : @"Cmd+A"}, @{@"type" : @"separator"}, @{@"role" : @"spellingMenu"}
+    ];
+  if ([role isEqual:@"spellingmenu"])
+    return @[
+      @{@"role" : @"showSpelling"}, @{@"role" : @"checkSpelling"}, @{@"type" : @"separator"}, @{@"role" : @"toggleSpellChecking"}
     ];
   if ([role isEqual:@"viewmenu"])
     return @[
@@ -146,7 +156,7 @@ static NSArray *preset(NSString *role) {
 
 static NSString *preset_title(NSString *role) {
   return @{@"appmenu" : platform_app_name(), @"filemenu" : @"File", @"editmenu" : @"Edit", @"viewmenu" : @"View",
-           @"windowmenu" : @"Window", @"window" : @"Window", @"help" : @"Help"}[role];
+           @"windowmenu" : @"Window", @"window" : @"Window", @"help" : @"Help", @"spellingmenu" : @"Spelling and Grammar"}[role];
 }
 
 // Returns nil on success, or an error message.
@@ -161,6 +171,9 @@ static NSString *apply_role(NSMenuItem *item, NSString *role) {
     @"copy" : @[ @"copy:", @"", @"Copy" ], @"paste" : @[ @"paste:", @"", @"Paste" ],
     @"pasteandmatchstyle" : @[ @"pasteAsPlainText:", @"", @"Paste and Match Style" ], @"delete" : @[ @"delete:", @"", @"Delete" ],
     @"selectall" : @[ @"selectAll:", @"", @"Select All" ], @"minimize" : @[ @"performMiniaturize:", @"", @"Minimize" ],
+    // The web view's own: it checks the last one while it's on, and keeps the choice for the next launch.
+    @"showspelling" : @[ @"showGuessPanel:", @"", @"Show Spelling and Grammar" ], @"checkspelling" : @[ @"checkSpelling:", @"", @"Check Document Now" ],
+    @"togglespellchecking" : @[ @"toggleContinuousSpellChecking:", @"", @"Check Spelling While Typing" ],
     @"startspeaking": @[@"startSpeaking:", @"", @"Start Speaking"], @"stopspeaking": @[@"stopSpeaking:", @"", @"Stop Speaking"],
     @"zoom" : @[ @"performZoom:", @"", @"Zoom" ], @"close" : @[ @"performClose:", @"", @"Close Window" ],
     @"togglefullscreen" : @[ @"toggleFullScreen:", @"", @"Toggle Full Screen" ],
@@ -192,6 +205,7 @@ static NSString *apply_role(NSMenuItem *item, NSString *role) {
   item.target = [def[1] isEqual:@"app"] ? NSApp : [def[1] isEqual:@"self"] ? menu_target() : nil;
   item.representedObject = nil;
   if (!item.title.length) item.title = def[2];
+  if ([r isEqual:@"togglespellchecking"]) item.state = spell_checking_state();
   return nil;
 }
 

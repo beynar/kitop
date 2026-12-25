@@ -51,6 +51,9 @@ struct Control {
   int dragX = 0, dragY = 0;
   guint leaveTimer = 0;
   int tlsRetries = 0;
+  bool stuck = false;              // the page doesn't answer
+  unsigned asked = 0, asks = 0;    // whether it does, since this press (0: it did); how many so far
+  GtkWidget *stuckDialog = nullptr; // … and the user is asked about it
 };
 
 static bool g_file_drop_default = true;
@@ -647,7 +650,115 @@ static gboolean reload_after_crash(gpointer data) {
   return G_SOURCE_REMOVE;
 }
 
+// ---- a page that stopped answering --------------------------------------------
+// WebKit says so 3 s after an input the page did nothing about. It may only be busy, and a reload
+// loses what's typed in it: the user chooses, as in a browser.
+
+static void ask_to_reload(int id);
+static void ask_again(int id) { run_after(10000, [id] { ask_to_reload(id); }); }
+
+static void ask_to_reload(int id) {
+  WebKitWebView *wv = webview_for(id);
+  Control *s = control_of(wv);
+  if (!s || !s->stuck || s->stuckDialog) return;
+  GtkWindow *parent = parent_of(wv);
+  if (!parent || !gtk_widget_get_mapped(GTK_WIDGET(wv)) || s->dialog) return ask_again(id); // out of sight, or something else is asked there
+  s->stuckDialog = gtk_message_dialog_new(parent, GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "This page isn\u2019t responding");
+  gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(s->stuckDialog), "You can wait for it, or reload it and lose what isn\u2019t saved in it.");
+  gtk_dialog_add_buttons(GTK_DIALOG(s->stuckDialog), "Reload", GTK_RESPONSE_APPLY, "Wait", GTK_RESPONSE_CANCEL, nullptr);
+  gtk_dialog_set_default_response(GTK_DIALOG(s->stuckDialog), GTK_RESPONSE_CANCEL);
+  modal_to_window(s->stuckDialog, parent);
+  g_signal_connect(s->stuckDialog, "response", G_CALLBACK(+[](GtkDialog *d, gint response, gpointer data) {
+    int page = GPOINTER_TO_INT(data);
+    WebKitWebView *view = webview_for(page);
+    if (Control *c = control_of(view)) c->stuckDialog = nullptr;
+    gtk_widget_destroy(GTK_WIDGET(d));
+    // Its process has to end first: it hears nothing, a reload included. The recovery reloads the page.
+    if (view && response == GTK_RESPONSE_APPLY) webkit_web_view_terminate_web_process(view);
+    else ask_again(page);
+  }), GINT_TO_POINTER(id));
+  gtk_widget_show_all(s->stuckDialog);
+}
+
+static void answers_again(Control *s) {
+  s->stuck = false;
+  if (GtkWidget *dialog = s->stuckDialog) s->stuckDialog = nullptr, gtk_widget_destroy(dialog);
+}
+
+static void stopped_answering(Control *s) {
+  if (s->stuck) return;
+  s->stuck = true;
+  emit_raw(json{{"type", "webcontent-unresponsive"}, {"window", s->id}});
+  if (s->recovery != "manual") ask_to_reload(s->id);
+}
+
+static void on_responsive(WebKitWebView *wv, GParamSpec *, Control *s) {
+  webkit_web_view_get_is_web_process_responsive(wv) ? answers_again(s) : stopped_answering(s);
+}
+
+// WebKit only counts keys and the wheel: a press waits behind the pointer's moves, which don't count.
+// So a press asks the page for an answer. (Not in debug: a page stopped in the inspector has none.)
+static gboolean on_press(GtkWidget *, GdkEvent *, Control *s) {
+  if (s->asked || s->stuck || s->dialog || webkit_settings_get_enable_developer_extras(webkit_web_view_get_settings(s->wv))) return FALSE;
+  unsigned ask = s->asked = ++s->asks;
+  webkit_web_view_evaluate_javascript(s->wv, "0", -1, "kitop", nullptr, nullptr, [](GObject *page, GAsyncResult *result, gpointer) {
+    if (JSCValue *value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(page), result, nullptr)) g_object_unref(value);
+    if (Control *c = control_of(WEBKIT_WEB_VIEW(page))) c->asked = 0, answers_again(c);
+  }, nullptr);
+  run_after(3000, [id = s->id, ask] {
+    Control *c = control_of(webview_for(id));
+    if (c && c->asked == ask && !c->dialog) stopped_answering(c);
+  });
+  return FALSE;
+}
+
+// ---- an element of a page, full screen ------------------------------------------
+// WebKitGTK puts the window full screen and its page fills its own web view: the menu bar and the
+// other web views are the app's to take away.
+
+static Window *window_of_page(int id) {
+  int owner = view_owner(id);
+  return find_window(owner ? owner : id);
+}
+
+static gboolean on_enter_fullscreen(WebKitWebView *, Control *s) {
+  if (Window *w = window_of_page(s->id)) {
+    if (!w->pageFullscreen) w->wasFullscreen = (w->state & GDK_WINDOW_STATE_FULLSCREEN) != 0;
+    w->pageFullscreen = s->id;
+    if (w->menubar) gtk_widget_hide(w->menubar);
+    views_cover(w);
+  }
+  return FALSE;
+}
+
+static bool cover_ended(int id) {
+  Window *w = window_of_page(id);
+  if (!w || w->pageFullscreen != id) return false;
+  w->pageFullscreen = 0;
+  if (w->menubar) gtk_widget_set_visible(w->menubar, !w->simpleFullscreen);
+  views_cover(w);
+  return true;
+}
+
+static gboolean on_leave_fullscreen(WebKitWebView *, Control *s) {
+  if (!cover_ended(s->id)) return FALSE;
+  // WebKit takes the window out of full screen next: back into it if it was before.
+  int id = window_of_page(s->id)->id;
+  if (find_window(id)->wasFullscreen) run_after(0, [id] {
+    if (Window *w = find_window(id)) gtk_window_fullscreen(GTK_WINDOW(w->window));
+  });
+  return FALSE;
+}
+
+void page_fullscreen_ended(int native_id) {
+  if (!cover_ended(native_id)) return;
+  Window *w = window_of_page(native_id);
+  if (!w->wasFullscreen) gtk_window_unfullscreen(GTK_WINDOW(w->window)); // the page hears of it by the window's state
+}
+
 static gboolean on_web_process_terminated(WebKitWebView *wv, WebKitWebProcessTerminationReason, Control *s) {
+  answers_again(s); // whatever it was asked about is over
+  page_fullscreen_ended(s->id);
   quit_page_unloaded(s->id);
   page_unloaded(s->id);
   finish_dialog(s, false, nullptr);
@@ -771,6 +882,10 @@ void web_control_attach(int native_id, WebKitWebView *wv) {
   g_signal_connect(wv, "context-menu", G_CALLBACK(on_context_menu), s);
   g_signal_connect(wv, "script-dialog", G_CALLBACK(on_script_dialog), s);
   g_signal_connect(wv, "web-process-terminated", G_CALLBACK(on_web_process_terminated), s);
+  g_signal_connect(wv, "notify::is-web-process-responsive", G_CALLBACK(on_responsive), s);
+  g_signal_connect(wv, "button-press-event", G_CALLBACK(on_press), s);
+  g_signal_connect(wv, "enter-fullscreen", G_CALLBACK(on_enter_fullscreen), s);
+  g_signal_connect(wv, "leave-fullscreen", G_CALLBACK(on_leave_fullscreen), s);
   g_signal_connect(wv, "drag-motion", G_CALLBACK(on_drag_motion), s);
   g_signal_connect(wv, "drag-data-received", G_CALLBACK(on_drag_data), s);
   g_signal_connect(wv, "drag-leave", G_CALLBACK(on_drag_leave), s);
@@ -791,6 +906,7 @@ void web_control_detach(WebKitWebView *wv) {
   Control *s = control_of(wv);
   if (!s) return;
   finish_dialog(s, false, nullptr);
+  answers_again(s);
   fail_finds(s);
   if (s->leaveTimer) g_source_remove(s->leaveTimer), s->leaveTimer = 0;
   WebKitUserContentManager *ucm = webkit_web_view_get_user_content_manager(wv);

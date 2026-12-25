@@ -43,6 +43,15 @@ declare const __KITOP_PUSH__: { server?: string | null } | undefined;
 // Pages read and write the app's files (host.store, host.windowState) through this process.
 onDesktopReady(() => void import("../platform/app-files.ts").then(({ serveAppFiles }) => serveAppFiles()));
 
+// The windows created with `restore: true` come back at the next launch. Once: Vite runs this module again.
+onDesktopReady(() => {
+  type Globals = { __kitopRestoresWindows?: boolean };
+  if ((globalThis as Globals).__kitopRestoresWindows) return;
+  (globalThis as Globals).__kitopRestoresWindows = true;
+  const mainReady = Promise.race([new Promise<unknown>((resolve) => desktop.on("ready", resolve)), Bun.sleep(5000)]);
+  void import("./restore-windows.ts").then(({ restoreWindows }) => restoreWindows({ origin: desktop.origin, dir: desktop.paths.data, mainReady })).catch((err) => console.error("[shell] the windows of the last launch could not be opened again:", err));
+});
+
 const pushServer = typeof __KITOP_PUSH__ !== "undefined" ? __KITOP_PUSH__?.server : null;
 if (pushServer)
   onDesktopReady(() => {

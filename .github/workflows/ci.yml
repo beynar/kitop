@@ -139,6 +139,14 @@ jobs:
         run: |
           VITE_PANES_RETAIN=1 VITE_PANES_HISTORY=tab VITE_PANES_MAX=3 bunx --bun vite build
           bun test --timeout 60000 tests/history.test.ts
+      - name: The windows open again at the next launch, those of tabs too
+        if: ${{ !cancelled() }}
+        working-directory: examples/dashboard
+        run: |
+          rm -rf native/go native/rust native/zig native/python native/*.swift
+          bun install --frozen-lockfile
+          VITE_TABS_SPLIT=0 VITE_TABS_RETAIN=1 VITE_TABS_MAX=3 VITE_TABS_RESTORE=windows bunx --bun vite build
+          bun test --timeout 60000 tests/restore.test.ts
       - name: A closed bridge list
         working-directory: examples/kit-conformance
         run: |

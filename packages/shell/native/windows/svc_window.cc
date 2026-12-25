@@ -64,6 +64,7 @@ static json info_row(Window *w) {
               {"parentId", owner ? json(backend_public_window_id(owner->id)) : json(nullptr)},
               {"focusable", focusable(w)},
               {"label", w->label},
+              {"restore", w->restore},
               {"focused", GetForegroundWindow() == w->hwnd},
               {"visible", IsWindowVisible(w->hwnd) != FALSE},
               {"session", w->view.session.empty() ? json(nullptr) : json(w->view.session)},
@@ -114,6 +115,27 @@ void set_fullscreen(Window *w, bool on) {
   if (on && w->simpleFullscreen) set_simple_fullscreen(w, false);
   cover_monitor(w, on);
   w->fullscreen = on;
+  if (!on && w->pageFullscreen) leave_page_fullscreen(w->pageFullscreen); // its element goes with it
+}
+
+// WebView2 makes the element fill its web view: the window, and the web views over it, are the app's.
+void page_fullscreen(int native_id, bool on) {
+  int owner = view_owner(native_id);
+  Window *w = find_window(owner ? owner : native_id);
+  if (!w || (w->pageFullscreen == native_id) == on) return;
+  if (on && !w->pageFullscreen) w->wasFullscreen = w->fullscreen || w->simpleFullscreen;
+  w->pageFullscreen = on ? native_id : 0;
+  if (!w->wasFullscreen) set_fullscreen(w, on);
+  embedded_views_resized(w);
+}
+
+bool leave_page_fullscreen(int native_id) {
+  int owner = view_owner(native_id);
+  Window *w = find_window(owner ? owner : native_id);
+  View *v = find_view(native_id);
+  if (!w || !v || w->pageFullscreen != native_id) return false;
+  if (v->webview) v->webview->ExecuteScript(L"document.exitFullscreen().catch(()=>{})", nullptr);
+  return true;
 }
 
 // A window that can't take the keyboard comes up without it.
@@ -212,6 +234,7 @@ static void flag_op(const std::string &setter, const std::string &getter, const 
 void register_window() {
   // ── multi-window ──────────────────────────────────────────────────────
   reg("window", "create", [](CallPtr c) {
+    if (c->flag("restore", false) && c->str("label").empty()) return c->fail("invalid_args", "window.create: `restore` needs a `label`, the same at every launch");
     int id = create_app_window(c->args);
     if (id == -4) return c->fail("invalid_args", "window.create: label `" + c->str("label") + "` is already used");
     if (id == -5) return c->fail("invalid_args", "window.create: unknown session or invalid recovery policy");

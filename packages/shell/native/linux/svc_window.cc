@@ -149,7 +149,7 @@ void cursor_window_mapped(GtkWidget *window) {
 static json info_row(int id) {
   Window *w = find_window(id);
   Window *parent = parent_of(w);
-  return json{{"windowId", public_id(id)}, {"parentId", parent ? json(public_id(parent->id)) : json(nullptr)}, {"focusable", (bool)gtk_window_get_accept_focus(GTK_WINDOW(w->window))}, {"label", w->label}, {"focused", (bool)gtk_window_is_active(GTK_WINDOW(w->window))}, {"visible", (bool)gtk_widget_get_visible(w->window)}, {"bounds", bounds_json(w)}, {"session", session_of(w->webview)}};
+  return json{{"windowId", public_id(id)}, {"parentId", parent ? json(public_id(parent->id)) : json(nullptr)}, {"focusable", (bool)gtk_window_get_accept_focus(GTK_WINDOW(w->window))}, {"label", w->label}, {"restore", w->restore}, {"focused", (bool)gtk_window_is_active(GTK_WINDOW(w->window))}, {"visible", (bool)gtk_widget_get_visible(w->window)}, {"bounds", bounds_json(w)}, {"session", session_of(w->webview)}};
 }
 
 /// Decoration size (frame − client area); 0 before the window is mapped.
@@ -181,6 +181,7 @@ static void set_state_flag(CallPtr c, Window *w, bool on, int bit, std::function
 void register_window() {
   // ── multi-window ──────────────────────────────────────────────────────
   reg("window", "create", [](CallPtr c) {
+    if (c->flag("restore", false) && c->str("label").empty()) return c->fail("invalid_args", "window.create: `restore` needs a `label`, the same at every launch");
     int id = create_window_from_platform(c->args);
     if (id == -4) return c->fail("invalid_args", "window.create: label `" + c->str("label") + "` is already used");
     if (id == -5) return c->fail("invalid_args", "window.create: unknown session or invalid recovery policy");

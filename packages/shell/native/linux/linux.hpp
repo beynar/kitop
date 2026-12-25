@@ -47,6 +47,8 @@ struct Window {
   bool closing = false; // programmatic close: bypass veto
   GdkWindowState state = (GdkWindowState)0;
   bool focused = false;
+  bool restore = false;    // opened again at the next launch (window.create's `restore`)
+  bool focusOnShow = true; // window.create's `focus`
   int minW = 0, minH = 0, maxW = 0, maxH = 0;
   bool alwaysOnTop = false, alwaysOnBottom = false, onAllWorkspaces = false; // GTK has setters only
   bool ignoreMouse = false;
@@ -66,6 +68,8 @@ struct Window {
   bool simpleFullscreen = false;
   GdkRectangle simpleSaved{};    // frame origin and content size to go back to
   bool simpleDecorated = true, simpleResizable = true;
+  int pageFullscreen = 0;        // the page or view an element of which has the whole screen (native id)
+  bool wasFullscreen = false;    // … and the window already did
 };
 
 // ---- windows (shell_linux.cc) ---------------------------------------------
@@ -83,6 +87,7 @@ bool view_at_app(int native_id); // its page is the app's, not another site's
 int view_last_owner(int native_id); // the window it was in, even gone since
 int view_native(const std::string &ident); // 0 if there's none
 std::string view_ident(int native_id); // its id (svc_view.cc), empty if it isn't one
+void views_cover(Window *w); // what shows while an element is full screen, and after (svc_view.cc)
 void view_reveal(int native_id); // asks the window's page to show it (viewReveal)
 /// window.create: opts as shell_window_create plus `path` and `label`.
 /// Returns native id, -4 for a duplicate label, <0 on failure.
@@ -175,6 +180,8 @@ bool resolve_target(CallPtr c, Target *t); // false: the call has failed
 /// make_webview: its signal handlers and per-view settings. detach_webview: they end.
 void web_control_attach(int native_id, WebKitWebView *wv);
 void web_control_detach(WebKitWebView *wv);
+/// No element of this page is full screen any more: the window is as before.
+void page_fullscreen_ended(int native_id);
 /// The navigation policy holds this navigation (it answers `d` later): the decide-policy handler returns TRUE.
 bool web_navigation_held(WebKitWebView *wv, WebKitPolicyDecision *d, const std::string &url);
 json web_control_info(WebKitWebView *wv); // getInfo's fileDrop, contextMenu, backgroundThrottling, recovery

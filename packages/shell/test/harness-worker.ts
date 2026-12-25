@@ -11,7 +11,7 @@ export interface Harness {
   pageCall(service: string, op: string, args?: Record<string, unknown>): Promise<Reply>;
   /** Evaluate JS in the page and get its JSON result back. */
   page<T = unknown>(js: string): Promise<T>;
-  /** Platform events received so far, by name. */
+  /** Platform events received so far, by name, and the shell's own (`webcontent-terminated`…), by type. */
   events: Map<string, any[]>;
   /** Calls back with each platform event as it comes (feeds src/platform/bus.ts in a suite). */
   onEvent(cb: (name: string, data: any) => void): void;
@@ -42,7 +42,10 @@ self.onmessage = async (e: MessageEvent) => {
         (events.get(ev.name) ?? events.set(ev.name, []).get(ev.name)!).push(ev.data);
         for (const w of waiters.get(ev.name)?.splice(0) ?? []) w(ev.data);
         listener?.(ev.name, ev.data);
-      } else if (ev.type === "ready") readyResolve();
+      } else {
+        if (ev.type === "ready") readyResolve();
+        (events.get(ev.type) ?? events.set(ev.type, []).get(ev.type)!).push(ev); // the shell's own, to the server alone
+      }
     },
     { args: [FFIType.ptr], returns: FFIType.void, threadsafe: true },
   );

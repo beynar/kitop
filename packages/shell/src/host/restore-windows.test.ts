@@ -1,0 +1,171 @@
+import { afterEach, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { deliverPlatformEvent, initPlatformForTests } from "../platform/bus.ts";
+import { onScreen } from "../platform/windowState.ts";
+import { restoreWindows } from "./restore-windows.ts";
+
+const ORIGIN = "http://127.0.0.1:4000";
+const TITLE_BAR = 28;
+type Win = { label: string; restore: boolean; focused: boolean; visible: boolean; state: string; minimized: boolean; bounds: { x: number; y: number; width: number; height: number }; url: string };
+
+/** One run of the app: its windows, and the calls that made them. */
+function launch(dir: string) {
+  const wins: Win[] = [{ label: "main", restore: false, focused: true, visible: true, state: "normal", minimized: false, bounds: { x: 0, y: 0, width: 800, height: 600 }, url: `${ORIGIN}/` }];
+  const calls: { op: string; args: any }[] = [];
+  let quitToken = "";
+  // A window's public id: 0 for the first, whichever that is by now.
+  const at = (id: number): Win => wins[id === 0 ? 0 : wins.findIndex((w) => `id-${w.label}` === ids.get(id))]!;
+  const ids = new Map<number, string>();
+  let next = 2;
+  const idOf = (w: Win) => (wins[0] === w ? 0 : [...ids].find(([, name]) => name === `id-${w.label}`)![0]);
+  const ops: Record<string, (args: any) => unknown> = {
+    "app.subscribeQuit": (a) => void (quitToken = a.token),
+    "app.replyQuit": () => null,
+    "screen.getAllDisplays": () => [{ workArea: { x: 0, y: 25, width: 1440, height: 875 } }],
+    "window.list": () => wins.map((w) => ({ windowId: idOf(w), label: w.label, restore: w.restore, focused: w.focused, visible: w.visible, bounds: w.bounds })),
+    "window.create": (a) => {
+      if (a.fails || wins.some((w) => w.label === a.label)) throw new Error("invalid");
+      const w: Win = { label: a.label, restore: !!a.restore, focused: false, visible: true, state: "normal", minimized: false, bounds: { x: 100, y: 100, width: a.width ?? 1024, height: a.height ?? 720 }, url: a.url ?? ORIGIN + (a.path ?? "/") };
+      wins.push(w);
+      ids.set(next++, `id-${w.label}`);
+      if (w.restore) deliverPlatformEvent("windowToRestore", a);
+      return { windowId: next - 1, label: w.label };
+    },
+    "window.getBounds": (a) => ({ bounds: at(a.windowId).bounds, state: at(a.windowId).state }),
+    "window.getSize": (a) => ({ width: at(a.windowId).bounds.width, height: at(a.windowId).bounds.height - TITLE_BAR }),
+    "window.isMinimized": (a) => ({ minimized: at(a.windowId).minimized }),
+    "window.setPosition": (a) => void Object.assign(at(a.windowId).bounds, { x: a.x, y: a.y }),
+    "window.setSize": (a) => void Object.assign(at(a.windowId).bounds, { width: a.width, height: a.height + TITLE_BAR }),
+    "window.maximize": (a) => void (at(a.windowId).state = "maximized"),
+    "window.focus": (a) => wins.forEach((w) => (w.focused = w === at(a.windowId))),
+    "webview.getInfo": (a) => ({ url: at(a.windowId).url }),
+  };
+  initPlatformForTests({
+    platformCall(request: string) {
+      const { service, op, args } = JSON.parse(request);
+      calls.push({ op: `${service}.${op}`, args });
+      try {
+        return JSON.stringify({ ok: true, value: ops[`${service}.${op}`]?.(args) ?? null });
+      } catch (err) {
+        return JSON.stringify({ ok: false, error: { code: "invalid_args", message: String(err) } });
+      }
+    },
+  });
+  return {
+    wins,
+    named: (label: string) => wins.find((w) => w.label === label),
+    create: (args: any) => ops["window.create"]!(args),
+    created: () => calls.filter((c) => c.op === "window.create").map((c) => c.args),
+    focused: () => calls.filter((c) => c.op === "window.focus").map((c) => c.args.windowId),
+    close(label: string) {
+      wins.splice(wins.findIndex((w) => w.label === label), 1);
+      deliverPlatformEvent("closed", { windowId: 0 });
+    },
+    async quit(reason: string) {
+      deliverPlatformEvent("beforeQuit", { requestId: 1, reason, deadline: Date.now() + 1000, tokens: [quitToken] });
+      while (!calls.some((c) => c.op === "app.replyQuit")) await Bun.sleep(1);
+    },
+    start: () => restoreWindows({ origin: ORIGIN, dir, mainReady: Promise.resolve() }),
+  };
+}
+const folder = () => mkdtempSync(join(tmpdir(), "kitop-windows-"));
+const saved = (dir: string) => JSON.parse(readFileSync(join(dir, "restore-windows.json"), "utf8")).windows;
+let app: ReturnType<typeof launch>;
+// The listeners of a run outlive it here: once it has quit, they do nothing.
+afterEach(() => app.quit("api"));
+
+test("windows open at the quit come back where they were, on the page they were on", async () => {
+  const dir = folder();
+  app = launch(dir);
+  await app.start();
+  expect(existsSync(join(dir, "restore-windows.json"))).toBe(false); // nothing to write for an app that has none
+  app.create({ label: "note-1", path: "/notes/1", restore: true, title: "One", width: 500, height: 400, animate: { duration: 200 } });
+  app.create({ label: "note-2", path: "/notes/2", restore: true });
+  app.create({ label: "about", path: "/about" });
+  app.create({ label: "sheet", path: "/pick", restore: true, parentId: 2, modal: true });
+  Object.assign(app.named("note-1")!, { url: `${ORIGIN}/notes/7?edit#end`, bounds: { x: 300, y: 200, width: 640, height: 480 } });
+  Object.assign(app.named("note-2")!, { state: "maximized", bounds: { x: 0, y: 25, width: 1440, height: 875 } });
+  app.wins.forEach((w) => (w.focused = w.label === "note-1"));
+  await app.quit("menu");
+  expect(saved(dir).map((w: any) => w.options.label)).toEqual(["note-1", "note-2"]);
+
+  app = launch(dir);
+  await app.start();
+  const [first, second] = app.created();
+  // The last one with the keyboard comes last, above the others, and takes it.
+  expect(first).toMatchObject({ label: "note-2", path: "/notes/2", restore: true, focus: false });
+  expect(second).toMatchObject({ label: "note-1", path: "/notes/7?edit#end", title: "One", restore: true, animate: false });
+  expect(second.focus).toBeUndefined();
+  expect(app.wins.map((w) => w.label)).toEqual(["main", "note-2", "note-1"]);
+  expect(app.named("note-1")!.bounds).toEqual({ x: 300, y: 200, width: 640, height: 480 });
+  expect(app.named("note-2")!.state).toBe("maximized");
+  expect(app.focused()).toEqual([]);
+  expect(saved(dir).map((w: any) => w.options.label).sort()).toEqual(["note-1", "note-2"]);
+});
+
+test("a window the user closed doesn't, nor do its tabs", async () => {
+  const dir = folder();
+  app = launch(dir);
+  await app.start();
+  app.create({ label: "app-t1", path: "/a", restore: true });
+  app.create({ label: "app-t2", path: "/b", restore: true });
+  for (const name of ["tabs-app.json", "tabs-app.app-t1.json", "tabs-app.app-t1.json.bak", "tabs-app.app-t2.json"]) writeFileSync(join(dir, name), '{"start":"/b?tab"}');
+  app.close("app-t1");
+  await Bun.sleep(20);
+  expect(existsSync(join(dir, "tabs-app.app-t1.json")) || existsSync(join(dir, "tabs-app.app-t1.json.bak"))).toBe(false);
+  expect(saved(dir).map((w: any) => w.options.label)).toEqual(["app-t2"]);
+  // The main one goes first: the ids of the others change.
+  app.close("main");
+  await app.quit("signal");
+
+  app = launch(dir);
+  await app.start();
+  expect(app.created()).toMatchObject([{ label: "app-t2", path: "/b?tab" }]); // where its tabs were
+  expect(app.focused()).toEqual([0]); // the main window stays above it
+  expect(existsSync(join(dir, "tabs-app.json"))).toBe(true);
+
+  // Closed one after the other, the last one ends the app: there is nothing to come back to.
+  app.close("main");
+  await app.quit("lastWindowClosed");
+  expect(saved(dir)).toEqual([]);
+  expect(existsSync(join(dir, "tabs-app.app-t2.json"))).toBe(false);
+  app = launch(dir);
+  await app.start();
+  expect(app.created()).toEqual([]);
+});
+
+test("a window already there is left alone, one that can't be opened doesn't hold up the others", async () => {
+  const dir = folder();
+  const w = (label: string, options = {}) => ({ options: { label, path: "/", restore: true, ...options }, bounds: { x: 5000, y: 5000, width: 300, height: 200 }, size: { width: 300, height: 200 - TITLE_BAR } });
+  writeFileSync(join(dir, "restore-windows.json"), JSON.stringify({ windows: [w("mine"), w("broken", { fails: true }), { bad: true }, w("last")] }));
+  app = launch(dir);
+  app.create({ label: "mine", path: "/mine" });
+  const error = console.error;
+  const errors: unknown[] = [];
+  console.error = (...args) => void errors.push(args[0]);
+  await app.start();
+  expect(errors).toEqual(["[shell] the window broken could not be opened again:"]);
+  expect(app.wins.map((x) => x.label)).toEqual(["main", "mine", "last"]);
+  expect(app.named("mine")!.bounds.x).toBe(100);
+  expect(app.named("last")!.bounds).toEqual({ x: 1140, y: 700, width: 300, height: 200 }); // its monitor is gone
+
+  await app.quit("api");
+  writeFileSync(join(dir, "restore-windows.json"), "{ cut off");
+  app = launch(dir);
+  await app.start();
+  console.error = error;
+  expect(app.wins.length).toBe(1);
+});
+
+test("onScreen: as it was, or on the nearest screen", () => {
+  const areas = [{ x: 0, y: 25, width: 1440, height: 875 }, { x: 1440, y: 0, width: 1920, height: 1080 }];
+  const b = { x: 1500, y: 100, width: 800, height: 600 };
+  expect(onScreen(b, areas)).toEqual(b);
+  expect(onScreen({ ...b, x: -700 }, areas)).toEqual({ ...b, x: -700 }); // 100 px of it: enough to take hold of
+  expect(onScreen(b, areas.slice(0, 1))).toEqual({ x: 640, y: 100, width: 800, height: 600 });
+  expect(onScreen({ ...b, x: 100, y: -500 }, areas)).toEqual({ ...b, x: 100, y: 25 }); // its title bar out of reach
+  expect(onScreen({ x: 4000, y: 0, width: 3000, height: 2000 }, areas)).toEqual({ x: 1440, y: 0, width: 1920, height: 1080 });
+  expect(onScreen(b, [])).toEqual(b);
+});

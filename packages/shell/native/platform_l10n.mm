@@ -99,10 +99,27 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *tables(
       @"ko" : @[ @"탭", @"새로운 탭", @"탭 닫기", @"닫은 탭 다시 열기", @"다음 탭 보기", @"이전 탭 보기", @"탭 선택", @"탭을 새로운 윈도우로 이동", @"모두 닫기" ],
       @"ru" : @[ @"Вкладка", @"Новая вкладка", @"Закрыть вкладку", @"Открыть закрытую вкладку", @"Показать следующую вкладку", @"Показать предыдущую вкладку", @"Выбрать вкладку", @"Переместить вкладку в новое окно", @"Закрыть все" ],
     };
-    NSArray *allKeys = [keys arrayByAddingObjectsFromArray:tabKeys];
+    // Edit > Spelling and Grammar, worded as AppKit's, and the question about a page that doesn't answer.
+    NSArray *pageKeys = @[
+      @"Spelling and Grammar", @"Show Spelling and Grammar", @"Check Document Now", @"Check Spelling While Typing", @"This page isn’t responding",
+      @"You can wait for it, or reload it and lose what isn’t saved in it.", @"Wait"
+    ];
+    NSDictionary<NSString *, NSArray<NSString *> *> *pageRows = @{
+      @"fr" : @[ @"Orthographe et grammaire", @"Afficher l’orthographe et la grammaire", @"Vérifier le document maintenant", @"Vérifier l’orthographe lors de la saisie", @"Cette page ne répond pas", @"Vous pouvez attendre, ou la recharger et perdre ce qui n’y est pas enregistré.", @"Attendre" ],
+      @"de" : @[ @"Rechtschreibung und Grammatik", @"Rechtschreibung und Grammatik einblenden", @"Dokument jetzt prüfen", @"Während der Texteingabe prüfen", @"Diese Seite reagiert nicht", @"Du kannst warten oder sie neu laden. Nicht Gesichertes geht dabei verloren.", @"Warten" ],
+      @"es" : @[ @"Ortografía y gramática", @"Mostrar ortografía y gramática", @"Comprobar documento ahora", @"Comprobar ortografía al escribir", @"Esta página no responde", @"Puedes esperar o volver a cargarla y perder lo que no esté guardado.", @"Esperar" ],
+      @"it" : @[ @"Ortografia e grammatica", @"Mostra ortografia e grammatica", @"Controlla documento adesso", @"Controlla ortografia durante la scrittura", @"Questa pagina non risponde", @"Puoi attendere oppure ricaricarla e perdere ciò che non è salvato.", @"Attendi" ],
+      @"pt" : @[ @"Ortografia e Gramática", @"Mostrar Ortografia e Gramática", @"Verificar Documento Agora", @"Verificar Ortografia ao Digitar", @"Esta página não está respondendo", @"Você pode esperar ou recarregá-la e perder o que não foi salvo.", @"Esperar" ],
+      @"nl" : @[ @"Spelling en grammatica", @"Toon spelling en grammatica", @"Controleer document nu", @"Controleer spelling tijdens typen", @"Deze pagina reageert niet", @"Je kunt wachten, of de pagina opnieuw laden en verliezen wat niet is bewaard.", @"Wacht" ],
+      @"ja" : @[ @"スペルと文法", @"スペルと文法を表示", @"今すぐ書類をチェック", @"入力中にスペルチェック", @"このページは応答していません", @"応答を待つか、再読み込みすることができます。再読み込みすると、保存されていない内容は失われます。", @"待つ" ],
+      @"zh-Hans" : @[ @"拼写和语法", @"显示拼写和语法", @"立即检查文稿", @"键入时检查拼写", @"此页面没有响应", @"你可以等待，也可以重新载入，但未存储的内容将会丢失。", @"等待" ],
+      @"ko" : @[ @"맞춤법 및 문법", @"맞춤법 및 문법 보기", @"지금 문서 검사", @"입력하는 동안 맞춤법 검사", @"이 페이지가 응답하지 않습니다", @"기다리거나 다시 불러올 수 있습니다. 다시 불러오면 저장되지 않은 내용을 잃게 됩니다.", @"기다리기" ],
+      @"ru" : @[ @"Правописание и грамматика", @"Показать правописание и грамматику", @"Проверить документ сейчас", @"Проверять правописание при вводе", @"Эта страница не отвечает", @"Можно подождать или перезагрузить ее. При перезагрузке несохраненные данные будут потеряны.", @"Ждать" ],
+    };
+    NSArray *allKeys = [[keys arrayByAddingObjectsFromArray:tabKeys] arrayByAddingObjectsFromArray:pageKeys];
     NSMutableDictionary *out = [NSMutableDictionary new];
     for (NSString *lang in rows) {
-      NSArray *row = [rows[lang] arrayByAddingObjectsFromArray:tabRows[lang] ?: @[]];
+      NSArray *row = [[rows[lang] arrayByAddingObjectsFromArray:tabRows[lang] ?: @[]] arrayByAddingObjectsFromArray:pageRows[lang] ?: @[]];
       if (row.count == allKeys.count) out[lang] = [NSDictionary dictionaryWithObjects:row forKeys:allKeys];
       else NSLog(@"[shell] l10n: the %@ table has %lu labels, expected %lu", lang, (unsigned long)row.count, (unsigned long)allKeys.count);
     }

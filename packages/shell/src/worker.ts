@@ -11,7 +11,7 @@ import { connectTestChannel } from "./test-channel.ts";
 import { listenOnAppPort } from "./app-port.ts";
 import { redirectConsole } from "./logging.ts";
 import type { McpEndpoint, McpIdentity } from "./mcp/files.ts";
-import { startPath } from "./start-path.ts";
+import { mainStartPath } from "./start-path.ts";
 import "./platform/protocol.ts";
 import { callPlatform, initPlatform, deliverPlatformEvent } from "./platform/bus.ts";
 import { appLifecycle } from "./platform/app-lifecycle.ts";
@@ -150,7 +150,7 @@ async function init(msg: InitMessage, handler: KitHandler, routes: Record<string
   }
 
   if (debug) console.log(`[shell] serving ${origin}`);
-  native.shell_window_navigate(msg.windowId, cstr(gate.authUrl(await startPath(msg.identifier))));
+  native.shell_window_navigate(msg.windowId, cstr(gate.authUrl(await mainStartPath(msg.identifier))));
 }
 
 // ---------------------------------------------------------------------------

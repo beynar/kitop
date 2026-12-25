@@ -22,6 +22,10 @@ const pageMayUse = (op: Request['op'], name: unknown) =>
 	(name === 'kitop-store.json' || name === 'window-state.json' || /^tabs-[A-Za-z0-9._-]+\.json$/.test(name) ||
 		(op === 'read' && name === 'kitop-store.json.bak') || (op === 'write' && name === 'kitop-store.json.corrupt'));
 
+/** The file <WindowTabs> saves its tabs in: the main window's, or that of a window opened again at the next
+ *  launch — by its label's end, which is what tells it from another's. */
+export const tabsFile = (label?: string) => `tabs-app${label === undefined ? '' : `.${label.replace(/[^A-Za-z0-9_-]/g, '_').slice(-80)}`}.json`;
+
 // Remembered: on Linux and Windows the last write comes after the native run loop has stopped, when
 // nothing answers a platform call any more.
 const dirPaths = new Map<AppDir, string>();
@@ -44,34 +48,39 @@ function syncDir(fs: typeof import('node:fs'), path: string) {
 	}
 }
 
+/** Server code. All or nothing, and on the disk once this returns: a crash, a power cut or a full disk
+ *  leaves the previous file whole. */
+export function replaceFile(path: string, text: string): void {
+	// Through the process: this module is in pages too, which never come here.
+	const fs = process.getBuiltinModule('node:fs');
+	const temp = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+	try {
+		const fd = fs.openSync(temp, 'w');
+		try {
+			// A full disk can take part of it and say so only in the count.
+			const bytes = new TextEncoder().encode(text);
+			for (let at = 0; at < bytes.length; ) at += fs.writeSync(fd, bytes, at);
+			fs.fsyncSync(fd);
+		} finally {
+			fs.closeSync(fd);
+		}
+		// What was there stays as .bak: a file that went bad some other way can still be recovered.
+		if (fs.existsSync(path)) {
+			fs.rmSync(`${path}.bak`, { force: true });
+			fs.linkSync(path, `${path}.bak`);
+		}
+		fs.renameSync(temp, path);
+		syncDir(fs, path);
+	} catch (err) {
+		fs.rmSync(temp, { force: true });
+		throw err;
+	}
+}
+
 async function local(op: 'read' | 'write', dir: AppDir, name: string, text?: string): Promise<string | null> {
 	const path = await filePath(dir, name);
 	if (op === 'write') {
-		// All or nothing, and on the disk once this returns: a crash, a power cut or a full disk leaves
-		// the previous file whole. Through the process: this module is in pages too, which never come here.
-		const fs = process.getBuiltinModule('node:fs');
-		const temp = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-		try {
-			const fd = fs.openSync(temp, 'w');
-			try {
-				// A full disk can take part of it and say so only in the count.
-				const bytes = new TextEncoder().encode(text ?? '');
-				for (let at = 0; at < bytes.length; ) at += fs.writeSync(fd, bytes, at);
-				fs.fsyncSync(fd);
-			} finally {
-				fs.closeSync(fd);
-			}
-			// What was there stays as .bak: a file that went bad some other way can still be recovered.
-			if (fs.existsSync(path)) {
-				fs.rmSync(`${path}.bak`, { force: true });
-				fs.linkSync(path, `${path}.bak`);
-			}
-			fs.renameSync(temp, path);
-			syncDir(fs, path);
-		} catch (err) {
-			await Bun.file(temp).delete().catch(() => {});
-			throw err;
-		}
+		replaceFile(path, text ?? '');
 		return null;
 	}
 	const file = Bun.file(path);

@@ -62,6 +62,10 @@ static gboolean on_child_position(GtkOverlay *overlay, GtkWidget *child, GdkRect
     gtk_widget_get_allocation(GTK_WIDGET(overlay), &parent);
     if (v->autoresize == "width" || v->autoresize == "both") v->w = std::max(1, parent.width - v->x - v->right);
     if (v->autoresize == "height" || v->autoresize == "both") v->h = std::max(1, parent.height - v->y - v->bottom);
+    // An element has the whole screen: its view covers the window, and the others are out of it. Not
+    // hidden: that's the app's, which may change it meanwhile.
+    if (Window *w = find_window(v->window); w && w->pageFullscreen)
+      return *out = w->pageFullscreen == v->nativeId ? GdkRectangle{0, 0, parent.width, parent.height} : GdkRectangle{parent.width, 0, std::max(1, v->w), std::max(1, v->h)}, TRUE;
     *out = GdkRectangle{v->x, v->y, std::max(1, v->w), std::max(1, v->h)};
     return TRUE;
   }
@@ -72,6 +76,11 @@ static void place(View *v) {
   GtkWidget *wid = GTK_WIDGET(v->wv);
   gtk_widget_set_size_request(wid, 1, 1);
   gtk_widget_queue_resize(wid);
+}
+
+void views_cover(Window *w) {
+  for (auto &[ident, v] : g_views)
+    if (v->window == w->id) place(v);
 }
 
 static void on_overlay_size(GtkWidget *, GdkRectangle *alloc, gpointer data) {
@@ -203,6 +212,7 @@ void view_reveal(int native_id) {
 
 static void destroy_view(View *v) {
   if (Window *w = find_window(v->window); w && v->sizeHandler) g_signal_handler_disconnect(w->overlay, v->sizeHandler);
+  page_fullscreen_ended(v->nativeId);
   detach_webview(v->nativeId);
   if (v->wv) {
     for (gpointer from : {(gpointer)v->wv, (gpointer)webkit_web_view_get_back_forward_list(v->wv)})
@@ -324,6 +334,7 @@ void register_view() {
     c->ok();
   });
   op("hide", [](CallPtr c, View *v) {
+    page_fullscreen_ended(v->nativeId);
     gtk_widget_hide(GTK_WIDGET(v->wv));
     c->ok();
   });

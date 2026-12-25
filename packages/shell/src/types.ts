@@ -41,6 +41,8 @@ export interface WindowOptions {
   backgroundThrottling?: boolean;
   /** macOS: the page renders at the display's rate (120 Hz on ProMotion) instead of near 60 fps. Default false. */
   displayFrameRate?: boolean;
+  /** The page zooms with a pinch on the trackpad (or a touch screen). Default: false on macOS, true on Windows. */
+  pinchZoom?: boolean;
   /** Come in animated when it shows (macOS): `true` or a WindowAnimation (duration, easing, offset, scale, opacity). */
   animate?: boolean | WindowAnimation;
   /** Wait for DOMContentLoaded before revealing the window. A launch splash can cover it earlier. Default true. */
@@ -101,7 +103,7 @@ export type ShellEvent =
   | { type: "ready" | "focus" | "blur" | "closed"; window: number }
   /** The window's web process died. `gaveUp`: it died too often to reload it again. */
   | { type: "webcontent-terminated"; window: number; gaveUp?: boolean }
-  /** Windows: the page has stopped responding (it may recover; the user chooses). */
+  /** The page has stopped answering (it may recover). The user is asked, unless `recovery` is "manual". */
   | { type: "webcontent-unresponsive"; window: number }
   | { type: "external-navigation"; window: number; url: string }
   | { type: "signal"; signal: "SIGINT" | "SIGTERM" | "SIGHUP" }

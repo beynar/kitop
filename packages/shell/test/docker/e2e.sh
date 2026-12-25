@@ -58,8 +58,9 @@ A11Y_APP=dashboard A11Y_SPLIT=0 bun test --timeout 60000 /work/packages/shell/te
 A11Y_APP=dashboard A11Y_SPLIT=1 bun test --timeout 60000 /work/packages/shell/test/docker/a11y.test.ts
 A11Y_APP=dashboard A11Y_SPLIT=0 A11Y_RETAIN=1 bun test --timeout 60000 /work/packages/shell/test/docker/a11y.test.ts
 XDG_DATA_HOME="$(mktemp -d)" RETAIN_DEV=1 bun test --timeout 60000 tests/retain.test.ts
-VITE_TABS_SPLIT=0 VITE_TABS_RETAIN=1 VITE_TABS_MAX=3 bunx --bun vite build 2>&1 | grep -E " error|✓ /" | tail -1
+VITE_TABS_SPLIT=0 VITE_TABS_RETAIN=1 VITE_TABS_MAX=3 VITE_TABS_RESTORE=windows bunx --bun vite build 2>&1 | grep -E " error|✓ /" | tail -1
 XDG_DATA_HOME="$(mktemp -d)" bun test --timeout 60000 tests/retain.test.ts
+XDG_DATA_HOME="$(mktemp -d)" bun test --timeout 60000 tests/restore.test.ts
 
 # A closed bridge list, then the build to distribute: --release, no list.
 prepare kit-conformance

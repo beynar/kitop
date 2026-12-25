@@ -50,8 +50,9 @@
 		minPaneSize?: number;
 		/** Accessible name of the line between two panes. Default 'Resize panes'. */
 		resizeLabel?: string;
-		/** Restore the tabs at the next launch. Default true. */
-		restore?: boolean;
+		/** Restore the tabs at the next launch: the main window's (true, the default), or with 'windows' also
+		 *  the windows tabs were moved to, open again where they were. */
+		restore?: boolean | 'windows';
 		/** Drag a tab out of the window (its own window, another window's bar). Default true. */
 		detachable?: boolean | ((tab: Tab) => boolean);
 		/** How the window a tab is dragged into comes in (macOS). Default true. */

@@ -11,7 +11,7 @@
 import { getContext, setContext, tick, untrack } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
 import { callPlatform, onPlatform, platformReady, reducesMotion, STATE_CHANNEL, watchPlatformOp } from '../platform/bus';
-import { readAppFile, writeAppFile } from '../platform/app-files';
+import { readAppFile, tabsFile, writeAppFile } from '../platform/app-files';
 import type { WindowAnimation } from '../platform/index';
 import { whenStopped } from './panes-drag.ts';
 import { contentBox, deliverState, dropView, forgetMissed, navigateView, prepareView, navigationTaken, retargetView, viewComing, viewHistories, whenSettled, type GotoOptions } from './isolated.ts';
@@ -52,8 +52,9 @@ export interface TabRender {
 export type TabInit<T extends TabLike = TabLike> = Omit<T, 'id'> & { id?: string };
 
 export interface TabsOptions<T extends TabLike = TabLike> {
-	/** Save the tabs and restore them at the next launch (the main window's). Default: true. */
-	restore?: boolean;
+	/** Save the tabs and restore them at the next launch: the main window's (`true`, the default), or those
+	 *  of the windows tabs were moved to as well, which open again (`'windows'`). */
+	restore?: boolean | 'windows';
 	/** Routes that keep running when their tab isn't shown (SvelteKit route ids: '/chat',
 	 *  '/terminal/[id]'): their tabs live in their own web view. */
 	keepAlive?: string[];
@@ -262,7 +263,7 @@ const entryKey = (e: { stateJson?: string; shallow?: boolean }) => `${e.stateJso
 const revealers = new Set<(view: string) => boolean>();
 
 type Rect = { x: number; y: number; width: number; height: number };
-type WindowInfo = { windowId: number; label: string; focused: boolean; visible?: boolean; bounds: Rect };
+type WindowInfo = { windowId: number; label: string; restore?: boolean; focused: boolean; visible?: boolean; bounds: Rect };
 type Message<T> = { channel?: string; data?: T };
 
 export class TabGroup<T extends TabLike = TabLike> {
@@ -1178,6 +1179,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 			await callPlatform('window', 'create', {
 				label,
 				path: tab.path,
+				...(this.options.restore === 'windows' && { restore: true }),
 				...(session && { session }),
 				width: innerWidth,
 				height: innerHeight,
@@ -1263,6 +1265,9 @@ export class TabGroup<T extends TabLike = TabLike> {
 		const o = this.options;
 		const persist = o.restore ?? true;
 		let restored = false;
+		// Where this window's tabs are saved: null for a window that isn't opened again.
+		let file: string | null = null;
+		let ready = $state(false);
 		// What a notification's click waits for, to go to its tab.
 		let tabsBack: (() => void) | undefined;
 		if (this.panes && persist) {
@@ -1284,7 +1289,9 @@ export class TabGroup<T extends TabLike = TabLike> {
 					this.window = info?.label ?? 'main';
 					this.#windowId = info?.windowId;
 					this.#focused = info?.focused ?? null;
-					return this.window === 'main' ? (persist ? this.#restore() : undefined) : this.#adoptHandoff();
+					const main = this.window === 'main';
+					if (main ? persist : persist === 'windows' && info?.restore) file = tabsFile(main ? undefined : this.window);
+					if (main || !this.#adoptHandoff()) return file ? this.#restore(file) : undefined;
 				},
 				(e) => console.warn('[tabs] window.getInfo failed: the tabs are not saved', e),
 			)
@@ -1292,6 +1299,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 			.finally(() => {
 				if (!connected) return;
 				restored = true;
+				if (this.window !== 'main') ready = true; // its first tabs were never saved
 				if (this.#revealOnce && this.get(this.#revealOnce)) this.activate(this.#revealOnce);
 				this.#revealOnce = null;
 				tabsBack?.();
@@ -1309,9 +1317,10 @@ export class TabGroup<T extends TabLike = TabLike> {
 					const active = this.active;
 					const page = active && !this.isIsolated(active) ? active : this.get(this.#lastPage ?? '');
 					const state = JSON.stringify({ items: this.items, activeId: this.activeId, start: (this.panes ? active : page)?.path ?? '/', panes: this.panes?.toJSON() });
-					if (!restored || !persist || this.window !== 'main') return;
+					void ready;
+					if (!restored || !file) return;
 					clearTimeout(timer);
-					save = () => void writeAppFile('userData', `tabs-${this.id}.json`, state).catch(() => {});
+					save = () => void writeAppFile('userData', file!, state).catch(() => {});
 					timer = setTimeout(() => (save?.(), (save = undefined)), 300);
 				});
 				// The window title follows the active tab.
@@ -1552,8 +1561,8 @@ export class TabGroup<T extends TabLike = TabLike> {
 		if (tab && !this.isIsolated(tab) && tab.path === here() && title && tab.title !== title) this.update(tab.id, { title } as Partial<Omit<T, 'id'>>);
 	}
 
-	async #restore(): Promise<void> {
-		const text = await readAppFile('userData', `tabs-${this.id}.json`);
+	async #restore(file: string): Promise<void> {
+		const text = await readAppFile('userData', file);
 		const saved = text ? (JSON.parse(text) as { items: T[]; activeId: string | null; panes?: unknown }) : null;
 		if (!saved?.items?.length) return;
 		const opened = this.active;
@@ -1584,17 +1593,18 @@ export class TabGroup<T extends TabLike = TabLike> {
 		if (page) this.#show(page);
 	}
 
-	/** The tab this window was opened for, with its title, data and state. */
-	#adoptHandoff(): void {
+	/** The tab this window was opened for, with its title, data and state. false: it wasn't for one. */
+	#adoptHandoff(): boolean {
 		const key = handoffKey(this.id, this.window!);
 		const text = localStorage.getItem(key);
-		if (!text) return;
+		if (!text) return false;
 		localStorage.removeItem(key);
 		const tab = JSON.parse(text) as T;
 		if (this.activeId) this.retained?.rename(this.activeId, tab.id);
 		this.items = [{ ...tab, path: here() }];
 		this.activeId = tab.id;
 		this.#show(this.get(tab.id)!);
+		return true;
 	}
 
 	/** The window's tab bar: a Tab menu, shortcuts, links opened in new tabs. */

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <set>
 
 namespace sd::win {
 
@@ -66,6 +67,83 @@ static ICoreWebView2Settings *settings_of(View *v) {
   ICoreWebView2Settings *s = nullptr;
   if (v->webview) v->webview->get_Settings(&s);
   return s;
+}
+
+// ---------------------------------------------------------------------------
+// The menu of a right-click. In `none`, what editing needs stays (setContextMenu's `editMenu`): cut, copy,
+// paste and the spelling suggestions, which have no other place. Older runtimes only know all or nothing.
+
+static bool filters_menus(View *v) {
+  ICoreWebView2_11 *wv = query<ICoreWebView2_11>(v->webview, IID_ICoreWebView2_11);
+  if (wv) wv->Release();
+  return wv != nullptr;
+}
+
+static void allow_context_menu(View *v) {
+  bool on = v->contextMenu || filters_menus(v);
+  if (ICoreWebView2Settings *s = settings_of(v)) {
+    s->put_AreDefaultContextMenusEnabled(on ? TRUE : FALSE);
+    s->Release();
+  }
+}
+
+static bool is_edit_item(const std::string &name) {
+  static const std::set<std::string> kEdit = {"cut", "copy", "paste", "pasteAndMatchStyle", "pasteAsPlainText", "spellCheck", "addToDictionary"};
+  return kEdit.count(name) > 0;
+}
+
+static HRESULT on_context_menu(int id, ICoreWebView2ContextMenuRequestedEventArgs *args) {
+  View *v = find_view(id);
+  ICoreWebView2ContextMenuItemCollection *items = nullptr;
+  if (!v || v->contextMenu || FAILED(args->get_MenuItems(&items)) || !items) return S_OK;
+  BOOL inspectable = FALSE;
+  if (ICoreWebView2Settings *s = settings_of(v)) s->get_AreDevToolsEnabled(&inspectable), s->Release();
+  UINT32 count = 0;
+  items->get_Count(&count);
+  std::vector<bool> keep(count, false);
+  json before = json::array(), after = json::array();
+  int separator = -1;
+  bool any = false;
+  for (UINT32 i = 0; i < count; i++) {
+    ICoreWebView2ContextMenuItem *item = nullptr;
+    if (FAILED(items->GetValueAtIndex(i, &item)) || !item) continue;
+    COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND kind = COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND;
+    item->get_Kind(&kind);
+    LPWSTR text = nullptr;
+    item->get_Name(&text);
+    std::string name = text ? utf8(text) : "";
+    CoTaskMemFree(text);
+    item->Release();
+    if (kind == COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR) {
+      before.push_back("-");
+      separator = (int)i;
+      continue;
+    }
+    before.push_back(name);
+    if (!(v->editMenu && is_edit_item(name)) && !(inspectable && name == "inspectElement")) continue;
+    if (any && separator >= 0) keep[separator] = true, after.push_back("-"); // between two that stay
+    separator = -1;
+    keep[i] = any = true;
+    after.push_back(name);
+  }
+  for (UINT32 i = count; i-- > 0;)
+    if (!keep[i]) items->RemoveValueAtIndex(i);
+  items->Release();
+  if (!any) args->put_Handled(TRUE); // an empty menu isn't shown at all
+  if (test_channel()) v->lastMenu = json{{"before", before}, {"after", after}};
+  return S_OK;
+}
+
+void context_menu_attach(View *v) {
+  allow_context_menu(v);
+  auto *wv = query<ICoreWebView2_11>(v->webview, IID_ICoreWebView2_11);
+  if (!wv) return;
+  auto *handler = new Cb<ICoreWebView2ContextMenuRequestedEventHandler, ICoreWebView2 *, ICoreWebView2ContextMenuRequestedEventArgs *>(
+      IID_ICoreWebView2ContextMenuRequestedEventHandler, [id = v->id](ICoreWebView2 *, ICoreWebView2ContextMenuRequestedEventArgs *args) -> HRESULT { return on_context_menu(id, args); });
+  EventRegistrationToken token{};
+  wv->add_ContextMenuRequested(handler, &token);
+  handler->Release();
+  wv->Release();
 }
 
 static std::string default_user_agent(View *v) {
@@ -419,15 +497,28 @@ void register_webview() {
     }
     for (View *v : targets) {
       v->contextMenu = mode == "default";
-      if (ICoreWebView2Settings *s = settings_of(v)) {
-        s->put_AreDefaultContextMenusEnabled(v->contextMenu ? TRUE : FALSE);
-        s->Release();
-      }
+      if (c->args.contains("editMenu") && c->args["editMenu"].is_boolean()) v->editMenu = c->flag("editMenu", true);
+      allow_context_menu(v);
     }
     c->ok(json{{"mode", mode}});
   });
   vreg("getContextMenu", [](CallPtr c, View *v) {
-    c->ok(json{{"mode", v->contextMenu ? "default" : "none"}, {"editMenu", true}, {"debug", v->debug}, {"items", json::array()}});
+    c->ok(json{{"mode", v->contextMenu ? "default" : "none"}, {"editMenu", v->editMenu}, {"debug", v->debug}, {"items", json::array()}});
+  });
+  vreg("_contextMenuForTesting", [](CallPtr c, View *v) {
+    if (!test_channel()) return c->fail("denied", "Only available to the test channel");
+    c->ok(std::exchange(v->lastMenu, json(nullptr)));
+  });
+  vreg("setPinchZoom", [](CallPtr c, View *v) {
+    if (!c->has("enabled") || !c->args["enabled"].is_boolean()) return c->fail("invalid_args", "webview.setPinchZoom: `enabled` must be a boolean");
+    v->pinchZoom = c->flag("enabled", true) ? 1 : 0;
+    ICoreWebView2Settings *s = settings_of(v);
+    auto *s5 = query<ICoreWebView2Settings5>(s, IID_ICoreWebView2Settings5);
+    if (s) s->Release();
+    if (!s5) return c->fail("unavailable", "webview.setPinchZoom: needs a newer WebView2 Runtime");
+    s5->put_IsPinchZoomEnabled(v->pinchZoom ? TRUE : FALSE);
+    s5->Release();
+    c->ok();
   });
   reg("webview", "getPrinters", [](CallPtr c) { c->ok(printer_names()); });
   vreg("printToPDF", [](CallPtr c, View *v) {

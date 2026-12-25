@@ -362,6 +362,9 @@ export type WindowCreateOptions = {
 	recovery?: WebviewRecovery;
 	/** Unique per app — a duplicate label rejects `invalid_args`. */
 	label?: string;
+	/** Opened again at the next launch, if it's still open when the app quits: where it was, on the page it
+	 *  was on. Needs a `label`, and no `parentId`. Default false. */
+	restore?: boolean;
 	/** The app route to open (default '/'), signed in like the main window. */
 	path?: string;
 	/** Open this URL instead of an app route (another origin gets no native bridge). */
@@ -418,6 +421,9 @@ export type WindowCreateOptions = {
 	/** macOS: the page renders at the display's rate (120 Hz on ProMotion) instead of near 60 fps, for
 	 *  smoother animation at some energy cost. Default false. Linux and Windows ignore it. */
 	displayFrameRate?: boolean;
+	/** The page zooms with a pinch on the trackpad (or a touch screen). Default: false on macOS, true on
+	 *  Windows. Linux ignores it. */
+	pinchZoom?: boolean;
 	/** Native tab group name — same id groups windows as tabs (macOS). */
 	tabbingIdentifier?: string;
 };
@@ -433,6 +439,8 @@ export interface WindowInfo {
 	/** Whether AppKit has presented this modal child as a sheet. */
 	sheetAttached?: boolean;
 	label: string;
+	/** Whether the next launch opens it again (`create`'s `restore`). */
+	restore?: boolean;
 	focused: boolean;
 	/** On screen (not hidden or minimized away). */
 	visible: boolean;
@@ -1118,6 +1126,8 @@ export type MenuItemRole =
 	| 'reload' | 'toggleDevTools' | 'resetZoom' | 'zoomIn' | 'zoomOut'
 	| 'toggleFullscreen' | 'front' | 'zoom' | 'window' | 'help'
 	| 'appMenu' | 'fileMenu' | 'editMenu' | 'viewMenu' | 'windowMenu'
+	/** macOS (left out elsewhere): the Spelling and Grammar submenu, or its items. It's at the end of `editMenu`. */
+	| 'spellingMenu' | 'showSpelling' | 'checkSpelling' | 'toggleSpellChecking'
 	| (string & {});
 
 /**
@@ -1911,6 +1921,9 @@ export const webview = {
 	setZoom: (zoom: number, target: WebviewTarget = {}) =>
 		callPlatform<{ zoom: number }>('webview', 'setZoom', { ...target, zoom }),
 	getZoom: (target: WebviewTarget = {}) => callPlatform<{ zoom: number }>('webview', 'getZoom', target),
+	/** The user can zoom into the page with a pinch, or not. macOS and Windows. */
+	setPinchZoom: (enabled: boolean, target: WebviewTarget = {}) =>
+		callPlatform<null>('webview', 'setPinchZoom', { ...target, enabled }),
 	find: (options: FindOptions) => callPlatform<{ matchFound: boolean }>('webview', 'find', options),
 	clearFind: (target: WebviewTarget = {}) => callPlatform<null>('webview', 'clearFind', target),
 	setContextMenu: (options: ContextMenuOptions) =>
@@ -2009,6 +2022,8 @@ export const view = {
 		backgroundThrottling?: boolean;
 		/** macOS: render at the display's rate (120 Hz on ProMotion) instead of near 60 fps. */
 		displayFrameRate?: boolean;
+		/** As the window's option. */
+		pinchZoom?: boolean;
 		debug?: boolean;
 	}) => callPlatform<{ id: string; windowId: number }>('view', 'create', options),
 	setBounds: (id: string, bounds: ViewBounds) => callPlatform<null>('view', 'setBounds', { id, ...bounds }),

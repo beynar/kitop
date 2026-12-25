@@ -61,6 +61,17 @@ static void place(Embedded *e) {
   Window *w = find_window(e->window);
   if (!w || !e->child) return;
   double s = scale_of(w->hwnd);
+  if (w->pageFullscreen) {
+    // An element has the whole screen: its view covers the window, and the others are out of it. Not
+    // hidden: that's the app's, which may change it meanwhile.
+    RECT r{};
+    GetClientRect(w->hwnd, &r);
+    bool all = w->pageFullscreen == e->view.id;
+    if (all) SetWindowPos(e->child, HWND_TOP, 0, 0, r.right, r.bottom, SWP_NOACTIVATE);
+    else SetWindowPos(e->child, nullptr, r.right, 0, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    view_resize(&e->view);
+    return;
+  }
   SetWindowPos(e->child, w->splash ? w->splash : HWND_TOP, (int)(e->x * s), (int)(e->y * s), std::max(1, (int)(e->w * s)), std::max(1, (int)(e->h * s)), SWP_NOACTIVATE);
   view_resize(&e->view);
 }
@@ -146,6 +157,7 @@ void view_reveal(int native_id) {
 }
 
 static void destroy_embedded(Embedded *e) {
+  page_fullscreen(e->view.id, false);
   if (g_focus_when_ready == e->ident) g_focus_when_ready.clear();
   if (auto it = g_with_focus.find(e->window); it != g_with_focus.end() && it->second == e->ident) g_with_focus.erase(it);
   if (e->view.webview) e->view.webview->remove_DocumentTitleChanged(e->view.tokens[7]);
@@ -223,6 +235,7 @@ static void register_view_ops() {
     e->view.host = e->child;
     e->view.debug = c->flag("debug", c->flag("tab", false) && w->view.debug); // a tab's page is its window's
     e->view.contextMenu = e->view.debug;
+    e->view.pinchZoom = c->args.contains("pinchZoom") && c->args["pinchZoom"].is_boolean() ? (c->flag("pinchZoom", true) ? 1 : 0) : c->flag("tab", false) ? w->view.pinchZoom : -1;
     e->view.transparent = c->flag("transparent", false);
     e->view.browserView = ident;
     e->view.session = session;
@@ -294,6 +307,8 @@ static void register_view_ops() {
     c->ok();
   });
   op("hide", [](CallPtr c, Embedded *e) {
+    leave_page_fullscreen(e->view.id);
+    page_fullscreen(e->view.id, false);
     ShowWindow(e->child, SW_HIDE);
     e->view.pageHidden = true;
     view_apply_visibility(&e->view);

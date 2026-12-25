@@ -25,6 +25,9 @@
 /// drawing: behind the page or out of the window, WebKit stops), until `show`.
 @property(nonatomic) BOOL seeThrough;
 @property(nonatomic) BOOL provisional; // a load not committed yet: its URL isn't where the page is
+/// Asked while an element of it was full screen, its web view in WebKit's own window: for once it's back.
+@property(nonatomic, strong) NSValue *frameWhenBack;
+@property(nonatomic) BOOL hideWhenBack;
 @end
 
 static NSMutableDictionary<NSString *, SDView *> *g_views;
@@ -32,8 +35,7 @@ static NSMutableDictionary<NSNumber *, NSNumber *> *g_owners; // the window of e
 static int g_next_view = 2000;
 
 static NSView *host_for(int windowNative) {
-  WKWebView *main = platform_webview(windowNative);
-  return main.superview; // webview/webview's widget = window contentView container
+  return platform_page_host(windowNative); // webview/webview's widget = window contentView container
 }
 
 static NSRect to_frame(NSView *host, NSDictionary *b) {
@@ -62,6 +64,21 @@ static void tell_history(SDView *v) {
   platform_emit(@"viewHistory", @{@"id" : v.ident, @"canGoBack" : @(v.webview.canGoBack), @"canGoForward" : @(v.webview.canGoForward)});
 }
 
+static NSWindow *window_focusing_view(SDView *v);
+static void hide_view(SDView *v) {
+  NSWindow *focusWindow = window_focusing_view(v);
+  [v.webview removeFromSuperview];
+  v.webview.alphaValue = 1;
+  v.seeThrough = NO;
+  if (focusWindow) [focusWindow makeFirstResponder:platform_webview(v.windowNative)];
+}
+static void back_from_fullscreen(SDView *v) {
+  if (NSValue *frame = v.frameWhenBack) v.webview.frame = frame.rectValue;
+  v.frameWhenBack = nil;
+  if (v.hideWhenBack) hide_view(v);
+  v.hideWhenBack = NO;
+}
+
 // An app page loaded in a view says so (X-Desktop-View: its id): the server renders it as a
 // view (<WindowTabs> draws the page alone), not the window's chrome for hydration to remove.
 @implementation SDView
@@ -73,6 +90,7 @@ static void tell_history(SDView *v) {
   // The URL also moves within a document (a site's own router), which nothing else tells.
   if ([keyPath isEqual:@"URL"]) { if (!self.provisional) platform_emit(@"viewUrl", @{@"id" : self.ident, @"url" : self.webview.URL.absoluteString ?: @""}); }
   else if ([keyPath hasPrefix:@"canGo"]) tell_history(self);
+  else if ([keyPath isEqual:@"fullscreenState"]) { if (!platform_webview_in_fullscreen(self.webview)) back_from_fullscreen(self); }
   else platform_emit(@"viewTitle", @{@"id" : self.ident, @"title" : self.webview.title ?: @""});
 }
 - (void)webView:(WKWebView *)wv decidePolicyForNavigationAction:(WKNavigationAction *)action
@@ -123,7 +141,11 @@ static void tell_history(SDView *v) {
   platform_lifecycle_emit(wv, @"failed", error, YES, nav);
   platform_emit(@"viewFailed", @{@"id" : self.ident, @"error" : error.localizedDescription ?: @""});
 }
+// WebKit's own, not in its public headers: called when there, never needed.
+- (void)_webViewWebProcessDidBecomeUnresponsive:(WKWebView *)wv { platform_webview_unresponsive(wv); }
+- (void)_webViewWebProcessDidBecomeResponsive:(WKWebView *)wv { platform_webview_responsive(wv); }
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)wv {
+  platform_webview_responsive(wv); // whatever it was asked about is over
   platform_page_unloaded(self.nativeId);
   platform_page_replaced(self.nativeId);
   platform_lifecycle_emit(wv, @"terminated", nil, NO);
@@ -146,7 +168,10 @@ static NSWindow *window_focusing_view(SDView *v) {
   return [focus isKindOfClass:NSView.class] && [(NSView *)focus isDescendantOf:v.webview] ? win : nil;
 }
 
-static NSArray<NSString *> *observed_keys(void) { return @[ @"title", @"URL", @"canGoBack", @"canGoForward" ]; }
+static NSArray<NSString *> *observed_keys(void) {
+  if (@available(macOS 13.0, *)) return @[ @"title", @"URL", @"canGoBack", @"canGoForward", @"fullscreenState" ];
+  return @[ @"title", @"URL", @"canGoBack", @"canGoForward" ];
+}
 
 static void destroy_view(SDView *v) {
   NSWindow *focusWindow = window_focusing_view(v);
@@ -156,7 +181,7 @@ static void destroy_view(SDView *v) {
   }
   platform_detach_webview(v.nativeId);
   [v.webview stopLoading];
-  [v.webview removeFromSuperview];
+  platform_webview_leave_fullscreen(v.webview, ^{ [v.webview removeFromSuperview]; });
   if (focusWindow) [focusWindow makeFirstResponder:platform_webview(v.windowNative)];
   [g_views removeObjectForKey:v.ident];
 }
@@ -244,7 +269,10 @@ void platform_register_view(void) {
                                         handler:^NSEvent *(NSEvent *e) {
                                           // What's under it, as AppKit sees it: stacking and see-through views included.
                                           NSView *under = [e.window.contentView.superview ?: e.window.contentView hitTest:e.locationInWindow];
-                                          for (NSView *n = under; n; n = n.superview)
+                                          NSView *page = under;
+                                          while (page && ![page isKindOfClass:WKWebView.class]) page = page.superview;
+                                          if (page) platform_webview_pressed((WKWebView *)page);
+                                          for (NSView *n = page; n; n = n.superview)
                                             for (SDView *v in g_views.allValues)
                                               if (v.webview == n) {
                                                 platform_emit(@"viewFocused", @{@"id" : v.ident});
@@ -271,6 +299,7 @@ void platform_register_view(void) {
     v.autoresize = [c string:@"autoresize"] ?: @"none";
     WKWebViewConfiguration *cfg = [WKWebViewConfiguration new];
     platform_webview_prepare_configuration(cfg, [c string:@"session"]);
+    platform_webview_allow_fullscreen(cfg);
     // A tab's page is its window's: the same profile, inspectable if the window's is.
     BOOL tab = [c boolean:@"tab" or:NO];
     WKWebView *page = platform_webview(win);
@@ -292,6 +321,7 @@ void platform_register_view(void) {
     if (@available(macOS 13.3, *)) v.webview.inspectable = [c boolean:@"debug" or:tab && page.inspectable];
     if (![c boolean:@"backgroundThrottling" or:YES]) platform_webview_set_throttling(v.webview, NO); // keeps running at full speed hidden
     if ([c boolean:@"displayFrameRate" or:NO]) platform_webview_set_display_frame_rate(v.webview, YES);
+    if ([c boolean:@"pinchZoom" or:tab && page.allowsMagnification]) platform_webview_set_pinch_zoom(v.webview, YES);
     v.webview.navigationDelegate = v;
     for (NSString *key in observed_keys()) [v.webview addObserver:v forKeyPath:key options:0 context:nil];
     platform_attach_webview(v.nativeId, v.webview);
@@ -308,8 +338,10 @@ void platform_register_view(void) {
   });
   reg(@"setBounds", ^(PlatformCall *c, SDView *v) {
     NSView *host = host_for(v.windowNative);
-    v.webview.frame = to_frame(host, @{@"x" : c.args[@"x"] ?: @0, @"y" : c.args[@"y"] ?: @0, @"width" : c.args[@"width"] ?: @(v.webview.frame.size.width),
-                                       @"height" : c.args[@"height"] ?: @(v.webview.frame.size.height)});
+    NSRect f = to_frame(host, @{@"x" : c.args[@"x"] ?: @0, @"y" : c.args[@"y"] ?: @0, @"width" : c.args[@"width"] ?: @(v.webview.frame.size.width),
+                                @"height" : c.args[@"height"] ?: @(v.webview.frame.size.height)});
+    if (platform_webview_in_fullscreen(v.webview)) v.frameWhenBack = [NSValue valueWithRect:f];
+    else v.webview.frame = f;
     [c ok:nil];
   });
   reg(@"setHitInset", ^(PlatformCall *c, SDView *v) {
@@ -319,7 +351,7 @@ void platform_register_view(void) {
   });
   reg(@"getBounds", ^(PlatformCall *c, SDView *v) {
     NSView *host = host_for(v.windowNative);
-    NSRect f = v.webview.frame;
+    NSRect f = v.frameWhenBack ? v.frameWhenBack.rectValue : v.webview.frame;
     double y = host.isFlipped ? f.origin.y : host.bounds.size.height - NSMaxY(f);
     [c ok:@{@"x" : @(f.origin.x), @"y" : @(y), @"width" : @(f.size.width), @"height" : @(f.size.height)}];
   });
@@ -335,17 +367,17 @@ void platform_register_view(void) {
     // `seeThrough`: in the window, drawing, but see-through and letting the pointer through
     // (a view about to be shown, getting its page ready).
     BOOL veiled = [c boolean:@"seeThrough" or:NO];
+    v.hideWhenBack = NO;
     if (!v.webview.superview) [host_for(v.windowNative) addSubview:v.webview positioned:NSWindowAbove relativeTo:nil];
     v.webview.alphaValue = veiled ? 0 : 1;
     v.seeThrough = veiled;
     [c ok:nil];
   });
   reg(@"hide", ^(PlatformCall *c, SDView *v) {
-    NSWindow *focusWindow = window_focusing_view(v);
-    [v.webview removeFromSuperview];
-    v.webview.alphaValue = 1;
-    v.seeThrough = NO;
-    if (focusWindow) [focusWindow makeFirstResponder:platform_webview(v.windowNative)];
+    if (platform_webview_in_fullscreen(v.webview)) {
+      v.hideWhenBack = YES;
+      platform_webview_leave_fullscreen(v.webview, ^{});
+    } else hide_view(v);
     [c ok:nil];
   });
   reg(@"focus", ^(PlatformCall *c, SDView *v) {

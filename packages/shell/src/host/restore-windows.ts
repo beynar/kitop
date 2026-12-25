@@ -1,0 +1,166 @@
+// The windows created with `restore: true`, opened again at the next launch: where they were, on the
+// page they were on. In the server: it outlives every page, and is still there at the quit.
+//
+// By label throughout: a window's public id changes when the one before it closes.
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+import { appLifecycle } from "../platform/app-lifecycle.ts";
+import { replaceFile, tabsFile } from "../platform/app-files.ts";
+import { callPlatform, onPlatform } from "../platform/bus.ts";
+import { webview, windows, type WindowBounds, type WindowCreateOptions, type WindowInfo, type WindowStateName } from "../platform/index.ts";
+import { putBack } from "../platform/windowState.ts";
+import { startPath } from "../start-path.ts";
+
+const FILE = "restore-windows.json";
+const SETTLE_MS = 400; // a window being moved says so many times a second
+const SHOWN_MS = 5000; // its page loads out of sight first
+
+interface Saved {
+  options: WindowCreateOptions & { label: string };
+  bounds?: WindowBounds; // not maximized
+  size?: { width: number; height: number }; // its page's
+  state?: WindowStateName;
+  focused?: boolean; // the last one that had the keyboard
+}
+
+export interface RestoreDeps {
+  /** The app's address, which isn't the same at every launch. */
+  origin: string;
+  /** The folder of `app.getPath('userData')`. */
+  dir: string;
+  /** Once the main window's page is there: the others come after it. */
+  mainReady: Promise<unknown>;
+}
+
+/** What to open so as to be back on `url`. */
+function pageAt(url: string | null, origin: string): WindowCreateOptions {
+  if (!url || !URL.canParse(url)) return {};
+  const u = new URL(url);
+  if (u.origin === origin) return u.pathname.startsWith("/__desktop/") ? {} : { path: u.pathname + u.search + u.hash, url: undefined };
+  return u.protocol === "https:" || u.protocol === "http:" ? { url } : {};
+}
+
+export async function restoreWindows({ origin, dir, mainReady }: RestoreDeps): Promise<void> {
+  const open = new Map<string, Saved>();
+  const waiting = new Map<string, Saved>(); // of the last launch, not opened again yet
+  let lastFocused = "";
+  let quitting = false;
+  let written = "";
+
+  const save = () => {
+    const list = [...open, ...waiting].map(([label, w]) => ({ ...w, focused: open.has(label) ? label === lastFocused : w.focused }));
+    const text = JSON.stringify({ windows: list });
+    if (text === written || (!written && !list.length)) return;
+    replaceFile(join(dir, FILE), text);
+    written = text;
+  };
+  /** A window that was closed isn't coming back: nor are its tabs (<WindowTabs restore="windows">). */
+  const forget = (label: string) => {
+    open.delete(label);
+    for (const name of [tabsFile(label), `${tabsFile(label)}.bak`]) rmSync(join(dir, name), { force: true });
+  };
+  const look = async (w: Saved, { windowId }: WindowInfo) => {
+    const [{ bounds, state }, size, { minimized }, page] = await Promise.all([windows.getBounds(windowId), windows.getSize(windowId), windows.isMinimized(windowId), webview.getInfo({ windowId })]);
+    if (!minimized) w.state = state;
+    if (!minimized && state === "normal") Object.assign(w, { bounds, size });
+    if (!w.options.html) Object.assign(w.options, pageAt(page.url, origin));
+  };
+  // One at a time, on what's really there: events can be late, and say an id that has changed since.
+  let queue: Promise<void> = Promise.resolve();
+  const sync = () =>
+    (queue = queue
+      .then(async () => {
+        const rows = new Map((await windows.list()).map((row) => [row.label, row]));
+        lastFocused = [...rows.values()].find((row) => row.focused)?.label ?? lastFocused;
+        for (const [label, w] of open) {
+          const row = rows.get(label);
+          if (!row) forget(label);
+          else if (row.visible) await look(w, row).catch(() => {}); // closed meanwhile: the next time says so
+        }
+        save();
+      })
+      .catch((err) => console.error("[shell] the windows to open again could not be saved:", err)));
+  let settling: ReturnType<typeof setTimeout> | undefined;
+  const syncSoon = () => {
+    if (quitting || !open.size) return;
+    clearTimeout(settling);
+    settling = setTimeout(sync, SETTLE_MS);
+  };
+
+  onPlatform<Saved["options"]>("windowToRestore", (options) => {
+    const { label } = options;
+    // A parent and its modal are of one run: the app opens them for something it's doing.
+    if (options.modal || options.parentId) return;
+    open.set(label, waiting.get(label) ?? { options });
+    waiting.delete(label);
+    syncSoon();
+  });
+  onPlatform("closed", () => void (!quitting && open.size && sync()));
+  onPlatform("boundsChanged", syncSoon);
+  onPlatform("focusChanged", syncSoon);
+  appLifecycle.onBeforeQuit(async ({ reason }) => {
+    quitting = true;
+    clearTimeout(settling);
+    // The user closed the last window: there's none to come back to. Its page is still there while the app asks.
+    if (reason === "lastWindowClosed") for (const label of [...open.keys()]) forget(label);
+    await sync();
+  });
+
+  try {
+    const file = Bun.file(join(dir, FILE));
+    if (!(await file.exists())) return;
+    written = await file.text();
+    const saved = (JSON.parse(written) as { windows?: Saved[] }).windows;
+    if (!Array.isArray(saved)) return;
+    for (const w of saved) if (typeof w?.options?.label === "string" && !open.has(w.options.label)) waiting.set(w.options.label, w);
+  } catch (err) {
+    return console.error("[shell] the windows of the last launch could not be read:", err);
+  }
+  if (!waiting.size) return;
+
+  const already = async () => new Map((await windows.list()).map((row) => [row.label, row]));
+  const main = [...(await already()).values()].find((row) => row.windowId === 0);
+  if (!main?.visible) await mainReady;
+  const list = [...waiting.values()].sort((a, b) => Number(a.focused ?? false) - Number(b.focused ?? false)); // that one above the others
+  for (const w of list) {
+    if (quitting) return;
+    const { label } = w.options;
+    // Opened by the app itself, or still there: `vite dev` started its server again.
+    if ((await already()).has(label)) {
+      if (!open.has(label)) open.set(label, w);
+      waiting.delete(label);
+      continue;
+    }
+    try {
+      const start = await startPath(join(dir, tabsFile(label)), "");
+      // The options as they went to the system the first time: not through windows.create, which prepares them.
+      const { windowId } = await callPlatform<{ windowId: number }>("window", "create", {
+        ...w.options,
+        ...(start && { path: start, url: undefined }),
+        ...(!w.focused && { focus: false }),
+        restore: true,
+        animate: false,
+      });
+      if (w.bounds && w.size && !w.options.anchor) await putBack(w.bounds, w.size, windowId);
+    } catch (err) {
+      console.error(`[shell] the window ${label} could not be opened again:`, err);
+    } finally {
+      waiting.delete(label);
+    }
+  }
+  // Once they show: maximizing would show one before its page is there.
+  const shown = list.filter((w) => open.has(w.options.label) && w.options.visible !== false);
+  for (const end = Date.now() + SHOWN_MS; Date.now() < end; await Bun.sleep(50)) {
+    const rows = await already();
+    if (shown.every((w) => rows.get(w.options.label)?.visible !== false)) break;
+  }
+  for (const w of shown)
+    if (w.state === "maximized") {
+      const row = (await already()).get(w.options.label);
+      if (row) await windows.maximize(row.windowId).catch(() => {});
+    }
+  // The main window had the keyboard, and still does: above the ones that came after it.
+  const first = (await already()).get("main");
+  if (first?.focused && !list.some((w) => w.focused)) await windows.focus(first.windowId).catch(() => {});
+  if (!quitting) await sync();
+}

@@ -17,6 +17,7 @@ static NSString *input_key(NSString *key) {
 }
 
 static NSDictionary *window_policy(NSWindow *window) {
+  if (window && !objc_getAssociatedObject(window, &policyKey)) window = platform_window(platform_window_of(window)); // its page full screen
   return window ? objc_getAssociatedObject(window, &policyKey) : nil;
 }
 
@@ -33,8 +34,7 @@ void platform_register_input(void) {
     for (NSDictionary *shortcut in policy[@"intercept"]) {
       if (![input_key(event.charactersIgnoringModifiers ?: @"") isEqual:shortcut[@"nativeKey"]] ||
           (event.modifierFlags & inputFlags) != [shortcut[@"mask"] unsignedLongLongValue]) continue;
-      int nativeId = 0;
-      for (NSNumber *ident in platform_window_ids()) if (platform_window(ident.intValue) == event.window) nativeId = ident.intValue;
+      int nativeId = platform_window_of(event.window);
       NSDictionary *payload = @{@"windowId": @(platform_public_window_id(nativeId)), @"key": shortcut[@"key"],
         @"keyCode": @(event.keyCode), @"type": event.type == NSEventTypeKeyDown ? @"keyDown" : @"keyUp",
         @"isAutoRepeat": @(event.isARepeat), @"modifiers": shortcut[@"modifiers"], @"intercepted": @YES};

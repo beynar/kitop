@@ -4,6 +4,7 @@
 import { writeFileSync } from "node:fs";
 import type { Harness } from "../harness-worker.ts";
 
+const SPELLING_GUESS = 23; // WEBKIT_CONTEXT_MENU_ACTION_SPELLING_GUESS
 const xdotool = (...args: string[]) => Bun.spawnSync(["xdotool", ...args]).stdout.toString().trim();
 
 export default async (t: Harness) => {
@@ -331,4 +332,64 @@ export default async (t: Harness) => {
   await t.sleep(400);
   t.check("setFileDrop all: back on", allOn.value?.enabled === true && (await nextEvent("fileDrop"))?.paths?.[0] === file);
   source.kill();
+
+  // ---- spelling ------------------------------------------------------------------------
+  await wv("setContextMenu", { mode: "none", editMenu: true });
+  await t.page(`document.body.innerHTML = '<textarea id=a style="position:fixed;left:20px;top:40px;width:300px;height:80px;font:20px monospace"></textarea>'; document.getElementById('a').focus(); return 1`);
+  xdotool("mousemove", "--window", win, "100", "90", "click", "1");
+  xdotool("type", "--delay", "30", "mispeled word ");
+  await t.sleep(500);
+  await rightClick(60, 55);
+  menu = await lastMenu();
+  t.check("a misspelled word: suggestions on a right-click, without the rest of the menu", menu?.after?.includes(SPELLING_GUESS) && menu.after.length < menu.before.length, menu);
+  await escape();
+  await rightClick(150, 55);
+  menu = await lastMenu();
+  t.check("a word spelled right: none", menu?.after?.length > 0 && !menu.after.includes(SPELLING_GUESS), menu);
+  await escape();
+
+  // ---- an element, full screen: a real click and a real Escape ------------------------------
+  await t.call("view", "create", { id: "over", url: "about:blank", bounds: { x: 0, y: 0, width: 400, height: 300 } });
+  await t.page(`document.body.innerHTML = '<div id=f>film</div>'; window.__clicks = 0; document.getElementById('f').onclick = () => window.__clicks++; return 1`);
+  const js = async (code: string) => (await wv("executeJavaScript", { windowId: 0, code })).value;
+  await js(`document.getElementById('f').requestFullscreen().then(() => 1)`);
+  await t.sleep(800);
+  xdotool("mousemove", "100", "100", "click", "1");
+  await t.sleep(300);
+  t.check("full screen: a click where a view was is the element's", (await js("window.__clicks")) === 1, await js("window.__clicks"));
+  xdotool("key", "Escape");
+  await t.sleep(800);
+  t.check("Escape leaves it", (await js("document.fullscreenElement === null")) === true);
+  xdotool("mousemove", "--window", win, "100", "100", "click", "1");
+  await t.sleep(300);
+  t.check("… and the view is back over the page", (await js("window.__clicks")) === 1);
+  await t.call("view", "destroy", { id: "over" });
+
+  // ---- a page that stopped answering -----------------------------------------------------------
+  const dialogs = () => xdotool("search", "--onlyvisible", "--class", "").split("\n").length;
+  const hang = async () => {
+    await t.page(`setTimeout(() => { for (const end = Date.now() + 25000; Date.now() < end; ); }, 50); return 1`);
+    await t.sleep(200);
+    xdotool("mousemove", "--window", win, "100", "100", "click", "1");
+  };
+  await t.page(`window.__mark = 'typed'; return 1`);
+  const idle = dialogs();
+  await hang();
+  ev = await nextEvent("webcontent-unresponsive", () => true, 10000);
+  t.check("webcontent-unresponsive", ev?.window === 1, ev);
+  await t.sleep(400);
+  t.check("… and the user is asked", dialogs() > idle, { idle, now: dialogs() });
+  // Wait is what Enter does; Reload is before it.
+  xdotool("key", "Left");
+  xdotool("key", "Return");
+  ev = await nextEvent("webviewLifecycle", (e) => e.type === "terminated", 5000);
+  t.check("Reload: its process ends", ev?.windowId === 0, ev);
+  await t.sleep(1500);
+  t.check("… and the page is loaded again", (await js("typeof window.__mark")) === "undefined" && dialogs() === idle, { mark: await js("typeof window.__mark"), dialogs: dialogs(), idle });
+  await wv("setRecovery", { recovery: "manual" });
+  await hang();
+  ev = await nextEvent("webcontent-unresponsive", () => true, 10000);
+  await t.sleep(400);
+  t.check("recovery manual: the event alone", ev?.window === 1 && dialogs() === idle, { ev, now: dialogs() });
+  await wv("_terminateForTesting");
 };

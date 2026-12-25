@@ -74,6 +74,23 @@ int platform_public_window_id(int native_id);
 int platform_resolve_window(PlatformCall *call);
 NSWindow *_Nullable platform_window(int native_id);
 WKWebView *_Nullable platform_webview(int native_id);
+/// The window of the shell a window is about: itself, or the one a page's full-screen element came from (WebKit
+/// moves the web view to a window of its own meanwhile). 0: neither. platform_webview.mm.
+int platform_window_of(NSWindow *_Nullable w);
+/// Where a window's page and the views over it sit, also while the page is away full screen.
+NSView *_Nullable platform_page_host(int native_id);
+/// An element of the page is full screen, or on its way in or out: its web view isn't in its place.
+BOOL platform_webview_in_fullscreen(WKWebView *_Nullable wv);
+/// Out of it, then `then`. At once when it isn't.
+void platform_webview_leave_fullscreen(WKWebView *wv, void (^then)(void));
+/// Its pages may use the Fullscreen API (macOS 13): windows and views, before the web view is made.
+void platform_webview_allow_fullscreen(WKWebViewConfiguration *configuration);
+/// The page stopped answering, and answers again (the navigation delegates).
+void platform_webview_unresponsive(WKWebView *wv);
+void platform_webview_pressed(WKWebView *wv); // the pointer went down in it
+void platform_webview_responsive(WKWebView *wv);
+/// Two fingers apart zoom the page, as in Safari (off by default).
+void platform_webview_set_pinch_zoom(WKWebView *wv, BOOL enabled);
 /// Traffic lights at {x, y} from the window's top-left (an NSValue point), or nil for AppKit's (platform_window.mm).
 void platform_window_set_traffic_lights(NSWindow *w, WKWebView *_Nullable wv, NSValue *_Nullable at);
 /// Background throttling of a web view's page (platform_webview.mm): on by default in WebKit.
@@ -83,6 +100,7 @@ NSString *_Nullable platform_window_set_vibrancy(NSWindow *w, int nativeId, NSSt
 NSString *_Nullable platform_window_set_glass(NSWindow *w, int nativeId, NSDictionary *_Nullable opts, BOOL *_Nullable glass);
 NSArray<NSNumber *> *platform_window_ids(void); // native ids, creation order
 NSString *_Nullable platform_window_label(int native_id);
+BOOL platform_window_restores(int native_id); // window.create's `restore`
 /// Create a window on the app origin (multi-window). opts as shell_window_create
 /// plus "path" (appended to the app origin) and "label". Returns native id or <0.
 int platform_create_window(NSDictionary *opts);

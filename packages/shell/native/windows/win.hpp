@@ -136,6 +136,9 @@ struct View {
   bool debug = false;
   bool transparent = false;
   bool contextMenu = false;            // default context menus
+  bool editMenu = true;                // … or their edit and spelling items alone
+  json lastMenu;                       // test channel: what was made of WebView2's menu
+  int pinchZoom = -1;                  // -1: WebView2's default (on)
   std::string extraScript;             // injected after the bridge (popovers)
   std::string userAgent;               // custom UA ("" = default)
   std::vector<std::function<void()>> pending; // run once the controller exists
@@ -190,10 +193,14 @@ struct Window {
   bool launching = false;
   ULONGLONG splashFade = 0;
   bool veto = false;      // close veto armed
+  bool restore = false;   // opened again at the next launch (window.create's `restore`)
+  bool focusOnShow = true; // window.create's `focus`
   bool alwaysOnBottom = false;
   double minW = 0, minH = 0, maxW = 0, maxH = 0; // DIP, content size
   bool fullscreen = false;
   bool simpleFullscreen = false;
+  int pageFullscreen = 0; // the page or view an element of which has the whole screen (native id)
+  bool wasFullscreen = false; // … and the window already did
   RECT savedRect{};
   LONG_PTR savedStyle = 0;
   bool documentEdited = false;
@@ -311,6 +318,12 @@ bool parse_accelerator(const std::string &accel, UINT &vk, UINT &mods, std::stri
 void track_menu_root(MenuOwner owner, HMENU menu);
 /// Window fullscreen (svc_window.cc), used by the togglefullscreen role.
 void set_fullscreen(Window *w, bool on);
+/// An element of this page went full screen, or no longer is. (svc_window.cc)
+void page_fullscreen(int native_id, bool on);
+/// Asks the page out of it. false: none of its elements is full screen. (svc_window.cc)
+bool leave_page_fullscreen(int native_id);
+/// The mode of setContextMenu, on WebView2's own menu. (svc_webview.cc)
+void context_menu_attach(View *v);
 
 // ---------------------------------------------------------------------------
 // Images (svc_clipboard.cc, WIC)

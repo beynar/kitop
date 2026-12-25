@@ -318,7 +318,8 @@ static bool append_item(HMENU menu, const json &spec, MenuOwner owner, const std
     if (label.empty()) label = preset_title(role);
     role.clear();
   }
-  if (role == "services") return true; // macOS only
+  // macOS only: here a right-click on a misspelled word has it all.
+  if (role == "services" || role == "spellingmenu" || role == "showspelling" || role == "checkspelling" || role == "togglespellchecking") return true;
   if (role == "help" && children.is_null()) children = json::array();
   bool disabled = jbool(spec, "disabled", false) || (spec.contains("enabled") && !jbool(spec, "enabled", true));
   if (!children.is_null()) {

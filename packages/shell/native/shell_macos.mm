@@ -101,6 +101,7 @@ struct Window {
   bool shown;
   bool veto;
   NSString *label;
+  BOOL restore = NO; // opened again at the next launch (window.create's `restore`)
   std::vector<NSObject *> observers; // NotificationCenter tokens
   NSDictionary *animation = nil;     // how it comes in when it shows (create {animate}); nil: at once
   SDLaunchSplash *splash = nil;
@@ -269,7 +270,12 @@ static bool same_origin(NSURL *url) {
   platform_lifecycle_emit(wv, @"failed", error, NO, nav);
 }
 
+// WebKit's own, not in its public headers: called when there, never needed.
+- (void)_webViewWebProcessDidBecomeUnresponsive:(WKWebView *)webView { platform_webview_unresponsive(webView); }
+- (void)_webViewWebProcessDidBecomeResponsive:(WKWebView *)webView { platform_webview_responsive(webView); }
+
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
+  platform_webview_responsive(webView); // whatever it was asked about is over
   platform_page_unloaded(self.windowId);
   platform_page_replaced(self.windowId);
   platform_lifecycle_emit(webView, @"terminated", nil, NO);
@@ -477,6 +483,7 @@ static int create_window(NSDictionary *o) {
   if (o[@"aspectRatio"] && [o[@"aspectRatio"] doubleValue] > 0) win.contentAspectRatio = NSMakeSize([o[@"aspectRatio"] doubleValue], 1);
   if (o[@"backgroundThrottling"] && ![o[@"backgroundThrottling"] boolValue]) platform_webview_set_throttling(w->webview, NO);
   if ([o[@"displayFrameRate"] boolValue]) platform_webview_set_display_frame_rate(w->webview, YES);
+  if ([o[@"pinchZoom"] boolValue]) platform_webview_set_pinch_zoom(w->webview, YES);
   if ([o[@"transparent"] boolValue]) {
     win.opaque = NO;
     win.backgroundColor = NSColor.clearColor;
@@ -610,6 +617,10 @@ NSString *platform_window_label(int id) {
   Window *w = find(id);
   return w ? w->label : nil;
 }
+BOOL platform_window_restores(int id) {
+  Window *w = find(id);
+  return w && w->restore;
+}
 BOOL platform_windowless(void) {
   if ([g_main_opts[@"windowless"] boolValue]) return YES;
   // A menu-bar app's window made hidden is the same (trayOnly in desktop.config).
@@ -641,10 +652,15 @@ int platform_create_window(NSDictionary *opts) {
       if ([w->label isEqualToString:label]) return -4; // duplicate label
   NSMutableDictionary *o = [opts mutableCopy];
   NSString *path = opts[@"path"] ?: @"/";
+  BOOL restore = [opts[@"restore"] isKindOfClass:NSNumber.class] && [opts[@"restore"] boolValue];
   if (g_app_origin && !o[@"url"] && !o[@"html"])
     o[@"url"] = [g_app_origin stringByAppendingString:[path hasPrefix:@"/"] ? path : [@"/" stringByAppendingString:path]];
   int id = create_window(o);
-  if (id > 0) platform_emit(@"created", @{@"windowId" : @(platform_public_window_id(id)), @"label" : platform_window_label(id) ?: @""});
+  if (id <= 0) return id;
+  g_windows[id]->restore = restore;
+  platform_emit(@"created", @{@"windowId" : @(platform_public_window_id(id)), @"label" : platform_window_label(id) ?: @""});
+  // To the server alone, which opens it again at the next launch (src/host/restore-windows.ts).
+  if (restore) emit(@{@"type" : @"platform", @"name" : @"windowToRestore", @"data" : opts});
   return id;
 }
 NSString *platform_app_origin(void) { return g_app_origin; }
@@ -854,7 +870,7 @@ static void install_default_menu(NSString *appName) {
       @{@"label" : @"Cut", @"role" : @"cut", @"accelerator" : @"Cmd+X"},
       @{@"label" : @"Copy", @"role" : @"copy", @"accelerator" : @"Cmd+C"},
       @{@"label" : @"Paste", @"role" : @"paste", @"accelerator" : @"Cmd+V"},
-      @{@"label" : @"Select All", @"role" : @"selectAll", @"accelerator" : @"Cmd+A"}
+      @{@"label" : @"Select All", @"role" : @"selectAll", @"accelerator" : @"Cmd+A"}, @{@"type" : @"separator"}, @{@"role" : @"spellingMenu"}
     ]},
     @{@"label" : @"View", @"submenu" : @[
       @{@"label" : @"Reload", @"role" : @"reload", @"accelerator" : @"Cmd+R"},

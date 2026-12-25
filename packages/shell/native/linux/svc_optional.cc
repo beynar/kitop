@@ -121,6 +121,9 @@ static const std::set<std::string> kRoles = {"about", "undo", "redo", "cut", "co
                                              "resetZoom", "zoomIn", "zoomOut", "toggleFullscreen", "front", "zoom", "window", "help",
                                              "separator", "services"};
 
+// Of the macOS spelling panel: left out here, where a right-click on the word has it all.
+static const std::set<std::string> kMacRoles = {"spellingMenu", "showSpelling", "checkSpelling", "toggleSpellChecking"};
+
 static std::string role_label(const std::string &r) {
   if (r == "quit") return "Quit " + app_name();
   if (r == "about") return "About " + app_name();
@@ -223,6 +226,7 @@ GtkWidget *build_gtk_menu(const json &items, std::string *error, GtkAccelGroup *
       gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
       continue;
     }
+    if (kMacRoles.count(role)) continue;
     if (!role.empty() && !kRoles.count(role)) {
       *error = "unknown menu role `" + role + "`";
       break;

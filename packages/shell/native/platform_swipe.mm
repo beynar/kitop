@@ -56,6 +56,7 @@ bool platform_swipe_filter(NSWindow *w, NSPoint local, NSEventPhase phase, NSEve
     if (!objc_getAssociatedObject(w, &kAsked) || !NSEvent.isSwipeTrackingFromScrollEventsEnabled || platform_scroll_in_title_bar(w, local)) return false;
     WKWebView *wv = web_view_at(w, local, &g_at);
     if (!wv) return false;
+    if (wv.magnification > 1) return false; // zoomed in by hand: sideways moves around in the page
     if (wv != platform_webview(native_id(w))) {
       if (tab_view(w, wv)) wv.allowsBackForwardNavigationGestures = YES; // it has its own history, and WebKit's own swipe for it
       return false;

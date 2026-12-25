@@ -91,6 +91,7 @@ switch ($Mode) {
   'post-close' { $h = Wait-Window $s.title; [void][SdWin]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero); 'posted' }
   'close-if-any' { $h = [SdWin]::Find($s.title); if ($h -ne [IntPtr]::Zero) { [void][SdWin]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero); 'closed' } else { 'none' } }
   'click' { $h = Wait-Window $s.title; Front $h; $r = Rect $h; $n = if ($s.times) { $s.times } else { 1 }; for ($i = 0; $i -lt $n; $i++) { Press ($r.L + $s.dx) ($r.T + $s.dy); Release; Start-Sleep -Milliseconds 90 }; 'clicked' }
+  'right-click' { $h = Wait-Window $s.title; Front $h; $r = Rect $h; [void][SdWin]::SetCursorPos(($r.L + $s.dx), ($r.T + $s.dy)); Start-Sleep -Milliseconds 120; [SdWin]::mouse_event(8, 0, 0, 0, [UIntPtr]::Zero); [SdWin]::mouse_event(16, 0, 0, 0, [UIntPtr]::Zero); 'clicked' }
   'drag' { # The press goes through the page, which then starts the move loop: leave it the time.
     $h = Wait-Window $s.title; Front $h; $r = Rect $h
     Press ($r.L + $s.dx) ($r.T + $s.dy); Start-Sleep -Milliseconds 700

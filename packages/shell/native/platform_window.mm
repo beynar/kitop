@@ -597,7 +597,7 @@ static NSImage *rounded_mask(CGFloat r) {
 static NSString *apply_material_regions(NSWindow *w, int nativeId, NSArray *regions) {
   WKWebView *page = platform_webview(nativeId);
   if (!page) return @"no web view";
-  NSView *host = page.superview ?: w.contentView;
+  NSView *host = platform_page_host(nativeId);
   NSMutableDictionary<NSString *, NSView *> *views = objc_getAssociatedObject(w, &kRegionsKey);
   if (!views) objc_setAssociatedObject(w, &kRegionsKey, views = [NSMutableDictionary new], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   CGFloat zoom = page.magnification;
@@ -733,6 +733,7 @@ static NSDictionary *info_row(int id) {
     @"windowId" : @(platform_public_window_id(id)),
     @"session" : platform_session_of(platform_webview(id)) ?: (NSObject *)NSNull.null,
     @"label" : platform_window_label(id) ?: @"",
+    @"restore" : @(platform_window_restores(id)),
     @"focused" : @(w.isKeyWindow),
     @"visible" : @(w.isVisible),
     @"bounds" : platform_rect_dict(platform_to_top_left(w.frame)),
@@ -810,6 +811,7 @@ void platform_register_window(void) {
     if ([c.args[@"alwaysOnTop"] isKindOfClass:NSString.class])
       if (NSString *e = platform_window_set_top_level(nil, YES, c.args[@"alwaysOnTop"])) return [c fail:@"invalid_args" message:[@"window.create: alwaysOnTop: " stringByAppendingString:e]];
     if (NSString *e = platform_anchor_check(c.args[@"anchor"])) return [c fail:@"invalid_args" message:[@"window.create: anchor: " stringByAppendingString:e]];
+    if ([c boolean:@"restore" or:NO] && ![c string:@"label"].length) return [c fail:@"invalid_args" message:@"window.create: `restore` needs a `label`, the same at every launch"];
     int id = platform_create_window(c.args);
     if (id == -6) return [c fail:@"invalid_args" message:@"window.create: invalid parent, modal, type or focusable option"];
     if (id == -5) return [c fail:@"invalid_args" message:@"window.create: unknown session or invalid recovery policy"];
@@ -1107,7 +1109,7 @@ void platform_register_window(void) {
       return;
     }
     [c ok:nil];
-    platform_window_perform_close(w);
+    platform_webview_leave_fullscreen(platform_webview(id), ^{ platform_window_perform_close(w); });
   });
   reg(@"setCloseVeto", ^(PlatformCall *c, NSWindow *, int id) {
     BOOL on = [c boolean:@"enabled" or:YES];

@@ -181,6 +181,17 @@ static void on_cookies_changed(WebKitCookieManager *, gpointer data) { refresh(s
 
 static void observe(const SessionPtr &s) { s->changedHandler = g_signal_connect(s->cookies, "changed", G_CALLBACK(on_cookies_changed), s.get()); }
 
+// Spelling is checked while typing, as in a browser, in the user's languages: those WebKit has a dictionary for (hunspell's).
+static void check_spelling(WebKitWebContext *context) {
+  std::vector<const char *> languages;
+  for (const char *const *name = g_get_language_names(); *name; name++)
+    if (strcmp(*name, "C") && !strpbrk(*name, ".@")) languages.push_back(*name);
+  if (languages.empty()) languages.push_back("en_US");
+  languages.push_back(nullptr);
+  webkit_web_context_set_spell_checking_languages(context, languages.data());
+  webkit_web_context_set_spell_checking_enabled(context, TRUE);
+}
+
 static void ensure_sessions() {
   if (!g_sessions.empty()) return;
   auto s = std::make_shared<Session>();
@@ -195,6 +206,7 @@ static void ensure_sessions() {
   webkit_cookie_manager_set_persistent_storage(s->cookies, (dir + "/cookies.sqlite").c_str(), WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
   g_sessions["default"] = s;
   register_schemes(s->context);
+  check_spelling(s->context);
   observe(s);
 }
 
@@ -324,6 +336,7 @@ static void make_session(CallPtr c) {
   s->cookies = webkit_website_data_manager_get_cookie_manager(s->manager);
   if (s->persistent) webkit_cookie_manager_set_persistent_storage(s->cookies, (s->dataDir + "/cookies.sqlite").c_str(), WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
   register_schemes(s->context);
+  check_spelling(s->context);
   // The id is reserved while it starts: no view can use a store without the app's cookie.
   s->removing = true;
   g_sessions[ident] = s;

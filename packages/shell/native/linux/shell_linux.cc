@@ -225,7 +225,7 @@ void reveal(Window *w) {
   if (w->shown) return;
   w->shown = true;
   gtk_widget_show(w->window);
-  gtk_window_present(GTK_WINDOW(w->window));
+  if (w->focusOnShow) gtk_window_present(GTK_WINDOW(w->window));
 }
 
 // A native overlay on the original WebKit view. A timeout only retains the window
@@ -470,6 +470,18 @@ static void schedule_save(Window *w) {
   w->saveTimer = g_timeout_add(300, save_frame, GINT_TO_POINTER(w->id));
 }
 
+// Enough of its top to take hold of it.
+static bool on_a_monitor(const GdkRectangle &f) {
+  GdkDisplay *display = gdk_display_get_default();
+  GdkRectangle top{f.x, f.y, f.width, 32};
+  for (int i = 0; i < gdk_display_get_n_monitors(display); i++) {
+    GdkRectangle area, seen;
+    gdk_monitor_get_workarea(gdk_display_get_monitor(display, i), &area);
+    if (gdk_rectangle_intersect(&top, &area, &seen) && seen.width >= std::min(64, f.width)) return true;
+  }
+  return false;
+}
+
 static int create_window(const json &o) {
   auto num = [&](const char *k, double f) { return o.contains(k) && o[k].is_number() ? o[k].get<double>() : f; };
   auto flag = [&](const char *k, bool f) { return o.contains(k) && o[k].is_boolean() ? o[k].get<bool>() : f; };
@@ -512,6 +524,7 @@ static int create_window(const json &o) {
   w->minimizable = flag("minimizable", true);
   w->maximizable = flag("maximizable", true);
   if (!flag("focusable", true)) gtk_window_set_accept_focus(win, FALSE);
+  if (!flag("focus", true)) gtk_window_set_focus_on_map(win, w->focusOnShow = false);
   if (parent) set_window_parent(w, parent);
   apply_geometry(w);
   if (!flag("resizable", true)) gtk_window_set_resizable(win, FALSE);
@@ -526,8 +539,11 @@ static int create_window(const json &o) {
     g_free(text);
   }
   if (saved.is_object() && saved.value("width", 0) > 0 && saved.value("height", 0) > 0) {
-    gtk_window_set_default_size(win, saved.value("width", 1024), saved.value("height", 720));
-    gtk_window_move(win, saved.value("x", 0), saved.value("y", 0));
+    GdkRectangle f{saved.value("x", 0), saved.value("y", 0), saved.value("width", 1024), saved.value("height", 720)};
+    gtk_window_set_default_size(win, f.width, f.height);
+    // Its monitor may be gone since.
+    if (on_a_monitor(f)) gtk_window_move(win, f.x, f.y);
+    else gtk_window_set_position(win, GTK_WIN_POS_CENTER);
     if (saved.value("maximized", false)) gtk_window_maximize(win);
   } else if (o.contains("x") && o.contains("y")) gtk_window_move(win, (int)num("x", 0), (int)num("y", 0));
   else gtk_window_set_position(win, GTK_WIN_POS_CENTER);
@@ -606,10 +622,16 @@ int create_window_from_platform(const json &opts) {
       if (w->label == label) return -4;
   json o = opts;
   std::string path = opts.value("path", "/");
+  auto wanted = opts.find("restore");
+  bool restore = wanted != opts.end() && wanted->is_boolean() && wanted->get<bool>();
   std::string origin = app_origin();
   if (!origin.empty() && !o.contains("url") && !o.contains("html")) o["url"] = origin + (path.rfind('/', 0) == 0 ? path : "/" + path);
   int id = create_window(o);
-  if (id > 0) emit("created", json{{"windowId", public_id(id)}, {"label", find_window(id)->label}});
+  if (id <= 0) return id;
+  find_window(id)->restore = restore;
+  emit("created", json{{"windowId", public_id(id)}, {"label", find_window(id)->label}});
+  // To the server alone, which opens it again at the next launch (src/host/restore-windows.ts).
+  if (restore) emit_raw(json{{"type", "platform"}, {"name", "windowToRestore"}, {"data", opts}});
   return id;
 }
 
