@@ -107,6 +107,7 @@ Set `splash: true` to use the defaults, or pass an object. The first page loads 
     aspectRatio: { type: "number", description: "macOS width / height kept while resizing; unconstrained by default." },
     backgroundThrottling: { type: "boolean", default: "true", description: "macOS: `false` keeps the page running at full speed when hidden or covered." },
     displayFrameRate: { type: "boolean", default: "false", description: "macOS: render at the display's refresh rate (120 Hz on ProMotion) instead of near 60 fps. See [Animation at the display's rate](/ui/windows#animation-at-the-displays-rate)." },
+    pinchZoom: { type: "boolean", description: "The page zooms with a pinch on the trackpad or a touch screen. Default: `false` on macOS, `true` on Windows. Linux ignores it." },
     visible: { type: "boolean", default: "true" },
     hiddenUntilReady: { type: "boolean", default: "true", description: "Wait for the first document before showing the window. An enabled splash can cover it earlier." },
     animate: { type: "boolean | WindowAnimation", default: "false", description: "Come in animated when it shows (macOS). `true` uses the animation defaults below. Elsewhere it shows at once." },

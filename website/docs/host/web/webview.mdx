@@ -110,6 +110,12 @@ Read a snapshot of the web view. `target` is `WebviewTarget`. Resolves `WebviewI
 | `displayFrameRate` | `boolean`, optional | macOS: state set by `setDisplayFrameRate`. |
 | `recovery` | `WebviewRecovery`, optional | Policy set by `setRecovery`. |
 
+### `setPinchZoom(enabled, target?)`
+
+Let the user zoom into the page with a pinch on the trackpad or a touch screen, or not. `enabled: boolean` is required, or the call rejects with `invalid_args`. `target` is `WebviewTarget`. Resolves `null`. macOS and Windows; Linux rejects with `unsupported`.
+
+It's off by default on macOS and on in Windows. This zoom enlarges what's on screen without laying the page out again, unlike [`setZoom`](#setzoomzoom-target). Turning it off on macOS brings the page back to its size. To set it at creation, pass `pinchZoom` to the window or view.
+
 ### `setUserAgent(userAgent, target?)`
 
 Set the custom user agent. `userAgent: string` may be `''` to restore the engine default. `target` is `WebviewTarget`. Resolves `null`. Windows requires a WebView2 runtime with the user-agent settings interface; otherwise it rejects with `unsupported`.
@@ -208,16 +214,16 @@ Choose the native context menu mode. `ContextMenuOptions` extends `WebviewTarget
 | --- | --- | --- | --- |
 | `mode` | `ContextMenuMode` | Required | `default`, `none` or `custom`. |
 | `items` | `MenuItemSpec[]` | Omitted | Required for `custom` on macOS and Linux; [menu item fields](/host/input/menu). |
-| `editMenu` | `boolean` | Initially `true`; unchanged when omitted | Keep editing and spelling items in `none`/`custom` mode. macOS and Linux. |
+| `editMenu` | `boolean` | Initially `true`; unchanged when omitted | Keep editing and spelling items in `none`/`custom` mode. |
 | `all` | `boolean` | `false` | Apply to every current web view. On macOS and Linux, also set the mode/items default for future views. |
 
 Resolves `{ mode: ContextMenuMode }`. `default` uses the engine menu. On macOS and Linux, `none` is the production default and retains editing items unless disabled; debug views default to `default`. `custom` adds your items, which emit `menuAction` through [menus](/host/input/menu). Invalid modes or custom item definitions reject with `invalid_args`.
 
-macOS and Linux support all options. Windows supports only `default` and `none`; `custom` rejects with `unsupported`, `items`/`editMenu` are not applied, and `all` affects current views only.
+macOS and Linux support all options. Windows supports only `default` and `none`; `custom` rejects with `unsupported`, `items` are not applied, and `all` affects current views only. There, `none` keeps WebView2's own Cut, Copy, Paste and spelling items, and `editMenu: false` leaves no menu at all.
 
 ### `getContextMenu(target?)`
 
-Read context-menu settings. `target` is `WebviewTarget`. Resolves `{ mode: ContextMenuMode; editMenu: boolean; debug: boolean; items: MenuItemSpec[] }`. Windows returns `editMenu: true` and empty `items`.
+Read context-menu settings. `target` is `WebviewTarget`. Resolves `{ mode: ContextMenuMode; editMenu: boolean; debug: boolean; items: MenuItemSpec[] }`. Windows returns empty `items`.
 
 ### `setFileDrop(options)`
 
@@ -424,6 +430,7 @@ Download byte totals and fractions are `-1` when unknown; a known fraction is fr
 | Method | macOS | Linux | Windows |
 | --- | --- | --- | --- |
 | `setZoom`, `getZoom` | ✓ | ✓ | ✓ |
+| `setPinchZoom` | ✓ | — | ✓ |
 | `find`, `clearFind` | ✓ | ✓ | ✓ |
 | `reload`, `stop`, `goBack`, `goForward` | ✓ | ✓ | ✓ |
 | `getInfo` | ✓ | ✓ | partial¹ |
@@ -452,7 +459,7 @@ Download byte totals and fractions are `-1` when unknown; a known fraction is fr
 1. Windows reports `loading: false`.
 2. Setting a user agent on Windows needs the corresponding WebView2 settings interface.
 3. Muting needs available WebKit SPI; unavailable audio observations report `false`.
-4. Windows supports `default`/`none`, not custom items or editable-menu policy; global changes cover current views only.
+4. Windows supports `default`/`none` and `editMenu`, not custom items; global changes cover current views only.
 5. The print dialog takes no settings: options apply to `silent` and PDF output. Requires the corresponding WebView2 interfaces.
 6. Linux and Windows ignore `world` and run in the page world.
 7. Windows ignores output `width`.

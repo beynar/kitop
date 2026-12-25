@@ -80,6 +80,16 @@ The main window's tabs are restored at the next launch:
 - A native **Tab** menu has ⌘T ⌘W ⇧⌘T ⌃⇥ and ⌘1–9 (in its **Select Tab** submenu). It wins over the page and over a kept-alive tab's view, and only the focused window acts on it. On Linux and Windows these use Ctrl, and Ctrl+9 selects the last tab.
 - With `titleBarStyle: 'hiddenInset'` the bar sits next to the traffic lights: tabs and buttons stay clickable, the empty parts of the strip move the window.
 
+### Restore the windows too
+
+A tab dragged out of the window has a window of its own, which by default isn't there at the next launch. With `restore="windows"` it opens again where it was, with all its tabs:
+
+```svelte
+<WindowTabs page={children} newTab="/" restore="windows" />
+```
+
+A window the user closed doesn't come back, nor do its tabs. The windows your code opens with [`restore: true`](/ui/windows#windows-that-open-again) keep their tabs this way too, if their layout has `<WindowTabs>`. A tab keeps its address, title and `data` from one launch to the next, not its state in memory.
+
 ### Snippets
 
 ```svelte
@@ -125,7 +135,7 @@ A view is drawn over the page: your page's popovers and dialogs can't cover a ke
     split: { type: "boolean", default: "false", description: "Divide the window into panes the user arranges by dragging, every tab in its own web view: see [Split panes](#split-panes). Set once, at start." },
     minPaneSize: { type: "number", default: "180", description: "The smallest a pane gets when resized or when the window gets smaller, while there's room (px)." },
     resizeLabel: { type: "string", default: "'Resize panes'", description: "Accessible name of the line between two panes." },
-    restore: { type: "boolean", default: "true", description: "Restore the tabs at the next launch." },
+    restore: { type: "boolean | 'windows'", default: "true", description: "Restore the main window's tabs at the next launch; with `'windows'`, also the windows tabs were dragged to: see [Restore the windows too](#restore-the-windows-too)." },
     detachable: { type: "boolean | (tab) => boolean", default: "true", description: "Move regular route tabs between windows. Kept-alive and external tabs cannot detach; opening a new window requires at least two tabs." },
     windowAnimation: { type: "boolean | WindowAnimation", default: "true", description: "How the window a tab is dragged into comes in (macOS): see [Animation](/ui/windows#animation)." },
     prewarm: { type: "boolean", default: "false", description: "Keep an extra view ready for the next kept-alive tab: it opens without starting a process or the app — any kept-alive route, by SvelteKit's router." },

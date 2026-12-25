@@ -21,6 +21,7 @@ How-to: [Saving the frame](/ui/windows#saving-the-frame).
 | Field | Type | Description |
 | --- | --- | --- |
 | `bounds` | `{ x: number; y: number; width: number; height: number }` | The outer frame returned by [`host.windows.getBounds()`](/host/windows/window#geometry). Always captured, even with partial flags. |
+| `contentSize` | `{ width: number; height: number }` (optional) | The page's size, without the title bar. Snapshots made before 0.1.10 have none. |
 | `state` | `WindowStateName` (optional) | `'normal'`, `'maximized'`, or `'fullscreen'`; captured when `maximized` or `fullscreen` is selected. |
 | `visible` | `boolean` (optional) | Captured when `visible` is selected. Uses the inverse of `isMinimized()`, not actual hidden/visible state; falls back to `true` if that query fails. |
 | `flags` | `WindowStateFlag[]` (optional) | The aspects selected when saving. Optional for older snapshots. |
@@ -60,9 +61,11 @@ Load the snapshot and apply selected aspects to the current window. Resolves `Pe
 | --- | --- | --- | --- |
 | `flags` | `WindowStateFlag[]` | Saved `flags`, or all five for older snapshots | Aspects to apply. Defaults to what the snapshot was saved with, so a position-only save restores only the position. |
 
-Application order is position, size, maximized state, fullscreen, then visibility. Operations run sequentially; failure rejects and can leave earlier changes applied. Position uses `setPosition()`, size uses `setSize()`, and visibility uses `show()` or `hide()`.
+Application order is position, size, maximized state, fullscreen, then visibility. Operations run sequentially; failure rejects and can leave earlier changes applied. Position uses `setPosition()`, size uses `setSize()` with `contentSize`, and visibility uses `show()` or `hide()`.
 
-The stored size is an outer frame, while `setSize()` accepts content size. With native decorations, restoring size can therefore produce a different outer frame. This API does not convert between those sizes or save separate normal-state bounds while maximized or fullscreen. For native main-window frame persistence, see `autosaveName` in the [guide](/ui/windows#saving-the-frame).
+A position that's on no screen any more, because a monitor was unplugged or is smaller now, is moved to the nearest screen, and the size reduced if it doesn't fit there.
+
+This API does not save separate normal-state bounds while maximized or fullscreen. For native main-window frame persistence, see `autosaveName` in the [guide](/ui/windows#saving-the-frame).
 
 ### `init()`
 
@@ -87,8 +90,6 @@ Load `persisted`, set `ready` to `true`, and resolve the namespace itself. The h
   });
 </script>
 ```
-
-`restore()` applies the saved position as is. If a monitor was removed since the save, the window can end up off screen: the API does not check the position against the current screens.
 
 ## Platform support
 

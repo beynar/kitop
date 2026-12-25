@@ -28,6 +28,7 @@ window: { width: 960, height: 680, minWidth: 520, minHeight: 400, autosaveName: 
     aspectRatio: { type: "number", description: "Width / height kept while the user resizes (16 / 9, 1 for a square)." },
     backgroundThrottling: { type: "boolean", default: "true", description: "false disables WebKit background throttling on macOS. See Running out of sight below." },
     displayFrameRate: { type: "boolean", default: "false", description: "macOS: render at the display's refresh rate (120 Hz on ProMotion). See Animation at the display's rate below." },
+    pinchZoom: { type: "boolean", description: "Zoom into the page with a pinch. Off by default on macOS, on in Windows; Linux ignores it." },
     visible: { type: "boolean", default: "true", description: "Shown at launch. false creates it hidden (it still loads)." },
     hiddenUntilReady: { type: "boolean", default: "true", description: "Wait for the first document before showing the window. An enabled launch splash can cover it earlier." },
     readyTimeoutMs: { type: "number", default: "3000", description: "How long hiddenUntilReady waits for the page before showing the window anyway (8000 in dev)." },
@@ -291,6 +292,23 @@ Common options: `label` (unique per app, so you can find the window with `host.w
 
 Windows emit events such as `onCreated`, `onClosed` and `onBoundsChanged`. Use [`host.broadcast`](/host/data/events#broadcast-between-contexts) to message between windows.
 
+### Windows that open again
+
+A window created with `restore: true` that's still open when the app quits opens again at the next launch. It's where it was, as large, maximized if it was, and on the page it was on:
+
+```ts
+await host.windows.create({ label: 'inspector', path: '/inspector', width: 520, height: 420, restore: true });
+```
+
+- It needs a `label`, which names it from one launch to the next. Before you open a window of your own at launch, look for it with `host.windows.get(label)`.
+- A window the user closed doesn't come back. Neither does any after the last one was closed, when that quits the app: the user closed them all.
+- They open after the main window, and don't take the keyboard from it, unless one of them had it.
+- If its monitor is gone, a window opens on the nearest one.
+- Its page loads again: what it only had in memory is lost, as with a reload.
+- A child (`parentId`) isn't restored: it belongs to what its parent was doing.
+
+The windows of [tabs dragged out of the main one](/ui/tabs#restore-the-windows-too) can come back too, with their tabs.
+
 ### Parents, modal children and panels
 
 ```ts
@@ -446,4 +464,4 @@ await host.windowState.save({ flags: ['size', 'position', 'maximized'] });
 await host.windowState.restore(); // applies what the snapshot captured
 ```
 
-Flags: `size`, `position`, `maximized`, `visible`, `fullscreen` (default: all). The JSON snapshot is shared, not one file per window. Its `visible` flag records whether the window is minimized, not whether it was explicitly hidden. It captures outer-frame bounds but restores size with the content-size setter, so decorated windows can restore to a different outer size. Prefer `autosaveName` for native main-window frame persistence. See [window state](/host/windows/window-state) for the restore rules.
+Flags: `size`, `position`, `maximized`, `visible`, `fullscreen` (default: all). The JSON snapshot is shared, not one file per window. Its `visible` flag records whether the window is minimized, not whether it was explicitly hidden. If the saved place is on no screen any more, the window goes to the nearest one. For other windows than the main one, see [Windows that open again](#windows-that-open-again). See [window state](/host/windows/window-state) for the restore rules.

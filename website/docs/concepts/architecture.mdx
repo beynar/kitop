@@ -41,7 +41,9 @@ These don't restart anything:
 
 **The web process.** A view whose web process dies reloads after 0.1, 1 and then 4 seconds. A fourth crash within five minutes stops that: an app page is replaced by a page saying so, with a link to try again, and `webcontent-terminated` arrives with `gaveUp: true`. A view showing another site stays blank. On macOS, a view with `recovery: 'manual'` is left to you.
 
-On Windows, a page that's only unresponsive isn't reloaded: it's often just busy, and a reload would lose what's typed in it. The user is asked whether to wait or reload, and `webcontent-unresponsive` arrives on the server. If the WebView2 browser process itself keeps dying, the app says so and quits, since no page is left to say it.
+A page that's only unresponsive isn't reloaded: it's often just busy, and a reload would lose what's typed in it. The user is [asked whether to wait or reload](/ui/web-view#a-page-that-stops-answering), and `webcontent-unresponsive` arrives on the server.
+
+If the WebView2 browser process itself keeps dying, on Windows, the app says so and quits, since no page is left to say it.
 
 ## The localhost session
 

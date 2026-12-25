@@ -78,6 +78,7 @@ The same item type is used by application, context, Dock and tray menus. Always 
 | `hideOthers` | Hide other applications on macOS; accepted without an action on Linux and Windows. |
 | `help` | macOS Help submenu; an empty submenu on Windows; accepted without an action on Linux. |
 | `appMenu`, `fileMenu`, `editMenu`, `viewMenu`, `windowMenu`, `window` | Expand to standard submenus on macOS and Windows. Linux rejects the five `*Menu` presets; `window` is accepted without an action. |
+| `spellingMenu`, `showSpelling`, `checkSpelling`, `toggleSpellChecking` | macOS: the Spelling and Grammar submenu, which `editMenu` ends with, or one of its items. Left out of the menu on Linux and Windows. |
 
 macOS also accepts `services`, `showAll`, `unhide`, `startSpeaking` and `stopSpeaking`; the other platforms accept or skip them without an equivalent action.
 

@@ -1,6 +1,6 @@
 ---
 title: Web view
-description: File drop with real paths, downloads, print and PDF, find, zoom, context menu control, JavaScript dialogs, page capture and embedded views.
+description: Full screen, spelling, file drop with real paths, downloads, print and PDF, find, zoom, context menu control, JavaScript dialogs, page capture and embedded views.
 ---
 
 :::note
@@ -17,12 +17,37 @@ API reference: [`host.webview`](/host/web/webview), [content rules and scripts](
 | `<input type="file">` | A native open panel, filtered by `accept` (folders with `webkitdirectory`). |
 | `getUserMedia`, `navigator.geolocation`, `SpeechRecognition` | Allowed on the app origin, then OS consent. Other origins need a [policy](#web-permissions). |
 | `getDisplayMedia` | Allowed on the app origin, then Screen Recording consent: if it's missing, the first attempt is denied while macOS asks. Other origins need a [policy](#web-permissions). |
+| `element.requestFullscreen()` | The element takes the whole screen: see [Full screen](#full-screen). |
+| Text fields | Spelling is checked while typing: see [Spelling](#spelling). |
 | `Notification` | The app's notifications (`host.notifications`). |
 | `window.open`, external links | Open in the default browser. |
 | `window.close()` | Closes the window, respecting the close veto; in a popover it emits `closeRequested`. |
 | `window.print()` | The native print panel. |
 
 The reasons in the OS prompts are defaults; set your own, or turn one off with `false`, in [`permissions`](/features/permissions).
+
+## Full screen
+
+`element.requestFullscreen()` works as in a browser, in a window's page and in an [embedded view](#embedded-views): the element takes the whole screen, over the app's other views. Escape or `document.exitFullscreen()` ends it, and the window comes back as it was.
+
+```svelte
+<video bind:this={video} src="/demo.mp4"></video>
+<button onclick={() => video.requestFullscreen()}>Full screen</button>
+```
+
+It needs a click or a key press, as on the web. Hiding, destroying or closing the view or window ends it too. macOS 13 or newer; not in a popover. To put the window itself in full screen, with all its page, use `host.window.setFullscreen(true)`.
+
+## Spelling
+
+Words are checked while the user types, in `<textarea>`, `contenteditable` and text inputs. A right-click on an underlined word suggests others. Turn it off for a field with the standard attribute:
+
+```html
+<textarea spellcheck="false"></textarea>
+```
+
+- **macOS**: the system's dictionaries, and the user's choice in **Edit > Spelling and Grammar > Check Spelling While Typing** is kept across launches. An app menu of your own has this submenu in the [`editMenu`](/ui/menus) role, or as `spellingMenu`.
+- **Windows**: WebView2's dictionaries, in the user's languages.
+- **Linux**: the hunspell dictionaries installed on the machine, for the user's languages. Without one, nothing is underlined.
 
 ## File drop
 
@@ -85,6 +110,12 @@ await host.webview.setZoom(1.25); // clamped to 0.25 to 5
 
 Both work on all three.
 
+A pinch on the trackpad zooms into the page, as in Safari, if you ask for it. It's off by default on macOS, and on in Windows, as each system's web view has it:
+
+```ts
+await host.webview.setPinchZoom(true); // or `pinchZoom: true` in `window`, windows.create() and view.create()
+```
+
 ## Context menu
 
 ```ts
@@ -97,7 +128,7 @@ await host.webview.setContextMenu({ mode: 'custom', items: [{ id: 'paste-plain',
 | `default` | WebKit's own menu (the default in debug views). |
 | `custom` | Your items, which fire `menuAction`, with the edit items above them when editing. |
 
-Whatever the mode, `onContextMenu` reports `{ x, y, linkURL, srcURL, selectionText, editable }`, and a page can `preventDefault()` its own `contextmenu` event and call `host.menu.popup`. Windows supports only `none` and `default`. See [`setContextMenu`](/host/web/webview#setcontextmenuoptions) for `all`.
+Whatever the mode, `onContextMenu` reports `{ x, y, linkURL, srcURL, selectionText, editable }`, and a page can `preventDefault()` its own `contextmenu` event and call `host.menu.popup`. Windows has no `custom` and no `onContextMenu`. See [`setContextMenu`](/host/web/webview#setcontextmenuoptions) for `all`.
 
 ## Sound and media
 
@@ -157,6 +188,12 @@ const off = host.webview.onLifecycle(async (event) => {
 ```
 
 See [`onLifecycle`](/host/web/webview#events) and [`setRecovery`](/host/web/webview#setrecoveryrecovery-target) for the event fields.
+
+## A page that stops answering
+
+A page stuck in a loop answers no click and no key. A few seconds after the user tries, the app asks them whether to wait or reload it, as a browser does. It doesn't reload by itself: the page may only be busy, and a reload loses what's typed in it. If the page answers meanwhile, the question goes away.
+
+The server gets `webcontent-unresponsive` from [`desktop.on`](/host/data/server). With `recovery: 'manual'` nothing is asked, and what to do is yours. In a debug window on macOS and Linux, a click doesn't ask the page: it may be stopped in the inspector.
 
 ## Sessions and private profiles
 

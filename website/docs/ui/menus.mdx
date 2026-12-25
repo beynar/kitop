@@ -14,7 +14,7 @@ Without any code, a macOS app gets this menu bar, so the usual shortcuts work in
 | Menu | Items |
 | --- | --- |
 | App name | About, Hide (Cmd+H), Hide Others (Cmd+Alt+H), Show All, Quit (Cmd+Q) |
-| Edit | Undo, Redo, Cut, Copy, Paste, Select All |
+| Edit | Undo, Redo, Cut, Copy, Paste, Select All, Spelling and Grammar |
 | View | Reload (Cmd+R), Enter Full Screen (Cmd+Ctrl+F) |
 | Window | Minimize (Cmd+M), Zoom, Close (Cmd+W) |
 
@@ -48,7 +48,7 @@ Replacing the menu drops the default Edit menu: without Cut, Copy, Paste and Sel
 | `role` | A standard item (see below) |
 | `icon` | `{ native: 'add' }` (an AppKit image name) or `{ path: './icon.png' }` |
 
-Roles include `about`, `undo`, `redo`, `cut`, `copy`, `paste`, `pasteAndMatchStyle`, `selectAll`, `delete`, `minimize`, `zoom`, `close`, `quit`, `hide`, `hideOthers`, `front`, `reload`, `toggleDevTools`, `resetZoom`, `zoomIn`, `zoomOut`, `toggleFullscreen`, `help`. The preset roles `appMenu`, `fileMenu`, `editMenu`, `viewMenu` and `windowMenu` expand to a full standard submenu. A menu named `Window` becomes the macOS Windows menu: macOS adds its own items (Fill, Center, Move & Resize, the window list) and window tools such as Swish drive them. One named `Help` becomes the Help menu. Unknown roles reject with `invalid_args`.
+Roles include `about`, `undo`, `redo`, `cut`, `copy`, `paste`, `pasteAndMatchStyle`, `selectAll`, `delete`, `minimize`, `zoom`, `close`, `quit`, `hide`, `hideOthers`, `front`, `reload`, `toggleDevTools`, `resetZoom`, `zoomIn`, `zoomOut`, `toggleFullscreen`, `help`, and on macOS `spellingMenu`, the Spelling and Grammar submenu. The preset roles `appMenu`, `fileMenu`, `editMenu`, `viewMenu` and `windowMenu` expand to a full standard submenu. A menu named `Window` becomes the macOS Windows menu: macOS adds its own items (Fill, Center, Move & Resize, the window list) and window tools such as Swish drive them. One named `Help` becomes the Help menu. Unknown roles reject with `invalid_args`.
 
 :::note
 Items take an `accelerator` (`'CmdOrCtrl+Shift+K'`; named keys `plus`, `space`, `tab`, `enter`, `backspace`, `delete`, `escape`, arrows and `F1`…).

@@ -181,7 +181,7 @@ Subscribes to a `ShellEvent` type and returns `() => void`. The callback receive
 | --- | --- |
 | `ready`, `focus`, `blur`, `closed` | `window: number` (native shell window id). |
 | `webcontent-terminated` | `window: number`; `gaveUp: boolean`, true when it died too often to be reloaded again ([details](/concepts/architecture#when-something-crashes)). |
-| `webcontent-unresponsive` | `window: number`. Windows only: the page has stopped responding, and the user is asked whether to wait or reload. |
+| `webcontent-unresponsive` | `window: number`. The page has [stopped answering](/ui/web-view#a-page-that-stops-answering), and the user is asked whether to wait or reload, unless its `recovery` is `manual`. |
 | `external-navigation` | `window: number`, `url: string`. |
 | `signal` | `signal: 'SIGINT' \| 'SIGTERM' \| 'SIGHUP'`. |
 | `menu` | `id: string`; native `menuAction` is also adapted to this event. |

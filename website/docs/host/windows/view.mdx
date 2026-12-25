@@ -33,6 +33,7 @@ const { id } = await host.view.create({
 | `hidden` | `boolean` | `false` | Load without showing. On macOS, keep drawing at zero alpha with pointer events passing through until `show()`. |
 | `backgroundThrottling` | `boolean` | `true` | macOS: `false` keeps the view running while out of sight. Ignored on Linux and Windows. |
 | `displayFrameRate` | `boolean` | `false` | macOS: render at the display's refresh rate (120 Hz on ProMotion) instead of near 60 fps. Ignored on Linux and Windows. |
+| `pinchZoom` | `boolean` | `false` on macOS, `true` on Windows | Zoom into the page with a pinch. Linux ignores it. |
 | `debug` | `boolean` | `false` | Enable inspection; the macOS `inspectable` property requires macOS 13.3+. |
 | `session` | `string` | Default session | [Session](/host/web/sessions) identifier. |
 | `recovery` | `WebviewRecovery` | `'reload'` on macOS | `'reload'` or `'manual'` after content-process termination. Ignored on Linux and Windows. See [webview lifecycle](/host/web/webview). |

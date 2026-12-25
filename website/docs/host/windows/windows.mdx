@@ -39,6 +39,7 @@ Create a window and resolve `{ windowId: number; label: string }`. This starts p
 | `focusable` | `boolean` | `true` | Permit keyboard focus. |
 | `session` | `string` | Default session | [Web session](/host/web/sessions). |
 | `recovery` | `WebviewRecovery` | `'reload'` on macOS | `'reload'` or `'manual'` content-process recovery. See [`host.webview`](/host/web/webview). |
+| `restore` | `boolean` | `false` | Open it again at the next launch if it's still open when the app quits, where it was and on its page. Needs a `label`, or rejects `invalid_args`. Not for a child. See [Windows that open again](/ui/windows#windows-that-open-again). |
 | `label` | `string` | Generated (`'main'` for the first window, otherwise `window-…`) | App-wide unique label; duplicates reject `invalid_args`. |
 | `path` | `string` | `'/'` | App route, loaded with the app's authenticated session. |
 | `url` | `string` | App origin + `path` | Full URL instead of an app route; other origins have no native bridge. |
@@ -55,7 +56,7 @@ Create a window and resolve `{ windowId: number; label: string }`. This starts p
 | `resizable` | `boolean` | `true` | Allow resizing. |
 | `movable` | `boolean` | `true` | Whether the user can move it. |
 | `minimizable` | `boolean` | `true` | Allow minimizing. |
-| `focus` | `boolean` | `true` on macOS | macOS: request focus when showing. |
+| `focus` | `boolean` | `true` | `false` shows it without taking the keyboard. |
 | `animate` | `boolean \| WindowAnimation` | No animation | macOS presentation animation; `true` selects the defaults below. |
 | `transparent` | `boolean` | `false` | Transparent background; page content must paint any desired background. |
 | `hasShadow` | `boolean` | `true` | macOS: `false` creates it without a shadow, as [`setHasShadow`](/host/windows/window) would. |
@@ -69,9 +70,10 @@ Create a window and resolve `{ windowId: number; label: string }`. This starts p
 | `aspectRatio` | `number` | Unconstrained | Content width/height ratio while resizing. |
 | `backgroundThrottling` | `boolean` | `true` | macOS: `false` keeps the page running at full speed out of sight. |
 | `displayFrameRate` | `boolean` | `false` | macOS: render at the display's refresh rate (120 Hz on ProMotion) instead of near 60 fps. |
+| `pinchZoom` | `boolean` | `false` on macOS, `true` on Windows | Zoom into the page with a pinch, as [`setPinchZoom`](/host/web/webview#setpinchzoomenabled-target). Linux ignores it. |
 | `tabbingIdentifier` | `string` | System default | macOS native tab group identifier. |
 
-Linux and Windows ignore `anchor`, `hasShadow`, `ignoresMouseEvents`, `visibleOnAllWorkspaces`, `modal`, `type`, `recovery`, `focus`, `animate`, `titlebarTransparent`, `vibrancyState`, `trafficLightPosition`, `backgroundThrottling`, `displayFrameRate`, and `tabbingIdentifier`, and Linux ignores `vibrancy`. Do not rely on these options there. `titleBarStyle` belongs to main-window configuration and the runtime setter; it is not a field in the exported `WindowCreateOptions` type.
+Linux and Windows ignore `anchor`, `hasShadow`, `ignoresMouseEvents`, `visibleOnAllWorkspaces`, `modal`, `type`, `recovery`, `animate`, `titlebarTransparent`, `vibrancyState`, `trafficLightPosition`, `backgroundThrottling`, `displayFrameRate`, and `tabbingIdentifier`, and Linux ignores `vibrancy`. Do not rely on these options there. `titleBarStyle` belongs to main-window configuration and the runtime setter; it is not a field in the exported `WindowCreateOptions` type.
 
 On macOS, invalid relationship/class/focusability options, an unknown anchor or an unknown session/recovery policy reject `invalid_args`; on Linux and Windows, an unknown parent or session does. Native creation failure rejects `internal`.
 
@@ -108,6 +110,7 @@ On macOS, invalid relationship/class/focusability options, an unknown anchor or 
 | `type` | `'normal' \| 'panel'` (optional) | macOS native class. |
 | `focusable` | `boolean` (optional) | Focus policy. |
 | `sheetAttached` | `boolean` (optional) | Whether AppKit has actually presented the modal as a sheet. |
+| `restore` | `boolean` | Whether the next launch opens it again. |
 
 ### Parents, sheets and modal children
 
