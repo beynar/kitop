@@ -181,6 +181,7 @@ export default async (t: Harness) => {
   const cancelled = t.waitEvent("quitCancelled");
   await t.call("app", "replyQuit", { token: "last-window", phase: "quitRequested", requestId: request?.requestId, decision: "cancel" });
   t.check("close op on the last window: the quit guards are asked, and can keep it", request?.reason === "lastWindowClosed" && !!(await cancelled) && (await t.page("return 40 + 2")) === 42, request);
+  await t.sleep(300);
   const again = t.waitEvent("willClose");
   t.native.shell_window_close(t.windowId);
   t.check("… its veto is still armed", (await again)?.windowId === 0);

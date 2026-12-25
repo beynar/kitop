@@ -125,8 +125,12 @@ NSString *platform_app_version(void);
 
 /// Close veto (set by window.setCloseVeto): when armed, windowShouldClose
 /// emits `willClose` and refuses.
+/// Runs `block` from the run loop, not from the main queue: what can end in a quit pumps a loop of its own, where
+/// the main queue has to go on. (platform_app.mm)
+void platform_on_run_loop(dispatch_block_t block);
 void platform_set_close_veto(int native_id, BOOL armed);
 BOOL platform_close_veto(int native_id);
+void platform_set_closing(int native_id, BOOL closing); // the next close bypasses the veto
 
 // Module registration (each platform_*.mm defines one) ----------------------
 void platform_register_app(void);

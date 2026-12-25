@@ -16,6 +16,7 @@ Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.d
 - Fix `<WindowTabs restore>`: a tab opened, moved or closed just before the app quits is there at the next launch. The last change could be lost.
 - Fix `<WindowTabs restore>` when the saved tabs can't be read: they are left as they are, with a warning. They were replaced.
 - Fix `host.window.close()` on the last window, on Windows and Linux: the app's quit guards are asked with its page still there, as on macOS. A guard that cancels keeps the window. It closed first.
+- Fix `host.window.close()` from server code on the last window, on macOS: the app froze.
 - Windows: an update cut short that goes back to the previous version waits for a file an antivirus holds. The app could fail to start that time.
 - Linux and Windows: `focus: false` shows a new window without taking the keyboard, as on macOS. It was ignored.
 

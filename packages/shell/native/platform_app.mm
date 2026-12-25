@@ -22,7 +22,7 @@ static NSString *g_quit_reason, *g_next_quit_reason;
 static NSArray<NSString *> *quit_phases() { return @[ @"quitRequested", @"beforeQuit", @"willQuit" ]; }
 static void quit_phase(void);
 
-static void on_app_run_loop(dispatch_block_t block) {
+void platform_on_run_loop(dispatch_block_t block) {
   CFRunLoopPerformBlock(CFRunLoopGetMain(), (__bridge CFArrayRef)@[ NSDefaultRunLoopMode, NSModalPanelRunLoopMode, NSEventTrackingRunLoopMode ], block);
   CFRunLoopWakeUp(CFRunLoopGetMain());
 }
@@ -109,13 +109,13 @@ void platform_app_install_quit_hook() {
     g_quit_scheduled = YES;
     if (!g_next_quit_reason) g_next_quit_reason = termination_reason();
     // NSTerminateLater pumps a nested loop; never start it inside GCD.
-    on_app_run_loop(^{
+    platform_on_run_loop(^{
       g_quit_scheduled = NO;
       g_quit_in_native_call = YES;
       // AppKit refuses terminate: before consulting its delegate while a sheet
       // is attached. Withdraw our sheets without destroying their pages.
       platform_window_suspend_sheets_for_quit(^(NSArray<NSWindow *> *sheets) {
-        on_app_run_loop(^{
+        platform_on_run_loop(^{
           ((void (*)(id, SEL, id))original)(app, terminate, sender);
           g_quit_in_native_call = NO;
           platform_window_restore_sheets_after_quit(sheets);

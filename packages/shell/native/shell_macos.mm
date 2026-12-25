@@ -106,6 +106,7 @@ struct Window {
   NSDictionary *animation = nil;     // how it comes in when it shows (create {animate}); nil: at once
   SDLaunchSplash *splash = nil;
   bool launching = false;
+  bool closing = false; // programmatic close: bypasses the veto, once
 };
 
 static std::map<int, Window *> g_windows; // main thread only
@@ -310,10 +311,11 @@ static void install_close_veto_hook(NSWindow *win) {
   if (!cls) return;
   class_addMethod(cls, @selector(windowShouldClose:), imp_implementationWithBlock(^BOOL(id, NSWindow *sender) {
                     Window *w = find_by_nswindow(sender);
-                    if (w && w->veto) {
+                    if (w && w->veto && !w->closing) {
                       platform_emit(@"willClose", @{@"windowId" : @(platform_public_window_id(w->id))});
                       return NO;
                     }
+                    if (w) w->closing = false; // the next close asks the veto again
                     if (w && !g_keep_alive && platform_window_last_family(sender)) {
                       platform_app_request_quit(@"lastWindowClosed");
                       return NO; // keep the document alive until every guard answers
@@ -676,6 +678,9 @@ NSString *platform_app_version(void) {
 void platform_set_close_veto(int id, BOOL armed) {
   if (Window *w = find(id)) w->veto = armed;
 }
+void platform_set_closing(int id, BOOL closing) {
+  if (Window *w = find(id)) w->closing = closing;
+}
 BOOL platform_close_veto(int id) {
   Window *w = find(id);
   return w && w->veto;
@@ -756,7 +761,10 @@ int shell_window_focus(int id) {
     [w->window makeKeyAndOrderFront:nil];
   });
 }
-int shell_window_close(int id) { WITH_WINDOW(id, platform_window_perform_close(w->window)); }
+int shell_window_close(int id) {
+  platform_on_run_loop(^{ if (Window *w = find(id)) platform_window_perform_close(w->window); });
+  return 0;
+}
 
 int shell_set_app_origin(const char *origin) {
   NSString *o = str(origin);
