@@ -55,6 +55,13 @@ export default async (t: Harness) => {
 	};
 	await vetoed('WM_CLOSE on the last window', 'lastWindowClosed', postClose);
 	await vetoed('the close button, the real mouse', 'lastWindowClosed', clickClose);
+	// By code: past the close veto, not past the guards. It's armed for the next close, the window being there.
+	await t.call('window', 'setCloseVeto', { enabled: true });
+	await vetoed('window.close on the last window', 'lastWindowClosed', () => t.call('window', 'close'));
+	const again = t.waitEvent('willClose', 6000);
+	postClose();
+	t.check('… its veto is still armed', (await again)?.windowId === 0);
+	await t.call('window', 'setCloseVeto', { enabled: false });
 	t.check('no beforeQuit after a veto', !t.events.get('beforeQuit')?.length);
 	off();
 	await t.sleep(100);

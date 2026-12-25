@@ -76,6 +76,10 @@ test("two saves at once: the last one asked is what stays, though the first has 
   const both = Promise.all([windowState.save(), windowState.save({ flags: ["position"] })]);
   expect((await both)[1].flags).toEqual(["position"]);
   expect((await windowState.load())!.flags).toEqual(["position"]);
+  // Each is the window as it was when asked.
+  const [, second] = [windowState.save(), windowState.save({ flags: ["position"] })];
+  bounds = { ...place, x: 0 };
+  expect((await second).bounds.x).toBe(place.x);
 });
 
 test("a query that fails for another reason isn't saved as if it had an answer", async () => {

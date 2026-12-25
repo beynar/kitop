@@ -66,23 +66,6 @@ describe.skipIf(!process.env.WINDOWS_E2E)('windows: what a page does of itself',
 		await op('webview', 'setContextMenu', { windowId: 0, mode: 'default' });
 	});
 
-	check('the last window, closed by code: the quit guards are asked, and one keeps it, its veto too', async () => {
-		await op('app', 'subscribeQuit', { token: 'last-window', phase: 'quitRequested' });
-		await op('window', 'setCloseVeto', { windowId: 0, enabled: true });
-		const asked = app.nextEvent('quitRequested', undefined, 5000);
-		await op('window', 'close', { windowId: 0 });
-		const { requestId, reason } = (await asked) as { requestId: number; reason: string };
-		expect(reason).toBe('lastWindowClosed');
-		const kept = app.nextEvent('quitCancelled', undefined, 5000);
-		await op('app', 'replyQuit', { token: 'last-window', phase: 'quitRequested', requestId, decision: 'cancel' });
-		await kept;
-		const again = app.nextEvent('willClose', undefined, 5000);
-		await app.eval('(setTimeout(() => window.close()), true)');
-		await again;
-		await op('window', 'setCloseVeto', { windowId: 0, enabled: false });
-		await op('app', 'unsubscribeQuit', { token: 'last-window' });
-	});
-
 	check('a window opened again at the next launch, where it was', async () => {
 		const { windowId } = await op<{ windowId: number }>('window', 'create', { label: 'kept', path: '/?kept=1', restore: true, width: 420, height: 320 });
 		await until('it shows', async () => (await op<{ label: string; visible: boolean }[]>('window', 'list')).some((w) => w.label === 'kept' && w.visible));

@@ -67,18 +67,20 @@ async function snapshot(flags: WindowStateFlag[]): Promise<PersistedWindowState>
 		const min = await windows.isMinimized().catch(() => null);
 		persisted.visible = min == null ? true : !(min as { minimized?: boolean }).minimized;
 	}
-	await writeAppFile('userData', FILE_NAME, JSON.stringify(persisted, null, 2));
 	return persisted;
 }
 
-let saving: Promise<unknown> = Promise.resolve();
+let writing: Promise<unknown> = Promise.resolve();
 
 export const windowState = {
 	/** Snapshot the live window state to disk — `flags` picks which aspects. */
 	save(options: { flags?: WindowStateFlag[] } = {}): Promise<PersistedWindowState> {
-		// One at a time: the last one asked is the one that stays.
-		const saved = saving.then(() => snapshot(options.flags ?? ALL_FLAGS));
-		saving = saved.catch(() => {});
+		// The window as it is now, written after the saves asked before: the last one is what stays.
+		const saved = Promise.all([snapshot(options.flags ?? ALL_FLAGS), writing]).then(async ([state]) => {
+			await writeAppFile('userData', FILE_NAME, JSON.stringify(state, null, 2));
+			return state;
+		});
+		writing = Promise.allSettled([writing, saved]);
 		return saved;
 	},
 
