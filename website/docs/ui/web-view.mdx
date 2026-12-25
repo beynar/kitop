@@ -193,7 +193,7 @@ See [`onLifecycle`](/host/web/webview#events) and [`setRecovery`](/host/web/webv
 
 A page stuck in a loop answers no click and no key. A few seconds after the user tries, the app asks them whether to wait or reload it, as a browser does. It doesn't reload by itself: the page may only be busy, and a reload loses what's typed in it. If the page answers meanwhile, the question goes away.
 
-The server gets `webcontent-unresponsive` from [`desktop.on`](/host/data/server). With `recovery: 'manual'` nothing is asked, and what to do is yours. In a debug window on macOS and Linux, a click doesn't ask the page: it may be stopped in the inspector.
+The server gets `webcontent-unresponsive` from [`desktop.on`](/host/data/server). With `recovery: 'manual'` nothing is asked, and what to do is yours. On macOS and Linux, a click doesn't count where the page can be inspected, as under `vite dev`: it may be stopped in the inspector.
 
 ## Sessions and private profiles
 

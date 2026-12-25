@@ -327,10 +327,11 @@ void platform_webview_responsive(WKWebView *wv) {
 }
 
 // WebKit only counts keys and the wheel: a press waits behind the pointer's moves, which don't count.
-// So a press asks the page for an answer. (Not in debug: a page stopped in the inspector has none.)
+// So a press asks the page for an answer. (Not where it can be inspected: a page stopped there has none.)
 void platform_webview_pressed(WKWebView *wv) {
   SDWebViewState *s = state_of(wv);
   if (!s || s.asked || s.stuck || s.activeAlert || s.debug) return;
+  if (@available(macOS 13.3, *)) if (wv.inspectable) return;
   unsigned ask = s.asked = ++s.asks;
   SDWebViewState *__weak weak = s;
   [wv evaluateJavaScript:@"0" inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:^(id, NSError *) {
