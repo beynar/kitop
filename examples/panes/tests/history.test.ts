@@ -363,8 +363,8 @@ describe('back and forward, in one tab', () => {
 		const reload = async () => {
 			await Bun.sleep(500); // the tabs are saved
 			await app.eval('(window.__before = true, location.reload(), true)').catch(() => {});
-			// At once: its page is there before its router.
-			await until(async () => app.eval<boolean>(`!window.__before && !!window.__tabs?.retained && !!window.__tabs?.window`), 'reloaded', 20_000);
+			// At once: its page is there before its router. The window knows its name before it has read its tabs back.
+			await until(async () => app.eval<boolean>(`!window.__before && !!window.__tabs?.retained && !!window.__tabs?.window && !!window.__tabs.get('${a}')`), 'reloaded', 20_000);
 		};
 		await reload();
 		await reload();
