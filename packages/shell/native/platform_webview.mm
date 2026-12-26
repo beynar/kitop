@@ -34,6 +34,10 @@
 @end
 
 void platform_webview_prepare_configuration(WKWebViewConfiguration *configuration, NSString *session) {
+  // Spelling is checked while typing, as in a browser. The user's choice (Edit > Spelling and Grammar) comes first:
+  // WebKit keeps it under this key, and reads it once, when the first process pool is made. So before anything of WebKit's.
+  static dispatch_once_t spelling;
+  dispatch_once(&spelling, ^{ [NSUserDefaults.standardUserDefaults registerDefaults:@{@"WebContinuousSpellCheckingEnabled" : @YES}]; });
   platform_session_prepare(configuration, session);
   platform_web_content_prepare(configuration);
   static WKProcessPool *pool;
@@ -54,10 +58,6 @@ void platform_webview_prepare_configuration(WKWebViewConfiguration *configuratio
     pool = [[WKProcessPool alloc] _initWithConfiguration:policy];
   });
   if (pool) configuration.processPool = pool;
-  // Spelling is checked while typing, as in a browser. The user's choice (Edit > Spelling and Grammar) comes first:
-  // WebKit keeps it under this key, and reads it once, before its first page.
-  static dispatch_once_t spelling;
-  dispatch_once(&spelling, ^{ [NSUserDefaults.standardUserDefaults registerDefaults:@{@"WebContinuousSpellCheckingEnabled" : @YES}]; });
 }
 
 void platform_webview_allow_fullscreen(WKWebViewConfiguration *configuration) {

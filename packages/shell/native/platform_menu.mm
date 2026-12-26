@@ -28,9 +28,16 @@ static void select_radio(NSMenuItem *item, BOOL checked) {
   item.state = checked ? NSControlStateValueOn : NSControlStateValueOff;
 }
 
-/// "Check Spelling While Typing": WebKit keeps the choice there, whichever menu or page made it.
+/// "Check Spelling While Typing": what the one the item would go to says, the web view with the keyboard or else the
+/// window's. WebKit saves the choice, but what it does is what it read at its start and was asked since.
 static NSControlStateValue spell_checking_state(void) {
-  return [NSUserDefaults.standardUserDefaults boolForKey:@"WebContinuousSpellCheckingEnabled"] ? NSControlStateValueOn : NSControlStateValueOff;
+  SEL toggle = NSSelectorFromString(@"toggleContinuousSpellChecking:");
+  id target = [NSApp targetForAction:toggle] ?: platform_webview(0);
+  if (![target respondsToSelector:@selector(validateUserInterfaceItem:)])
+    return [NSUserDefaults.standardUserDefaults boolForKey:@"WebContinuousSpellCheckingEnabled"] ? NSControlStateValueOn : NSControlStateValueOff;
+  NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"" action:toggle keyEquivalent:@""];
+  [(id<NSUserInterfaceValidations>)target validateUserInterfaceItem:item];
+  return item.state;
 }
 
 @interface SDMenuDelegate : NSObject <NSMenuDelegate>

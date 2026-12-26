@@ -2,6 +2,10 @@
 
 Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.dev/reference/versioning) says what each kind of release may change.
 
+## 0.1.12
+
+- Fix spelling on macOS: misspelled words are underlined while the user types. Since 0.1.10 nothing was, though **Check Spelling While Typing** was checked in the menu: WebKit had read the setting before kitop turned it on. The menu's check now says what WebKit does.
+
 ## 0.1.11
 
 - Fix `retain`: in a new tab, a `skeleton.svelte` reads your layouts' data in `page.data`, a language or a session for example. It was empty until the page came. It's the same when a page let go by `max` loads again.

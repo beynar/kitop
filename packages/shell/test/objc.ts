@@ -23,6 +23,7 @@ const cf = dlopen(CF, {
 const cg = dlopen(CG, {
   CGEventCreateKeyboardEvent: { args: [T.ptr, T.u16, T.bool], returns: T.ptr },
   CGEventSetFlags: { args: [T.ptr, T.u64], returns: T.void },
+  CGEventCreateMouseEvent: { args: [T.ptr, T.u32, T.f64, T.f64, T.u32], returns: T.ptr }, // a CGPoint goes as two doubles
   CGEventPost: { args: [T.u32, T.ptr], returns: T.void },
 }).symbols;
 
@@ -67,5 +68,16 @@ export function pressKey(keyCode: number, flags: bigint) {
     cg.CGEventSetFlags(ev, flags);
     cg.CGEventPost(0, ev); // kCGHIDEventTap
     cf.CFRelease(ev);
+  }
+}
+
+/** A real click, in screen points from the top left of the main display (needs Accessibility trust). */
+export async function click(x: number, y: number) {
+  for (const type of [5, 1, 2]) { // moved, down, up
+    const ev = cg.CGEventCreateMouseEvent(null, type, x, y, 0) as Pointer;
+    if (!ev) continue;
+    cg.CGEventPost(0, ev);
+    cf.CFRelease(ev);
+    await Bun.sleep(60);
   }
 }

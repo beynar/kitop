@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, existsSync, rmSync, readdirSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Harness } from "../harness-worker.ts";
+import { click } from "../objc.ts";
 
 const wv = (t: Harness, op: string, args: Record<string, unknown> = {}) => t.call("webview", op, args);
 
@@ -176,6 +177,48 @@ export default async (t: Harness) => {
   t.check("capturePage → PNG", png.subarray(0, 8).toString("hex") === "89504e470d0a1a0a" && shot.value.width > 100, { width: shot.value?.width, bytes: png.length });
   const jpg = await wv(t, "capturePage", { format: "jpeg", rect: { x: 0, y: 0, width: 100, height: 50 } });
   t.check("capturePage jpeg rect", jpg.ok && Buffer.from(jpg.value.data, "base64").subarray(0, 2).toString("hex") === "ffd8" && jpg.value.width >= 100 && jpg.value.width <= 300, { w: jpg.value?.width });
+
+  // -- spelling: words typed in a field are underlined, and the menu's check says what WebKit does
+  await t.page(`document.body.insertAdjacentHTML('beforeend', ['', ' spellcheck=false'].map((off, i) => '<textarea id=spell' + i + ' lang=en' + off + ' style="position:fixed;z-index:99999;left:0;top:' + i * 60 + 'px;width:400px;height:50px;font-size:24px;color:#000;background:#fff;border:0;outline:0;caret-color:transparent"></textarea>').join('')); return 1`);
+  await t.page(`for (const id of ['spell0', 'spell1']) { document.getElementById(id).focus(); for (const l of 'mispeling texxte orthografe ') { document.execCommand('insertText', false, l); await new Promise((r) => setTimeout(r, 15)); } } return 1`);
+  const reds = async (top: number) => {
+    const { data } = (await wv(t, "capturePage", { rect: { x: 0, y: top, width: 400, height: 50 } })).value;
+    return t.page<number>(`const img = new Image(); img.src = 'data:image/png;base64,${data}'; await img.decode();
+      const c = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }).getContext('2d'); c.drawImage(img, 0, 0);
+      const p = c.getImageData(0, 0, img.width, img.height).data; let n = 0;
+      for (let i = 0; i < p.length; i += 4) if (p[i] > 180 && p[i + 1] < 130 && p[i + 2] < 130) n++;
+      return n`);
+  };
+  let red = 0;
+  for (let i = 0; i < 20 && !red; i++, await t.sleep(250)) red = await reds(0);
+  t.check("misspelled words are underlined while typing", red > 20, red);
+  t.check("… and not in a field with spellcheck=false", (await reds(60)) === 0);
+  const checked = async () => {
+    await t.call("menu", "setAppMenu", { menus: [{ name: "Edit", items: [{ id: "spell", role: "toggleSpellChecking" }] }] });
+    return (await t.call("menu", "get", { id: "spell" })).value?.checked;
+  };
+  t.check("Check Spelling While Typing is checked", (await checked()) === true);
+  await t.page(`for (const id of ['spell0', 'spell1']) document.getElementById(id).remove(); return 1`);
+
+  // -- a page that stops answering: the user is asked, until it does again
+  await t.call("window", "focus", { windowId: 0 });
+  const { x, y } = (await t.call("window", "getBounds", { windowId: 0 })).value.bounds;
+  await t.page("window.presses = 0; addEventListener('mousedown', () => window.presses++); return 1");
+  await click(x + 300, y + 300);
+  await t.sleep(200);
+  if (!(await t.page<number>("return window.presses"))) t.skip("a page that stops answering", "no real click gets to the window (Accessibility)");
+  else {
+    const asks = async () => (await wv(t, "_test", { action: "hasSheet" })).value === true;
+    await t.page("setTimeout(() => { for (const end = Date.now() + 7000; Date.now() < end; ); }, 100); return 1");
+    await t.sleep(300);
+    await click(x + 300, y + 300);
+    await t.sleep(1500);
+    t.check("stuck for a moment: nothing is asked", !(await asks()));
+    await t.sleep(2500);
+    t.check("… for longer: whether to wait or reload", (await asks()) && t.events.get("webcontent-unresponsive")?.length === 1, t.events.get("webcontent-unresponsive"));
+    await t.sleep(4000);
+    t.check("… and no more once it answers", !(await asks()));
+  }
 
   // -- print (PDF through the print system: no printer, no panel)
   const pdf = join(dir, "page.pdf");
