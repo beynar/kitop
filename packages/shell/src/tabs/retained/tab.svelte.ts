@@ -345,6 +345,10 @@ export class RetainedTab {
 				if (this.closed || this.ready) return;
 				const back = !!this.entry.state?.[this.group.kit.HISTORY_METADATA_KEY];
 				this.connect();
+				// Its skeleton reads the layouts' data in `page`, as when SvelteKit goes from a page to another.
+				let layout = this.props.tree;
+				while (layout.child) layout = layout.child;
+				this.#state.data = layout.data;
 				const url = new URL(this.entry.url);
 				return back ? this.router!.return_to(url) : this.router!.navigate({ type: 'enter', url, replace_state: true });
 			})

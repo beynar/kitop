@@ -69,6 +69,24 @@ test('a report that takes 1.4 s: its skeleton once, then nothing loads and nothi
 	await until(async () => (await app.platform<string>('window', 'getTitle')) === 'Reports', "the window's title");
 }, 30_000);
 
+test("a skeleton has the layout's data in `page`, none of the page beside it, also once its page was let go", async () => {
+	const seen = (id: string) => app.eval<[string | null, string[]]>(`(() => {
+		const { data } = window.__tabs.retained.pages.find((t) => t.id === '${id}').page;
+		return [${panel(id)}.querySelector('[data-report-loading]').getAttribute('lang'), Object.keys(data)];
+	})()`);
+	await open('/reports?week=last', '[data-report=last]');
+	expect(await app.eval<string[]>(`Object.keys(window.__tabs.retained.focused.page.data)`)).toContain('projects');
+	const report = await app.eval<string>(`window.__tabs.open('/reports', { reuse: false }).id`);
+	await until(() => shown(report, '[data-report-loading]'), 'its skeleton');
+	expect(await seen(report)).toEqual(['en', ['locale']]);
+	await until(() => shown(report, '[data-report=current]'), 'the report');
+	for (const [path, selector] of [['/form', 'input'], ['/calendar', 'button'], ['/board', '[role=tab]']] as const) await open(path, selector);
+	expect(await app.eval(`!${panel(report)}`)).toBe(true); // three pages came since
+	await press(report, '[data-report-loading]');
+	expect(await seen(report)).toEqual(['en', ['locale']]);
+	await until(() => shown(report, '[data-report=current]'), 'the report again');
+}, 30_000);
+
 test('its query changes: the page stays, with its focus and scroll; another param has its skeleton', async () => {
 	const report = await open('/reports', '[data-report=current]');
 	// As a filter does: a link here, to have the options of goto().

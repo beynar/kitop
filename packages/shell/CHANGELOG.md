@@ -2,6 +2,10 @@
 
 Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.dev/reference/versioning) says what each kind of release may change.
 
+## 0.1.11
+
+- Fix `retain`: in a new tab, a `skeleton.svelte` reads your layouts' data in `page.data`, a language or a session for example. It was empty until the page came. It's the same when a page let go by `max` loads again.
+
 ## 0.1.10
 
 - A page's element can take the whole screen: `element.requestFullscreen()`, a video's own button included. It works in a window's page and in a `host.view`, over the app's other views. Escape ends it, and the window comes back as it was. The call was refused before, or the element only filled its view. macOS needs 13 or newer. See [Full screen](https://kitop.beynar.workers.dev/ui/web-view#full-screen).

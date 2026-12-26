@@ -65,7 +65,7 @@ If a Vite plugin generates the routes directory, include the skeletons in its ou
 
 ## Destination props
 
-The skeleton receives the destination's SvelteKit route ID, decoded parameters and URL. The current page's data still belongs to the page you're leaving. A skeleton can ignore all three props.
+The skeleton receives the destination's SvelteKit route ID, decoded parameters and URL. The current page's data still belongs to the page you're leaving. In a new tab that [keeps its page](/ui/tabs#keep-the-pages), `page.data` has the data of your layouts alone, a language or a session for example. A skeleton can ignore all three props.
 
 ```svelte src/routes/documents/[id]/skeleton.svelte
 <script lang="ts">

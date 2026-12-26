@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { page } from '$app/state';
 	import { Skeleton } from 'entasis/skeleton';
 	import type { SkeletonProps } from 'kitop/navigation';
 	import './report.css';
@@ -6,7 +7,7 @@
 	let { params, url }: SkeletonProps = $props();
 </script>
 
-<div class="report" data-report-loading>
+<div class="report" lang={page.data.locale} data-report-loading>
 	<span class="sr-only" role="status">Loading {params.period === 'month' ? 'this month’s' : url.searchParams.get('week') === 'last' ? 'last week’s' : 'this week’s'} report</span>
 	<header>
 		<Skeleton class="h-8 w-68 max-w-full rounded-md" />
