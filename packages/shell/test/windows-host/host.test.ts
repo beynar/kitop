@@ -159,9 +159,15 @@ describe.if(process.platform === "win32" && !!process.env.CI)("on a Windows host
     test("kitop dev --windows: a window, on the dev server", async () => {
       const app: AppHandle = await launch({ dev: { cwd: project }, env, timeout: 180_000 });
       try {
-        await app.waitFor("#clicks", { timeout: 60_000 });
-        await app.click("button");
-        await app.waitFor(() => document.querySelector("#clicks")?.textContent === "1", { timeout: 30_000 });
+        // On a slow machine the first page is there long before its script, and Vite can load it again once its
+        // dependencies are ready: a press before that is lost.
+        await app.waitFor("[data-desktop-hydrated] #clicks", { timeout: 60_000 });
+        let counted = false;
+        for (const end = Date.now() + 60_000; !counted && Date.now() < end; ) {
+          await app.click("button");
+          counted = await app.waitFor(() => Number(document.querySelector("#clicks")?.textContent) > 0, { timeout: 3000 }).then(() => true, () => false);
+        }
+        expect(counted).toBe(true);
       } finally {
         await app.close();
       }

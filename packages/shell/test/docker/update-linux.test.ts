@@ -237,7 +237,9 @@ for (const [name, kind] of Object.entries(kinds)) {
 				expect(await app.eval<string>(startInstall)).toBe('0.2.0');
 				await until('the download to move', () => inOther<boolean>('host.update.progress?.fraction > 0.1'));
 				await app.eval('setTimeout(() => location.reload(), 0), 0');
-				await until('the page to be new', () => app.eval<boolean>(`typeof told === 'undefined' && document.documentElement.hasAttribute('data-desktop-hydrated')`).catch(() => false));
+				// Asked again after a while: a question the page takes with it as it goes has no answer.
+				const isNew = () => app.eval<boolean>(`typeof told === 'undefined' && document.documentElement.hasAttribute('data-desktop-hydrated')`).catch(() => false);
+				await until('the page to be new', () => Promise.race([isNew(), Bun.sleep(2000).then(() => false)]));
 				await until('the new page to follow', () => app.eval<boolean>(`host.update.progress?.phase === 'downloading'`));
 				// Any window can cancel it: a call that joins it, and its signal.
 				await inOther(startInstall);

@@ -144,7 +144,9 @@ export default async (t: Harness) => {
   } else t.check("create a window anchored to the notch", false, island);
   t.check("windows.create anchor: unknown → invalid_args", (await t.call("window", "create", { path: "/", anchor: { to: "moon" }, visible: false })).error?.code === "invalid_args");
   t.check("invalidateShadow", (await t.call("window", "invalidateShadow")).ok);
-  t.check("setRepresentedFilename", (await t.call("window", "setRepresentedFilename", { path: "/etc/hosts" })).ok && (await t.call("window", "setRepresentedFilename", { path: null })).ok);
+  const named = await t.call("window", "setRepresentedFilename", { path: "/etc/hosts" });
+  const unnamed = await t.call("window", "setRepresentedFilename", { path: null });
+  t.check("setRepresentedFilename", named.ok && unnamed.ok, { named, unnamed });
   t.check("setSimpleFullscreen on/off", (await t.call("window", "setSimpleFullscreen", { enabled: true })).ok && (await t.call("window", "isSimpleFullscreen")).value.simpleFullscreen === true && (await t.call("window", "setSimpleFullscreen", { enabled: false })).ok);
   t.check("isOccluded is boolean", typeof (await t.call("window", "isOccluded")).value === "boolean");
   t.check("isHovered shape", typeof (await t.call("window", "isHovered")).value.hovered === "boolean");
