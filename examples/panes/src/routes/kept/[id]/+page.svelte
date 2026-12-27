@@ -36,7 +36,7 @@
 	<title>Kept {params.id}</title>
 	{@html `<style data-kept="${params.id}">.kept-${params.id} { color: rgb(1, 2, 3); }</style>`}
 </svelte:head>
-<svelte:window onkeydown={(e) => e.key === 'k' && keys++} />
+<svelte:window onkeydown={(e) => e.key === 'k' && keys++} onbeforeunload={(e) => seen.unsaved === params.id && e.preventDefault()} />
 
 <article class="kept">
 	<h1>{data.id}</h1>
@@ -44,13 +44,14 @@
 	<p class="address"><Address /></p>
 	<p class="module">{pathInModule()}</p>
 	<p class="greeting">{greet()}</p>
-	<p>loaded <b class="loads">{data.loads}</b>, <b class="navigations">{navigations}</b> navigations, <b class="keys">{keys}</b> keys, <b class="tab">{tab.shown} {tab.focused}</b>, dialog closed <b class="closed">{closed}</b></p>
+	<p>loaded <b class="loads">{data.loads}</b>, <b class="navigations">{navigations}</b> navigations, <b class="keys">{keys}</b> keys, <b class="tab">{tab.shown} {tab.focused}</b>, dialog closed <b class="closed">{closed}</b>, <b class="going">{tab.navigating.type ?? '-'}</b></p>
 	<button class="count" onclick={() => count++}>{count}</button>
 	<label for="field">Field</label> <input id="field" class="text" />
 	<div class="box"><div>Tall</div></div>
 	<a class="next" href="/kept/{params.id}-next">Next</a>
 	<a class="cards" href="/cards/{params.id}" data-sveltekit-preload-data="tap">Cards</a>
 	<button class="late" onclick={async () => { await new Promise((r) => setTimeout(r, 400)); await goto(`/kept/${params.id}-late`); }}>Later</button>
+	<button class="reload" onclick={() => tab.reload()}>Reload</button>
 	<button class="note" onclick={() => pushState('', { note: 'noted' })}>Note</button>
 	<button class="open" onclick={() => dialog.showModal()}>Dialog</button>
 	<dialog bind:this={dialog} onclose={() => closed++}><button autofocus>In the dialog</button></dialog>

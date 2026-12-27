@@ -41,15 +41,18 @@ static void present(NSWindow *parent, NSSavePanel *panel, void (^done)(NSModalRe
 }
 
 static void message_box(PlatformCall *c, BOOL confirm) {
+  // kitop's own question (`standard`, src/tabs): in the app's language, where the app's are as it wrote them.
+  BOOL own = [c boolean:@"standard" or:NO];
+  NSString * (^said)(NSString *) = ^(NSString *text) { return own ? platform_l10n(text) : text; };
   NSAlert *alert = [NSAlert new];
-  alert.messageText = [c string:@"message"] ?: [c string:@"title"] ?: @"";
-  if (NSString *detail = [c string:@"detail"]) alert.informativeText = detail;
+  alert.messageText = said([c string:@"message"] ?: [c string:@"title"] ?: @"");
+  if (NSString *detail = [c string:@"detail"]) alert.informativeText = said(detail);
   NSString *type = [c string:@"type"];
   alert.alertStyle = ([type isEqual:@"critical"] || [type isEqual:@"error"]) ? NSAlertStyleCritical
                      : [type isEqual:@"warning"]                            ? NSAlertStyleWarning
                                                                             : NSAlertStyleInformational;
   NSArray *buttons = [c.args[@"buttons"] isKindOfClass:NSArray.class] ? c.args[@"buttons"] : (confirm ? @[ @"OK", @"Cancel" ] : @[ @"OK" ]);
-  for (id b in buttons) [alert addButtonWithTitle:[b description]];
+  for (id b in buttons) [alert addButtonWithTitle:said([b description])];
   NSInteger cancelId = (NSInteger)[c number:@"cancelId" or:(buttons.count > 1 ? (double)buttons.count - 1 : -1)];
   if (cancelId >= 0 && cancelId < (NSInteger)alert.buttons.count) alert.buttons[cancelId].keyEquivalent = @"\033";
   void (^done)(NSModalResponse) = ^(NSModalResponse r) {

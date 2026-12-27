@@ -302,6 +302,21 @@ bool handle_menu_command(UINT cmd, int nativeWindow) {
 
 static bool append_items(HMENU menu, const json &items, MenuOwner owner, const std::string &ctx, std::string &error, bool legacy);
 
+/// One key can't reload the tab and the window: with `tabs:reload` (<WindowTabs>, or the app's own item) in the bar, it's
+/// the tab's, wherever it is, and the window's Reload stays without a key.
+static bool is_tab_reload(const json &items, UINT vk, UINT mods) {
+  if (!items.is_array()) return false;
+  for (auto &item : items) {
+    if (!item.is_object()) continue;
+    UINT key, with;
+    std::string display, error;
+    if (jstr(item, "id") == "tabs:reload" && jstr(item, "role").empty() && parse_accelerator(jstr(item, "accelerator"), key, with, display, error) && key == vk && with == mods) return true;
+    for (const char *children : {"items", "submenu"})
+      if (item.contains(children) && is_tab_reload(item[children], vk, mods)) return true;
+  }
+  return false;
+}
+
 static bool append_item(HMENU menu, const json &spec, MenuOwner owner, const std::string &ctx, std::string &error, bool legacy) {
   if (!spec.is_object()) {
     error = ctx + ": menu items must be objects";
@@ -362,8 +377,10 @@ static bool append_item(HMENU menu, const json &spec, MenuOwner owner, const std
       error = ctx + ": " + e;
       return false;
     }
-    text += "\t" + display;
-    if (owner == MenuOwner::App && !is_edit_role(role)) g_accels.push_back({vk, mods, cmd});
+    if (owner != MenuOwner::App || role != "reload" || !is_tab_reload(g_app_menus, vk, mods)) {
+      text += "\t" + display;
+      if (owner == MenuOwner::App && !is_edit_role(role)) g_accels.push_back({vk, mods, cmd});
+    }
   }
   g_cmds[cmd] = item;
   if (spec.contains("id") && spec["id"].is_string()) g_ids[spec["id"].get<std::string>()] = cmd;

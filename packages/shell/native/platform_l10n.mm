@@ -86,35 +86,37 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *tables(
       ],
     };
     // <WindowTabs>' Tab menu and Window menu items (src/tabs), worded like Safari's.
-    NSArray *tabKeys = @[ @"Tab", @"New Tab", @"Close Tab", @"Reopen Closed Tab", @"Show Next Tab", @"Show Previous Tab", @"Select Tab", @"Move Tab to New Window", @"Close All" ];
+    NSArray *tabKeys = @[ @"Tab", @"New Tab", @"Reload Tab", @"Close Tab", @"Reopen Closed Tab", @"Show Next Tab", @"Show Previous Tab", @"Select Tab", @"Move Tab to New Window", @"Close All" ];
     NSDictionary<NSString *, NSArray<NSString *> *> *tabRows = @{
-      @"fr" : @[ @"Onglet", @"Nouvel onglet", @"Fermer l’onglet", @"Rouvrir l’onglet fermé", @"Afficher l’onglet suivant", @"Afficher l’onglet précédent", @"Sélectionner l’onglet", @"Déplacer l’onglet vers une nouvelle fenêtre", @"Tout fermer" ],
-      @"de" : @[ @"Tab", @"Neuer Tab", @"Tab schließen", @"Geschlossenen Tab erneut öffnen", @"Nächsten Tab anzeigen", @"Vorherigen Tab anzeigen", @"Tab auswählen", @"Tab in neues Fenster bewegen", @"Alle schließen" ],
-      @"es" : @[ @"Pestaña", @"Nueva pestaña", @"Cerrar pestaña", @"Reabrir pestaña cerrada", @"Mostrar pestaña siguiente", @"Mostrar pestaña anterior", @"Seleccionar pestaña", @"Mover pestaña a una ventana nueva", @"Cerrar todo" ],
-      @"it" : @[ @"Pannello", @"Nuovo pannello", @"Chiudi pannello", @"Riapri pannello chiuso", @"Mostra pannello successivo", @"Mostra pannello precedente", @"Seleziona pannello", @"Sposta pannello in una nuova finestra", @"Chiudi tutto" ],
-      @"pt" : @[ @"Aba", @"Nova Aba", @"Fechar Aba", @"Reabrir Aba Fechada", @"Mostrar Próxima Aba", @"Mostrar Aba Anterior", @"Selecionar Aba", @"Mover Aba para Nova Janela", @"Fechar Tudo" ],
-      @"nl" : @[ @"Tabblad", @"Nieuw tabblad", @"Sluit tabblad", @"Open gesloten tabblad opnieuw", @"Toon volgend tabblad", @"Toon vorig tabblad", @"Selecteer tabblad", @"Verplaats tabblad naar nieuw venster", @"Sluit alles" ],
-      @"ja" : @[ @"タブ", @"新規タブ", @"タブを閉じる", @"閉じたタブを再度開く", @"次のタブを表示", @"前のタブを表示", @"タブを選択", @"タブを新規ウインドウに移動", @"すべてを閉じる" ],
-      @"zh-Hans" : @[ @"标签页", @"新建标签页", @"关闭标签页", @"重新打开已关闭的标签页", @"显示下一个标签页", @"显示上一个标签页", @"选择标签页", @"将标签页移到新窗口", @"全部关闭" ],
-      @"ko" : @[ @"탭", @"새로운 탭", @"탭 닫기", @"닫은 탭 다시 열기", @"다음 탭 보기", @"이전 탭 보기", @"탭 선택", @"탭을 새로운 윈도우로 이동", @"모두 닫기" ],
-      @"ru" : @[ @"Вкладка", @"Новая вкладка", @"Закрыть вкладку", @"Открыть закрытую вкладку", @"Показать следующую вкладку", @"Показать предыдущую вкладку", @"Выбрать вкладку", @"Переместить вкладку в новое окно", @"Закрыть все" ],
+      @"fr" : @[ @"Onglet", @"Nouvel onglet", @"Recharger l’onglet", @"Fermer l’onglet", @"Rouvrir l’onglet fermé", @"Afficher l’onglet suivant", @"Afficher l’onglet précédent", @"Sélectionner l’onglet", @"Déplacer l’onglet vers une nouvelle fenêtre", @"Tout fermer" ],
+      @"de" : @[ @"Tab", @"Neuer Tab", @"Tab neu laden", @"Tab schließen", @"Geschlossenen Tab erneut öffnen", @"Nächsten Tab anzeigen", @"Vorherigen Tab anzeigen", @"Tab auswählen", @"Tab in neues Fenster bewegen", @"Alle schließen" ],
+      @"es" : @[ @"Pestaña", @"Nueva pestaña", @"Recargar pestaña", @"Cerrar pestaña", @"Reabrir pestaña cerrada", @"Mostrar pestaña siguiente", @"Mostrar pestaña anterior", @"Seleccionar pestaña", @"Mover pestaña a una ventana nueva", @"Cerrar todo" ],
+      @"it" : @[ @"Pannello", @"Nuovo pannello", @"Ricarica pannello", @"Chiudi pannello", @"Riapri pannello chiuso", @"Mostra pannello successivo", @"Mostra pannello precedente", @"Seleziona pannello", @"Sposta pannello in una nuova finestra", @"Chiudi tutto" ],
+      @"pt" : @[ @"Aba", @"Nova Aba", @"Recarregar Aba", @"Fechar Aba", @"Reabrir Aba Fechada", @"Mostrar Próxima Aba", @"Mostrar Aba Anterior", @"Selecionar Aba", @"Mover Aba para Nova Janela", @"Fechar Tudo" ],
+      @"nl" : @[ @"Tabblad", @"Nieuw tabblad", @"Laad tabblad opnieuw", @"Sluit tabblad", @"Open gesloten tabblad opnieuw", @"Toon volgend tabblad", @"Toon vorig tabblad", @"Selecteer tabblad", @"Verplaats tabblad naar nieuw venster", @"Sluit alles" ],
+      @"ja" : @[ @"タブ", @"新規タブ", @"タブを再読み込み", @"タブを閉じる", @"閉じたタブを再度開く", @"次のタブを表示", @"前のタブを表示", @"タブを選択", @"タブを新規ウインドウに移動", @"すべてを閉じる" ],
+      @"zh-Hans" : @[ @"标签页", @"新建标签页", @"重新载入标签页", @"关闭标签页", @"重新打开已关闭的标签页", @"显示下一个标签页", @"显示上一个标签页", @"选择标签页", @"将标签页移到新窗口", @"全部关闭" ],
+      @"ko" : @[ @"탭", @"새로운 탭", @"탭 다시 불러오기", @"탭 닫기", @"닫은 탭 다시 열기", @"다음 탭 보기", @"이전 탭 보기", @"탭 선택", @"탭을 새로운 윈도우로 이동", @"모두 닫기" ],
+      @"ru" : @[ @"Вкладка", @"Новая вкладка", @"Перезагрузить вкладку", @"Закрыть вкладку", @"Открыть закрытую вкладку", @"Показать следующую вкладку", @"Показать предыдущую вкладку", @"Выбрать вкладку", @"Переместить вкладку в новое окно", @"Закрыть все" ],
     };
-    // Edit > Spelling and Grammar, worded as AppKit's, and the question about a page that doesn't answer.
+    // Edit > Spelling and Grammar, worded as AppKit's, and the questions about a page: it doesn't answer, it reloads
+    // (src/tabs) with something that isn't saved.
     NSArray *pageKeys = @[
       @"Spelling and Grammar", @"Show Spelling and Grammar", @"Check Document Now", @"Check Spelling While Typing", @"This page isn’t responding",
-      @"You can wait for it, or reload it and lose what isn’t saved in it.", @"Wait"
+      @"You can wait for it, or reload it and lose what isn’t saved in it.", @"Wait",
+      @"Reload this page?", @"Changes you made may not be saved.", @"Cancel"
     ];
     NSDictionary<NSString *, NSArray<NSString *> *> *pageRows = @{
-      @"fr" : @[ @"Orthographe et grammaire", @"Afficher l’orthographe et la grammaire", @"Vérifier le document maintenant", @"Vérifier l’orthographe lors de la saisie", @"Cette page ne répond pas", @"Vous pouvez attendre, ou la recharger et perdre ce qui n’y est pas enregistré.", @"Attendre" ],
-      @"de" : @[ @"Rechtschreibung und Grammatik", @"Rechtschreibung und Grammatik einblenden", @"Dokument jetzt prüfen", @"Während der Texteingabe prüfen", @"Diese Seite reagiert nicht", @"Du kannst warten oder sie neu laden. Nicht Gesichertes geht dabei verloren.", @"Warten" ],
-      @"es" : @[ @"Ortografía y gramática", @"Mostrar ortografía y gramática", @"Comprobar documento ahora", @"Comprobar ortografía al escribir", @"Esta página no responde", @"Puedes esperar o volver a cargarla y perder lo que no esté guardado.", @"Esperar" ],
-      @"it" : @[ @"Ortografia e grammatica", @"Mostra ortografia e grammatica", @"Controlla documento adesso", @"Controlla ortografia durante la scrittura", @"Questa pagina non risponde", @"Puoi attendere oppure ricaricarla e perdere ciò che non è salvato.", @"Attendi" ],
-      @"pt" : @[ @"Ortografia e Gramática", @"Mostrar Ortografia e Gramática", @"Verificar Documento Agora", @"Verificar Ortografia ao Digitar", @"Esta página não está respondendo", @"Você pode esperar ou recarregá-la e perder o que não foi salvo.", @"Esperar" ],
-      @"nl" : @[ @"Spelling en grammatica", @"Toon spelling en grammatica", @"Controleer document nu", @"Controleer spelling tijdens typen", @"Deze pagina reageert niet", @"Je kunt wachten, of de pagina opnieuw laden en verliezen wat niet is bewaard.", @"Wacht" ],
-      @"ja" : @[ @"スペルと文法", @"スペルと文法を表示", @"今すぐ書類をチェック", @"入力中にスペルチェック", @"このページは応答していません", @"応答を待つか、再読み込みすることができます。再読み込みすると、保存されていない内容は失われます。", @"待つ" ],
-      @"zh-Hans" : @[ @"拼写和语法", @"显示拼写和语法", @"立即检查文稿", @"键入时检查拼写", @"此页面没有响应", @"你可以等待，也可以重新载入，但未存储的内容将会丢失。", @"等待" ],
-      @"ko" : @[ @"맞춤법 및 문법", @"맞춤법 및 문법 보기", @"지금 문서 검사", @"입력하는 동안 맞춤법 검사", @"이 페이지가 응답하지 않습니다", @"기다리거나 다시 불러올 수 있습니다. 다시 불러오면 저장되지 않은 내용을 잃게 됩니다.", @"기다리기" ],
-      @"ru" : @[ @"Правописание и грамматика", @"Показать правописание и грамматику", @"Проверить документ сейчас", @"Проверять правописание при вводе", @"Эта страница не отвечает", @"Можно подождать или перезагрузить ее. При перезагрузке несохраненные данные будут потеряны.", @"Ждать" ],
+      @"fr" : @[ @"Orthographe et grammaire", @"Afficher l’orthographe et la grammaire", @"Vérifier le document maintenant", @"Vérifier l’orthographe lors de la saisie", @"Cette page ne répond pas", @"Vous pouvez attendre, ou la recharger et perdre ce qui n’y est pas enregistré.", @"Attendre", @"Recharger cette page ?", @"Vos modifications pourraient ne pas être enregistrées.", @"Annuler" ],
+      @"de" : @[ @"Rechtschreibung und Grammatik", @"Rechtschreibung und Grammatik einblenden", @"Dokument jetzt prüfen", @"Während der Texteingabe prüfen", @"Diese Seite reagiert nicht", @"Du kannst warten oder sie neu laden. Nicht Gesichertes geht dabei verloren.", @"Warten", @"Diese Seite neu laden?", @"Deine Änderungen werden eventuell nicht gesichert.", @"Abbrechen" ],
+      @"es" : @[ @"Ortografía y gramática", @"Mostrar ortografía y gramática", @"Comprobar documento ahora", @"Comprobar ortografía al escribir", @"Esta página no responde", @"Puedes esperar o volver a cargarla y perder lo que no esté guardado.", @"Esperar", @"¿Volver a cargar esta página?", @"Es posible que los cambios no se guarden.", @"Cancelar" ],
+      @"it" : @[ @"Ortografia e grammatica", @"Mostra ortografia e grammatica", @"Controlla documento adesso", @"Controlla ortografia durante la scrittura", @"Questa pagina non risponde", @"Puoi attendere oppure ricaricarla e perdere ciò che non è salvato.", @"Attendi", @"Ricaricare questa pagina?", @"Le modifiche potrebbero non essere salvate.", @"Annulla" ],
+      @"pt" : @[ @"Ortografia e Gramática", @"Mostrar Ortografia e Gramática", @"Verificar Documento Agora", @"Verificar Ortografia ao Digitar", @"Esta página não está respondendo", @"Você pode esperar ou recarregá-la e perder o que não foi salvo.", @"Esperar", @"Recarregar esta página?", @"As alterações feitas podem não ser salvas.", @"Cancelar" ],
+      @"nl" : @[ @"Spelling en grammatica", @"Toon spelling en grammatica", @"Controleer document nu", @"Controleer spelling tijdens typen", @"Deze pagina reageert niet", @"Je kunt wachten, of de pagina opnieuw laden en verliezen wat niet is bewaard.", @"Wacht", @"Deze pagina opnieuw laden?", @"Je wijzigingen worden mogelijk niet bewaard.", @"Annuleer" ],
+      @"ja" : @[ @"スペルと文法", @"スペルと文法を表示", @"今すぐ書類をチェック", @"入力中にスペルチェック", @"このページは応答していません", @"応答を待つか、再読み込みすることができます。再読み込みすると、保存されていない内容は失われます。", @"待つ", @"このページを再読み込みしますか?", @"変更内容が保存されない可能性があります。", @"キャンセル" ],
+      @"zh-Hans" : @[ @"拼写和语法", @"显示拼写和语法", @"立即检查文稿", @"键入时检查拼写", @"此页面没有响应", @"你可以等待，也可以重新载入，但未存储的内容将会丢失。", @"等待", @"要重新载入此页面吗？", @"你所做的更改可能不会存储。", @"取消" ],
+      @"ko" : @[ @"맞춤법 및 문법", @"맞춤법 및 문법 보기", @"지금 문서 검사", @"입력하는 동안 맞춤법 검사", @"이 페이지가 응답하지 않습니다", @"기다리거나 다시 불러올 수 있습니다. 다시 불러오면 저장되지 않은 내용을 잃게 됩니다.", @"기다리기", @"이 페이지를 다시 불러오겠습니까?", @"변경사항이 저장되지 않을 수 있습니다.", @"취소" ],
+      @"ru" : @[ @"Правописание и грамматика", @"Показать правописание и грамматику", @"Проверить документ сейчас", @"Проверять правописание при вводе", @"Эта страница не отвечает", @"Можно подождать или перезагрузить ее. При перезагрузке несохраненные данные будут потеряны.", @"Ждать", @"Перезагрузить эту страницу?", @"Внесенные изменения могут не сохраниться.", @"Отменить" ],
     };
     NSArray *allKeys = [[keys arrayByAddingObjectsFromArray:tabKeys] arrayByAddingObjectsFromArray:pageKeys];
     NSMutableDictionary *out = [NSMutableDictionary new];

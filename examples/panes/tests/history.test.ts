@@ -351,6 +351,40 @@ describe('back and forward, in one tab', () => {
 		expect(await can(live)).toEqual([false, true]);
 	});
 
+	test('a page reloaded keeps its place in it: its entry, its state, those before and ahead', async () => {
+		const a = await open('/kept/a', 'a');
+		await next(a, 'a-next');
+		await next(a, 'a-next-next');
+		await api('back()');
+		await reaches(a, 'a-next');
+		await click(a, '.note');
+		await until(async () => (await state(a)) === 'noted', 'the shallow entry');
+		await api('back()');
+		await until(async () => (await state(a)) === '-', 'the one it is over');
+		const loads = () => inTab<string>(a, `el.querySelector('.loads').textContent`);
+		const [first, length] = [Number(await loads()), await app.eval(`window.__tabs.retained.get('${a}').history.entries.length`)];
+		expect(await api('reload()')).toBe(true);
+		expect([await at(a), await loads(), await can(a), await address()]).toEqual(['a-next', String(first + 1), [true, true], '/kept/a-next']);
+		await api('forward()');
+		await until(async () => (await state(a)) === 'noted', 'the shallow entry');
+		expect(await api('reload()')).toBe(true);
+		expect([await at(a), await state(a), await loads()]).toEqual(['a-next', 'noted', String(first + 2)]);
+		await api('back()');
+		await until(async () => (await state(a)) === '-', 'the one it is over');
+		await api('back()');
+		await reaches(a, 'a');
+		expect(await app.eval(`window.__tabs.retained.get('${a}').history.entries.length`)).toBe(length);
+		// One that sends elsewhere now: its entry is there, and Back goes where it went.
+		await api(`open('/kept/once7?to=/kept/sent')`);
+		const b = await active();
+		await reaches(b, 'once7');
+		await next(b, 'once7-next');
+		await api('back()');
+		await reaches(b, 'sent');
+		expect(await api('reload()')).toBe(true);
+		expect([await at(b), await address(), await can(b)]).toEqual(['sent', '/kept/sent', [false, true]]);
+	});
+
 	test('a reload of the window keeps it', async () => {
 		const a = await open('/kept/a', 'a');
 		await next(a, 'a-next');

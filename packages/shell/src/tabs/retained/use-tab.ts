@@ -20,6 +20,8 @@ export interface CurrentTab {
 	 *  False: nothing that way. Otherwise, in the window's history. */
 	back(): boolean;
 	forward(): boolean;
+	/** Its page made again at its address: see `reload()` of the tabs. */
+	reload(): Promise<boolean>;
 	/** Whether it has a page that way. Reactive. Without `history: 'tab'`, nobody knows: true. */
 	readonly canGoBack: boolean;
 	readonly canGoForward: boolean;
@@ -31,6 +33,7 @@ const WINDOW: CurrentTab = {
 	id: undefined, shown: true, focused: true, page: windowPage, navigating: windowNavigating, goto: (...args) => windowGoto(...args),
 	back: () => WINDOW.canGoBack && go(-1),
 	forward: () => WINDOW.canGoForward && go(1),
+	reload: async () => group()?.reloadFront() ?? (location.reload(), true),
 	get canGoBack() { return group()?.perTab ? group()!.canFront(-1) : true; },
 	get canGoForward() { return group()?.perTab ? group()!.canFront(1) : true; },
 };
@@ -54,6 +57,7 @@ function handle(tab: RetainedTab): CurrentTab {
 				},
 				back: () => (tab.group.perTab ? tab.go(-1) : go(-1)),
 				forward: () => (tab.group.perTab ? tab.go(1) : go(1)),
+				reload: () => tab.reload(),
 				get canGoBack() { return !tab.group.perTab || tab.can(-1); },
 				get canGoForward() { return !tab.group.perTab || tab.can(1); },
 			}),

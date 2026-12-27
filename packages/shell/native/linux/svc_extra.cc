@@ -46,7 +46,44 @@ static std::string mnemonic(const std::string &name) {
   return out;
 }
 
-static GtkWidget *build_menubar(const json &menus, GtkAccelGroup *accel, std::string *error) {
+/// Depth-first visit of every item of the app menus.
+static bool walk(json &items, const std::function<bool(json &)> &fn) {
+  for (auto &it : items) {
+    if (!it.is_object()) continue;
+    if (fn(it)) return true;
+    if (it.contains("submenu") && it["submenu"].is_array() && walk(it["submenu"], fn)) return true;
+  }
+  return false;
+}
+static bool walk_menus(json &menus, const std::function<bool(json &)> &fn) {
+  for (auto &m : menus)
+    if (m.is_object() && m.contains("items") && m["items"].is_array() && walk(m["items"], fn)) return true;
+  return false;
+}
+static bool same_accelerator(const json &item, guint key, GdkModifierType mods) {
+  guint k;
+  GdkModifierType m;
+  std::string error;
+  return item.contains("accelerator") && item["accelerator"].is_string() && parse_accelerator(item["accelerator"].get<std::string>(), &k, &m, &error) && k == key && m == mods;
+}
+
+/// One key can't reload the tab and the window: with `tabs:reload` (<WindowTabs>, or the app's own item) in the bar, it's
+/// the tab's, wherever it is, and the window's Reload stays without a key.
+static void share_reload_key(json &menus) {
+  guint key = 0;
+  GdkModifierType mods = (GdkModifierType)0;
+  walk_menus(menus, [&](json &it) {
+    std::string error;
+    return it.contains("id") && it["id"] == "tabs:reload" && it.contains("accelerator") && it["accelerator"].is_string() && parse_accelerator(it["accelerator"].get<std::string>(), &key, &mods, &error);
+  });
+  if (key) walk_menus(menus, [&](json &it) {
+    if (it.contains("role") && it["role"] == "reload" && same_accelerator(it, key, mods)) it.erase("accelerator");
+    return false;
+  });
+}
+
+static GtkWidget *build_menubar(json menus, GtkAccelGroup *accel, std::string *error) {
+  share_reload_key(menus);
   GtkWidget *bar = gtk_menu_bar_new();
   for (const auto &m : menus) {
     if (!m.is_object()) {
@@ -94,26 +131,12 @@ static void rebuild_menubars() {
     if (Window *w = find_window(id)) attach_app_menu(w);
 }
 
-/// Depth-first visit of every item of the app menus.
-static bool walk(json &items, const std::function<bool(json &)> &fn) {
-  for (auto &it : items) {
-    if (!it.is_object()) continue;
-    if (fn(it)) return true;
-    if (it.contains("submenu") && it["submenu"].is_array() && walk(it["submenu"], fn)) return true;
-  }
-  return false;
-}
-
 static json *find_item(const std::string &id) {
   json *found = nullptr;
-  if (!g_app_menus.is_array()) return nullptr;
-  for (auto &m : g_app_menus)
-    if (m.contains("items") && m["items"].is_array() &&
-        walk(m["items"], [&](json &it) {
-          if (it.contains("id") && (it["id"].is_string() ? it["id"].get<std::string>() : it["id"].dump()) == id) return (found = &it), true;
-          return false;
-        }))
-      break;
+  if (g_app_menus.is_array()) walk_menus(g_app_menus, [&](json &it) {
+    if (it.contains("id") && (it["id"].is_string() ? it["id"].get<std::string>() : it["id"].dump()) == id) return (found = &it), true;
+    return false;
+  });
   return found;
 }
 

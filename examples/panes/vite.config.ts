@@ -7,7 +7,8 @@ export default defineConfig({
 		sveltekit({
 			compilerOptions: {
 				runes: ({ filename }: { filename: string }) => (filename.split(/[/\\]/).includes('node_modules') ? undefined : true)
-			}
+			},
+			experimental: { remoteFunctions: true }
 		}),
 		desktop({ website: false })
 	]

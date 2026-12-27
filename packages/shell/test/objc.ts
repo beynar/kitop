@@ -1,7 +1,7 @@
 // Tiny Objective-C / CoreGraphics bridge for suites: post real notifications
 // (so the native observers are exercised end to end) and synthesize key events.
 // Runs on the harness Worker thread; every call used here is thread-safe.
-import { dlopen, FFIType as T, type Pointer } from "bun:ffi";
+import { CString, dlopen, FFIType as T, type Pointer } from "bun:ffi";
 
 const OBJC = "/usr/lib/libobjc.A.dylib";
 const CF = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
@@ -14,6 +14,7 @@ const rt = dlopen(OBJC, {
 // One objc_msgSend binding per signature (each dlopen gets its own wrapper).
 const msg = (extra: T[]) => dlopen(OBJC, { objc_msgSend: { args: [T.ptr, T.ptr, ...extra], returns: T.ptr } }).symbols.objc_msgSend;
 const send0 = msg([]);
+const send1 = msg([T.ptr]);
 const send2 = msg([T.ptr, T.ptr]);
 const send4b = msg([T.ptr, T.ptr, T.ptr, T.bool]);
 const cf = dlopen(CF, {
@@ -56,6 +57,18 @@ export function postLocal(name: string) {
 export function postDistributed(name: string) {
   const nc = send0(cls("NSDistributedNotificationCenter"), sel("defaultCenter"));
   withString(name, (ns) => send4b(nc, sel("postNotificationName:object:userInfo:deliverImmediately:"), ns, null, null, true));
+}
+
+/** The key equivalent of an item of the menu bar, by its titles ("View", "Reload"). Null: no such item. */
+export function menuKey(...titles: string[]): string | null {
+  let menu = send0(send0(cls("NSApplication"), sel("sharedApplication")), sel("mainMenu"));
+  let item: Pointer | null = null;
+  for (const title of titles) {
+    item = withString(title, (ns) => send1(menu!, sel("itemWithTitle:"), ns));
+    if (!item) return null;
+    menu = send0(item, sel("submenu"));
+  }
+  return new CString(send0(send0(item!, sel("keyEquivalent"))!, sel("UTF8String"))!).toString();
 }
 
 export const CGFlags = { cmd: 0x100000n, shift: 0x20000n, ctrl: 0x40000n, alt: 0x80000n };

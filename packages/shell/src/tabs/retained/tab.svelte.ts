@@ -4,7 +4,7 @@ import { getContext, setContext } from 'svelte';
 import type { Navigation, NavigationTarget } from '$app/navigation';
 import type { Pending } from '../../navigation/pending.svelte.ts';
 import type { RetainedTabs } from './group.svelte.ts';
-import { claim, elementsOf, tabOf } from './leaks.ts';
+import { claim, elementsOf, newPage, tabOf, unsaved } from './leaks.ts';
 
 /** SvelteKit's tree of components: a layout, the page under it (runtime/props.svelte.js). */
 export interface RenderNode {
@@ -45,6 +45,8 @@ export interface Router {
 	_goto: Fn;
 	navigate(options: Where): Promise<void>;
 	return_to(url: URL): Promise<void>;
+	readonly reloading: boolean;
+	reload(url: URL, renewed: Promise<unknown>): Promise<boolean>;
 	refresh_later(stale: Stale): Promise<void>;
 	adopt(index: number, node: BranchNode): void;
 	persist_state(): void;
@@ -97,14 +99,16 @@ export const provideDepth = (depth: number) => void setContext(DEPTH, depth);
 /** Unlike those of the entries left by an earlier page (a reload). */
 let seq = Date.now();
 
-/** The tab whose component is running (its setup, its template, its effects), and whatever it calls then. */
-export function contextTab(): RetainedTab | undefined {
+/** The tab whose component is running (its setup, its template, its effects), and whatever it calls then. Null: one of
+ *  the window's layouts. Undefined: none is running. */
+export function componentTab(): RetainedTab | null | undefined {
 	try {
-		return getContext<RetainedTab | undefined>(KEY);
+		return getContext<RetainedTab | undefined>(KEY) ?? null;
 	} catch {
-		return undefined; // no component running
+		return undefined;
 	}
 }
+export const contextTab = (): RetainedTab | undefined => componentTab() ?? undefined;
 export const provideTab = (tab: RetainedTab) => void setContext(KEY, tab);
 
 /** SvelteKit's `page`, one per tab. */
@@ -175,6 +179,11 @@ const pathTo = (el: Element, root: Element): number[] => {
 	return path;
 };
 
+const put = (el: Element, at: Scrolled) => {
+	if (el.scrollLeft !== at.x) el.scrollLeft = at.x;
+	if (el.scrollTop !== at.y) el.scrollTop = at.y;
+};
+
 export class RetainedTab {
 	/** Its tab's id. A restored tab takes the one the window opened with. */
 	id = $state('');
@@ -184,6 +193,8 @@ export class RetainedTab {
 	running = $state(true);
 	/** It has a page: not before its first navigation is over. */
 	ready = $state(false);
+	/** How many times that page was made again in place: another number, another page. */
+	made = $state(0);
 	readonly group: RetainedTabs;
 	readonly #state = new PageState();
 	#navigation = $state.raw<Navigation | null>(null);
@@ -227,6 +238,8 @@ export class RetainedTab {
 	readonly #inside = new Map<Element, Scrolled>();
 	#lost: { path: number[]; at: Scrolled }[] = [];
 	#loading: Promise<void> | null = null;
+	/** The user is asked whether to lose what isn't saved in its page. */
+	#asked = false;
 
 	constructor(group: RetainedTabs, id: string, url: URL) {
 		this.group = group;
@@ -340,9 +353,10 @@ export class RetainedTab {
 
 	/** Loads its page: the first time, or again once its memory was freed. */
 	load(): Promise<void> {
-		return (this.#loading ??= this.group.connected
+		if (this.#loading) return this.#loading;
+		const loading: Promise<void> = this.group.connected
 			.then(() => {
-				if (this.closed || this.ready) return;
+				if (this.closed || this.ready || this.#loading !== loading) return;
 				const back = !!this.entry.state?.[this.group.kit.HISTORY_METADATA_KEY];
 				this.connect();
 				// Its skeleton reads the layouts' data in `page`, as when SvelteKit goes from a page to another.
@@ -357,15 +371,21 @@ export class RetainedTab {
 				this.#behind = false;
 				this.#traverse();
 			})
-			.finally(() => (this.#loading = null)));
+			.finally(() => {
+				if (this.#loading === loading) this.#loading = null;
+			});
+		return (this.#loading = loading);
 	}
 
 	/** Its page is gone, to load again when it's shown: its place in its history and its scroll stay. */
 	unload(): void {
-		if (this.#panel) this.#lost = [...this.#inside].filter(([el, at]) => this.#panel!.contains(el) && (at.x || at.y)).map(([el, at]) => ({ path: pathTo(el, this.#panel!), at }));
-		this.router?.persist_state();
+		if (this.ready) {
+			this.#lost = this.#scrolled();
+			this.router?.persist_state();
+		}
 		this.router?.stop();
 		this.router = null;
+		this.#loading = null;
 		this.result = null;
 		this.ready = false;
 		this.#left++;
@@ -375,6 +395,45 @@ export class RetainedTab {
 		this.#navigation = null;
 		this.#inside.clear();
 		this.#fresh();
+	}
+
+	/** Its page made again at its address: its loads and what it reads with remote queries run again, and the one on
+	 *  screen stays until then. One at a time. False: the user kept it, or it went elsewhere meanwhile. */
+	async reload(): Promise<boolean> {
+		if (this.closed || this.#asked || this.#asking || this.reloading) return false;
+		if (!this.ready) {
+			// Its first page is on its way, or never came.
+			if (!this.#loading) return true;
+			this.unload();
+			await this.load();
+			return this.ready;
+		}
+		const { key } = this.entry;
+		if (unsaved(this)) {
+			this.#asked = true;
+			try {
+				if (!(await this.group.mayLose(this))) return (this.group.stays(this), false);
+			} finally {
+				this.#asked = false;
+			}
+		}
+		await this.group.connected;
+		if (this.closed || !this.ready || this.entry.key !== key || this.reloading) return false;
+		const renewed = this.group.renew(this);
+		if (this.shown) return this.router!.reload(new URL(this.entry.url), renewed);
+		this.group.letGo(this);
+		return true;
+	}
+	get reloading(): boolean {
+		return !!this.router?.reloading;
+	}
+	/** Another page takes the place of the one on screen, at the same entry or not. */
+	renew(same: boolean): void {
+		this.#left++;
+		this.#lost = same ? this.#scrolled() : [];
+		this.#inside.clear();
+		newPage(this);
+		this.made++;
 	}
 
 	/** How many times its page was let go. */
@@ -474,14 +533,16 @@ export class RetainedTab {
 	}
 	/** A page it went back to sent it elsewhere: that entry, wherever the tab is by now, is the page it ended at. */
 	#redirected(url: URL, moved: Pick<Metadata, 'historyIndex' | 'navigationIndex'>): void {
-		const key = this.group.kit.HISTORY_METADATA_KEY;
 		const { entries, at } = this.#past;
-		const metadata = (entry: Entry) => entry.state?.[key] as Metadata | undefined;
-		const i = entries.findIndex((entry) => metadata(entry)?.historyIndex === moved.historyIndex);
+		const i = entries.findIndex((entry) => (entry.state?.[this.group.kit.HISTORY_METADATA_KEY] as Metadata | undefined)?.historyIndex === moved.historyIndex);
 		if (i < 0) return;
-		const state = { ...entries[i]!.state, [key]: { ...metadata(entries[i]!), ...moved, pageUrl: undefined } };
+		const state = this.#movedTo(entries[i]!, moved);
 		if (i === at) this.#write(state, url, true);
 		else this.#past = { entries: replaced(entries, i, { ...entries[i]!, state, url: new URL(url) }), at };
+	}
+	#movedTo({ state }: Entry, moved: Pick<Metadata, 'historyIndex' | 'navigationIndex'>): Record<string, unknown> {
+		const key = this.group.kit.HISTORY_METADATA_KEY;
+		return { ...state, [key]: { ...(state?.[key] as Metadata | undefined), ...moved, pageUrl: undefined } };
 	}
 	get history(): SavedHistory {
 		const { entries, at } = this.#past;
@@ -596,10 +657,11 @@ export class RetainedTab {
 					else this.#scrollTo(popped ?? { x: 0, y: 0 });
 				}
 				this.#autoscroll = true;
+				if (this.shown) this.#scrollInside();
 			},
 			blur_active_element: (reset: boolean) => {
 				const el = document.activeElement;
-				if (reset && el instanceof HTMLElement && el !== document.body && (this.contains(el) || (this.focused && !tabOf(el)))) el.blur();
+				if (reset && el instanceof HTMLElement && el !== document.body && (this.contains(el) || (this.focused && !this.reloading && !tabOf(el)))) el.blur();
 			},
 			reset_focus: (url: URL) => {
 				if (!this.focused) return;
@@ -655,6 +717,7 @@ export class RetainedTab {
 		this.ready = true;
 		this.result = state;
 		if (moved && this.group.perTab) this.#redirected(state.url, moved);
+		else if (moved && this.reloading) this.#write(this.#movedTo(this.entry, moved), state.url, true);
 		this.group.applied(this);
 	}
 
@@ -711,20 +774,28 @@ export class RetainedTab {
 
 	/** Back on screen, drawn. */
 	restore(): void {
-		const put = (el: Element, at: Scrolled) => {
-			if (el.scrollLeft !== at.x) el.scrollLeft = at.x;
-			if (el.scrollTop !== at.y) el.scrollTop = at.y;
-		};
 		for (let el = this.#panel?.parentElement; el; el = el.parentElement) put(el, this.#around.get(el) ?? { x: 0, y: 0 });
-		for (const { path, at } of this.#lost) {
-			const el = path.reduce<Element | undefined>((node, i) => node?.children[i], this.#panel ?? undefined);
-			if (el) this.#inside.set(el, at);
-		}
-		this.#lost = [];
+		this.#scrollInside();
 		for (const [el, at] of this.#inside) {
 			if (this.contains(el)) put(el, at);
 			else this.#inside.delete(el);
 		}
+	}
+	/** Where its own containers are scrolled, to find them in the page made again. */
+	#scrolled(): { path: number[]; at: Scrolled }[] {
+		const panel = this.#panel;
+		return panel ? [...this.#inside].filter(([el, at]) => panel.contains(el) && (at.x || at.y)).map(([el, at]) => ({ path: pathTo(el, panel), at })) : [];
+	}
+	/** Those of its page before, once this one is there. */
+	#scrollInside(): void {
+		if (!this.ready) return;
+		for (const { path, at } of this.#lost) {
+			const el = path.reduce<Element | undefined>((node, i) => node?.children[i], this.#panel ?? undefined);
+			if (!el) continue;
+			this.#inside.set(el, at);
+			put(el, at);
+		}
+		this.#lost = [];
 	}
 
 	/** The keyboard where it was in its page, once the press on its tab is over. */

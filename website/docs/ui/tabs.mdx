@@ -61,6 +61,7 @@ From there, it's links:
 | `target="_blank"` / ⌘-click, middle click | A new tab on it, in front / in the background — on a `keepAlive` route too: another one, with its own view, running from the start (in the background too) |
 | A link or `goto()` to a `keepAlive` route | Its tab if it's open, else a new one. The view keeps running while you're elsewhere. The previous page or the [route skeleton](/ui/skeletons) stays visible until the view is drawn. The window's address and `page.url` then follow the tab. |
 | ⌘T / the + button | A new tab on `newTab` |
+| ⌘R | [Reload the active tab](#reload-a-tab), and nothing else |
 | ⌘W / × / Delete on a tab | Close the tab (`beforeClose` can keep it); the main window keeps a tab on `newTab` |
 | Drag a tab, or ⇧← ⇧→ on it | Reorder. A regular route tab can move to another window's bar; with at least two tabs, dragging it outside opens a new window. Kept-alive and external tabs stay in their window |
 | Back / Forward | The browser's history, shared by the tabs, or [each tab's own](#back-and-forward-in-each-tab) |
@@ -77,7 +78,7 @@ The main window's tabs are restored at the next launch:
 - A regular active tab: the window opens on its page.
 - A kept-alive active tab: the window opens on the last regular page, then shows the tab's view when ready. Restored kept-alive tabs start after the window page hydrates, subject to `maxViews`.
 - The window title follows the active tab.
-- A native **Tab** menu has ⌘T ⌘W ⇧⌘T ⌃⇥ and ⌘1–9 (in its **Select Tab** submenu). It wins over the page and over a kept-alive tab's view, and only the focused window acts on it. On Linux and Windows these use Ctrl, and Ctrl+9 selects the last tab.
+- A native **Tab** menu has ⌘T ⌘R ⌘W ⇧⌘T ⌃⇥ and ⌘1–9 (in its **Select Tab** submenu). It wins over the page and over a kept-alive tab's view, and only the focused window acts on it. On Linux and Windows these use Ctrl, and Ctrl+9 selects the last tab.
 - With `titleBarStyle: 'hiddenInset'` the bar sits next to the traffic lights: tabs and buttons stay clickable, the empty parts of the strip move the window.
 
 ### Restore the windows too
@@ -89,6 +90,28 @@ A tab dragged out of the window has a window of its own, which by default isn't 
 ```
 
 A window the user closed doesn't come back, nor do its tabs. The windows your code opens with [`restore: true`](/ui/windows#windows-that-open-again) keep their tabs this way too, if their layout has `<WindowTabs>`. A tab keeps its address, title and `data` from one launch to the next, not its state in memory.
+
+### Reload a tab
+
+⌘R (Ctrl+R on Linux and Windows), **Reload Tab** in the Tab menu and `api.reload(id?)` reload one tab, the active one by default. The other tabs and panes don't move, nor do your layout, the address and the history. With [`retain`](#keep-the-pages), the page is made again at its address:
+
+- **The page on screen stays until the new one is ready**, without a skeleton. Meanwhile `navigating` says so, with the type `enter`: in the page, and in your layout for the tab in focus.
+- **Its `load`s run again** and its remote queries are read again, from the server and not from the HTTP cache. A query that takes more than three seconds isn't waited for: its value comes in the new page. Where another tab shows the same query, its value changes there too.
+- **It comes back where it was scrolled**, with what its `snapshot` saves. The rest starts again: its `$state`, what was typed.
+- **A page in error** can come back. The `load`s of the layout with `<WindowTabs>`, and of those above it, run then too: the error may be theirs. Otherwise they don't, since those layouts are every tab's. `invalidateAll()` is for them.
+- **A hidden tab** loads again when it's shown.
+
+`api.reload()` resolves `true` once the new page is there. It resolves `false` when the page stays: the user kept it, it was reloading already, or it went elsewhere meanwhile.
+
+The user is asked first when the page has something to lose, as before a browser's reload: a `beforeNavigate` of type `leave` that it cancels, or a `beforeunload` it listens to and prevents. Only the page that reloads is asked. By default it's a dialog of the system, in the app's language on macOS and in English on Linux and Windows. `confirmReload` asks your way:
+
+```svelte
+<WindowTabs page={children} retain confirmReload={({ tab }) => ask(`Reload ${tab.title}?`, 'What you wrote will be lost.')} />
+```
+
+Without `retain`, the active tab's page is the window's, and the window reloads. A `keepAlive` tab, another site and a tab of [`split`](#split-panes) alone reload their own view. Neither asks anything.
+
+While **Reload Tab** is in the menu bar, the Reload item of a View menu (the `reload` role) has no shortcut if it was the same one. It still reloads the whole window. If your app has a [`bridge.allow`](/host#restricting-pages) list, put `dialog.showMessageBox` in it for the question, and `view.reload` for the tabs with a view of their own.
 
 ### Snippets
 
@@ -122,7 +145,7 @@ A window the user closed doesn't come back, nor do its tabs. The windows your co
 
 If a new tab has a [route skeleton](/ui/skeletons), the window draws it inside the same `embedded` snippet. During this preview, `page` renders the skeleton and `target` supplies the destination. The actual page runs in the tab's own view as usual.
 
-`api` is available as `bind:api` in the browser, and as the `api` argument of the `layout` snippet on the server. It has: `items`, `active`, `open(path | url, { background, reuse })` (`reuse: false`: another tab on a kept-alive route already open), `close(id?)`, `activate(id)`, `reopen()`, `cycle(1 | -1)`, `move(id, index)`, and [`back(id?)`, `forward(id?)`, `canGoBack(id?)`, `canGoForward(id?)`](#back-and-forward-in-each-tab). `api.open('https://…')` shows another site in a tab of its own (external links keep opening the browser); it can't call native APIs and receives none of the app's events. A tab is `{ id, path?, url?, title? }`. Reuse of a kept-alive tab matches the pathname, ignoring query and hash; it activates the existing tab without changing its URL. Use `reuse: false` to open a separate tab with different parameters.
+`api` is available as `bind:api` in the browser, and as the `api` argument of the `layout` snippet on the server. It has: `items`, `active`, `open(path | url, { background, reuse })` (`reuse: false`: another tab on a kept-alive route already open), `close(id?)`, `activate(id)`, `reopen()`, `cycle(1 | -1)`, `move(id, index)`, [`reload(id?)`](#reload-a-tab), and [`back(id?)`, `forward(id?)`, `canGoBack(id?)`, `canGoForward(id?)`](#back-and-forward-in-each-tab). `api.open('https://…')` shows another site in a tab of its own (external links keep opening the browser); it can't call native APIs and receives none of the app's events. A tab is `{ id, path?, url?, title? }`. Reuse of a kept-alive tab matches the pathname, ignoring query and hash; it activates the existing tab without changing its URL. Use `reuse: false` to open a separate tab with different parameters.
 
 A view is drawn over the page: your page's popovers and dialogs can't cover a kept-alive tab or another site. A kept-alive tab's view is see-through: where its page paints nothing, the background of your layout around `content` shows — give the `embedded` page no background of its own and it blends in. Until it signals that the page is ready, the previous tab or the destination’s skeleton stays visible. A load failure ends the wait. After three seconds without a signal, kitop reveals the view unless a skeleton is visible and the platform still reports that the page is loading. A link to a kept-alive route starts loading that tab's view when SvelteKit would preload the link, so the click shows it at once: `data-sveltekit-preload-data="hover"` (the default in `app.html`) preloads once the pointer rests on the link, `"tap"` when it is pressed, `"false"` never. A preloaded view that goes unused is dropped after 5 s; at launch, restored kept-alive tabs start once your page is up.
 
@@ -141,6 +164,7 @@ A view is drawn over the page: your page's popovers and dialogs can't cover a ke
     prewarm: { type: "boolean", default: "false", description: "Keep an extra view ready for the next kept-alive tab: it opens without starting a process or the app — any kept-alive route, by SvelteKit's router." },
     maxViews: { type: "number", description: "Views running at once (kept-alive tabs, other sites): beyond, the least recently shown one is suspended (`data-suspended` on its tab) and its page loads again when shown. The system short of memory (macOS) suspends every hidden one. The active view and the view still on screen are retained during a switch; prewarmed views are separate from this limit. Default: no limit." },
     beforeClose: { type: "({ tab, index }) => boolean | void", description: "A tab is closing: return false to keep it." },
+    confirmReload: { type: "({ tab, index }) => boolean | Promise<boolean>", description: "A tab reloads with something that isn't saved: return false to keep its page. Default: the system asks. See [Reload a tab](#reload-a-tab)." },
     onValueChange: { type: "({ value, tab, index, reason }) => void", description: "The active tab changed: reason 'user', or 'missing' (the active one was closed)." },
     value: { type: "string", description: "The active tab's id (bindable)." },
     api: { type: "TabGroup", description: "The tabs, for your code (bindable)." },
@@ -213,6 +237,7 @@ export async function save(invoice: Invoice) {
 | `tab.id` | Its id in `api.items` |
 | `tab.back()`, `tab.forward()` | A page back or forward in this tab, with [`history: 'tab'`](#back-and-forward-in-each-tab) |
 | `tab.canGoBack`, `tab.canGoForward` | Whether it has a page that way. Reactive |
+| `tab.reload()` | [Reloads this tab](#reload-a-tab) |
 
 Without `retain`, and in your layout, `useTab()` is the window's page: `shown` and `focused` are `true`.
 
@@ -360,7 +385,7 @@ Over a tab that has a view of its own, the swipe is WebKit's: the page slides wi
 - Two pages on screen can have the same `id`, when both panes show one route. Labels and `#fragment` links find the one in their own page. For what you look up yourself, use `$props.id()`, and give radio groups outside of a `<form>` distinct names.
 - All the pages share the window's process: a page that blocks its thread blocks them all. Give a heavy one a `keepAlive` view.
 - An error in a page shows its nearest `+error.svelte` in its own tab. Above the layout that has `<WindowTabs>`, it takes the whole window.
-- A `<form method="POST">` without `enhance` loads the whole window again, as does `location.reload()`. The other tabs then load when shown. What `snapshot()` saved doesn't survive that.
+- A `<form method="POST">` without `enhance` loads the whole window again, as does `location.reload()` (`useTab().reload()` is for the tab alone). The other tabs then load when shown. What `snapshot()` saved doesn't survive that.
 - One remote `form()` used in two tabs is one form. Use `form.for(id)` to tell them apart.
 - The page the window starts with comes with its `<svelte:head>` already in the document: a `<style>` in it stays in effect until its tab closes.
 - In dev, editing the layout that has `<WindowTabs>` mounts it again: only the page in front is kept.

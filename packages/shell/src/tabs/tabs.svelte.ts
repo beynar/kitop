@@ -82,6 +82,8 @@ export interface TabsOptions<T extends TabLike = TabLike> {
 	maxViews?: number;
 	/** A tab is closing (×, ⌘W, a middle click): return false to keep it. */
 	onclose?: (tab: T) => boolean | void;
+	/** Its page has something that isn't saved: whether to reload it all the same. Without an answer, the system asks. */
+	confirmReload?: (tab: T) => boolean | Promise<boolean> | undefined;
 	/** Another tab became the active one: 'user' (a click, a key, a link, your code) or
 	 *  'missing' (the active one was closed or left). */
 	onactivate?: (tab: T, reason: 'user' | 'missing') => void;
@@ -359,6 +361,8 @@ export class TabGroup<T extends TabLike = TabLike> {
 				titled: (id, title) => void (title && this.get(id)?.title !== title && this.update(id, { title } as Partial<Omit<T, 'id'>>)),
 				traverse: (delta) => void this.#traverse(this.activeId ?? '', delta),
 				canTraverse: (delta) => this.#canTraverse(this.activeId ?? '', delta),
+				reload: () => this.reload(),
+				mayLose: (id) => this.#confirmReload(this.get(id)!),
 			},
 			first && !this.isIsolated(first) ? first.id : null,
 			{
@@ -392,6 +396,37 @@ export class TabGroup<T extends TabLike = TabLike> {
 	}
 	canGoForward(id: string = this.activeId ?? ''): boolean {
 		return this.#canTraverse(id, 1);
+	}
+
+	/** The page of a tab (the active one by default) made again at its address: its loads run again, and what it reads
+	 *  with remote queries. The one on screen stays until the new one is there. Nothing else moves: the other tabs, its
+	 *  history, where it's scrolled. A tab with a view of its own reloads it; without `retain`, the window does.
+	 *  False: the user kept what isn't saved in it, it's reloading already, or it went elsewhere meanwhile. */
+	async reload(id: string = this.activeId ?? ''): Promise<boolean> {
+		const tab = this.get(id);
+		if (!tab) return false;
+		if (this.isIsolated(tab)) {
+			if (this.suspended.has(id)) return true; // loads when it's shown
+			return callPlatform('view', 'reload', { id: `${this.id}-${id}` }).then(
+				() => true,
+				() => false,
+			);
+		}
+		if (this.retained) return this.retained.reload(id);
+		if (id === this.activeId) location.reload(); // the others load when they're shown
+		return true;
+	}
+	async #confirmReload(tab: T): Promise<boolean> {
+		const answer = await this.options.confirmReload?.(tab);
+		if (answer !== undefined) return answer;
+		// In the app's language on macOS (platform_l10n.mm).
+		const [message, detail] = ['Reload this page?', 'Changes you made may not be saved.'];
+		try {
+			const { response } = await callPlatform<{ response: number }>('dialog', 'showMessageBox', { type: 'warning', message, detail, buttons: ['Reload', 'Cancel'], cancelId: 1, standard: true });
+			return response === 0;
+		} catch {
+			return confirm(`${message}\n${detail}`); // a browser, or `bridge.allow` without it
+		}
 	}
 
 	/** The swipe back or forward going on, over a tab's page. */
@@ -1622,6 +1657,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 		const act = (id: string): boolean => {
 			if (id === 'tabs:new') this.new();
 			else if (id === 'tabs:close') this.close();
+			else if (id === 'tabs:reload') void this.reload();
 			else if (id === 'tabs:reopen') this.reopen();
 			else if (id === 'tabs:next') this.cycle(1);
 			else if (id === 'tabs:previous') this.cycle(-1);
@@ -1647,6 +1683,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 		if (platformReady()) {
 			const items = [
 				...(this.canCreate ? [{ id: 'tabs:new', label: 'New Tab', accelerator: 'CmdOrCtrl+T' }] : []),
+				{ id: 'tabs:reload', label: 'Reload Tab', accelerator: 'CmdOrCtrl+R' },
 				{ id: 'tabs:close', label: 'Close Tab', accelerator: 'CmdOrCtrl+W' },
 				{ id: 'tabs:reopen', label: 'Reopen Closed Tab', accelerator: 'CmdOrCtrl+Shift+T' },
 				{ type: 'separator' },
@@ -1698,6 +1735,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 				: e.ctrlKey && k === 'tab' ? (e.shiftKey ? 'tabs:previous' : 'tabs:next')
 				: mod && k === 't' ? (e.shiftKey ? 'tabs:reopen' : 'tabs:new')
 				: mod && k === 'w' && !e.shiftKey ? 'tabs:close'
+				: mod && k === 'r' && !e.shiftKey && !e.altKey ? 'tabs:reload'
 				: k === 'f6' && !mod && !e.shiftKey && !e.altKey ? 'tabs:focus-bar'
 				: null;
 			if (id && act(id)) e.preventDefault();

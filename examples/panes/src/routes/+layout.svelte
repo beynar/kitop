@@ -3,7 +3,7 @@
 	import { onMount, setContext } from 'svelte';
 	import { fade } from 'svelte/transition';
 	import { invalidate, invalidateAll, refreshAll } from '$app/navigation';
-	import { page as current } from '$app/state';
+	import { navigating, page as current } from '$app/state';
 	import * as inModule from '#lib/kept.svelte';
 	import { WindowTabs, type SwipeRender, type TabGroup, type TabLike } from 'kitop/tabs';
 
@@ -13,7 +13,7 @@
 	let active = $state<string>();
 	// For the tests: the tabs, and the active one set from outside.
 	$effect(() => {
-		Object.assign(globalThis, { __tabs: tabs, __setValue: (id: string) => (active = id), __invalidateAll: invalidateAll, __invalidate: invalidate, __refreshAll: refreshAll, __module: inModule, __pageUrl: () => current.url.pathname, __pageState: () => current.state });
+		Object.assign(globalThis, { __tabs: tabs, __setValue: (id: string) => (active = id), __invalidateAll: invalidateAll, __invalidate: invalidate, __refreshAll: refreshAll, __module: inModule, __pageUrl: () => current.url.pathname, __pageState: () => current.state, __navigating: () => navigating.type });
 	});
 
 	// VITE_PANES_RETAIN=1: the panes show the pages of this window, kept (tests/retain.test.ts). `account`: everything
@@ -24,6 +24,9 @@
 	// A swipe drawn by the app (tests/history.test.ts).
 	let ownSwipe = $state(false);
 	$effect(() => void Object.assign(globalThis, { __setOwnSwipe: (own: boolean) => (ownSwipe = own) }));
+	// What isn't saved in a page: the tests answer (tests/retain.test.ts), or the system asks.
+	let answers = $state<() => boolean | Promise<boolean>>();
+	$effect(() => void Object.assign(globalThis, { __setAnswers: (fn?: typeof answers) => (answers = fn) }));
 	onMount(() => void ((globalThis as any).__layouts = ((globalThis as any).__layouts ?? 0) + 1));
 
 	const threads = ['Voice models', 'Usage limits', 'Release notes', 'Native menus'];
@@ -36,7 +39,7 @@
 
 <!-- Every tab in its own web view. Drag one to a side of a pane to split it, or use ⌘\ and ⇧⌘\. -->
 {#key account}
-	<WindowTabs page={children} newTab="/" split {retain} keepAlive={['/live', '/live/[id]', '/numbers/[n=int]']} prewarm={import.meta.env.VITE_PANES_PREWARM === '1'} swipe={ownSwipe ? mySwipe : undefined} bind:api={tabs} bind:value={active}>
+	<WindowTabs page={children} newTab="/" split {retain} keepAlive={['/live', '/live/[id]', '/numbers/[n=int]']} prewarm={import.meta.env.VITE_PANES_PREWARM === '1'} swipe={ownSwipe ? mySwipe : undefined} confirmReload={answers} bind:api={tabs} bind:value={active}>
 		{#snippet layout({ content, api })}
 			<div class="shell">
 				<nav class="sidebar">

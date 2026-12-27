@@ -2,6 +2,11 @@
 
 Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.dev/reference/versioning) says what each kind of release may change.
 
+## 0.1.13
+
+- `<WindowTabs>`: ⌘R (Ctrl+R on Linux and Windows), **Reload Tab** in the Tab menu, `api.reload(id?)` and `useTab().reload()` reload one tab. The others don't move, nor do your layout and the history. With `retain`, the page on screen stays until the new one is ready, without a skeleton, and it comes back where it was scrolled. Its `load`s and its remote queries are read again. ⌘R reloaded the whole window before: View > Reload still does, without a shortcut. See [Reload a tab](https://kitop.beynar.workers.dev/ui/tabs#reload-a-tab).
+- With `retain`, a page that has something to lose keeps the user from reloading it by mistake, as in a browser: they are asked when it cancels a `beforeNavigate` of type `leave`, or a `beforeunload`. `confirmReload` asks your way.
+
 ## 0.1.12
 
 - Fix spelling on macOS: misspelled words are underlined while the user types. Since 0.1.10 nothing was, though **Check Spelling While Typing** was checked in the menu: WebKit had read the setting before kitop turned it on. The menu's check now says what WebKit does.

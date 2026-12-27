@@ -65,6 +65,9 @@
 		maxViews?: number;
 		/** A tab is closing: return false to keep it. */
 		beforeClose?: (event: { tab: Tab; index: number }) => boolean | void;
+		/** Its page has something that isn't saved (`beforeNavigate` or `beforeunload` cancelled): whether to
+		 *  reload it all the same. Default: the system asks. */
+		confirmReload?: (event: { tab: Tab; index: number }) => boolean | Promise<boolean>;
 		/** The active tab changed. */
 		onValueChange?: (event: { value: string; tab: Tab; index: number; reason: 'user' | 'missing' }) => void;
 		/** The active tab's id (bindable). */
@@ -97,6 +100,7 @@
 		prewarm = false,
 		maxViews,
 		beforeClose,
+		confirmReload,
 		onValueChange,
 		value = $bindable(),
 		api = $bindable(),
@@ -119,6 +123,7 @@
 			maxViews,
 			newTab: newTab === undefined ? undefined : () => ({ path: newTab }),
 			onclose: (t) => beforeClose?.({ tab: t, index: group.items.findIndex((x: Tab) => x.id === t.id) }),
+			confirmReload: (t) => confirmReload?.({ tab: t, index: group.items.findIndex((x: Tab) => x.id === t.id) }),
 			onactivate: (t, reason) => onValueChange?.({ value: t.id, tab: t, index: group.items.findIndex((x: Tab) => x.id === t.id), reason }),
 		}),
 		{

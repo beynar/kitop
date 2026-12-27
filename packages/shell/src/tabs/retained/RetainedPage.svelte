@@ -29,11 +29,14 @@
 
 {#if tab.running}
 	<div role="tabpanel" data-sd-tabcontent data-sd-retained {...rest} hidden={!tab.shown} {@attach kept?.mount} out:hold>
-		<!-- A block between the two: the page's own transitions don't play when its tab comes and goes. -->
-		{#if tab.ready}
-			{@render children()}
-		{:else}
-			<Skeleton pending={kept?.pending} />
-		{/if}
+		<!-- A block between the two: the page's own transitions don't play when its tab comes and goes, or when it's
+		     made again (`reload`). -->
+		{#key kept?.made}
+			{#if tab.ready}
+				{@render children()}
+			{:else}
+				<Skeleton pending={kept?.pending} />
+			{/if}
+		{/key}
 	</div>
 {/if}

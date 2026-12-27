@@ -1,4 +1,5 @@
 import type { Harness } from "../harness-worker.ts";
+import { menuKey } from "../objc.ts";
 
 export default async (t: Harness) => {
   const set = await t.call("menu", "setAppMenu", {
@@ -27,6 +28,16 @@ export default async (t: Harness) => {
   t.check("insert replaces same name", (await t.call("menu", "insert", { name: "Tools", items: [] })).ok && (await t.call("menu", "items")).value.filter((i: any) => i.text === "Tools").length === 1);
   t.check("remove", (await t.call("menu", "remove", { name: "Tools" })).value?.removed === true);
   t.check("remove unknown", (await t.call("menu", "remove", { name: "Tools" })).value?.removed === false);
+  // One ⌘R: the tab's while <WindowTabs>' menu is there, the window's otherwise.
+  const tab = { name: "Tab", items: [{ id: "tabs:reload", label: "Reload Tab", accelerator: "CmdOrCtrl+R" }] };
+  const keys = () => [menuKey("View", "Reload"), menuKey("Tab", "Reload Tab")];
+  const alone = keys();
+  await t.call("menu", "insert", tab);
+  const both = keys();
+  await t.call("menu", "insert", tab);
+  t.check("⌘R: View > Reload's, then the tab's", JSON.stringify([alone, both, keys()]) === '[["r",null],["","r"],["","r"]]', [alone, both, keys()]);
+  await t.call("menu", "remove", { name: "Tab" });
+  t.check("... and View > Reload's again", menuKey("View", "Reload") === "r");
   t.check("bad role → invalid_args", (await t.call("menu", "setAppMenu", { menus: [{ name: "X", items: [{ role: "teleport" }] }] })).error?.code === "invalid_args");
   t.check("native icon", (await t.call("menu", "insert", { name: "Icons", items: [{ id: "i1", label: "Add", icon: { native: "add" } }] })).ok);
   t.check("setDockMenu", (await t.call("menu", "setDockMenu", { items: [{ id: "dock-new", label: "New Window" }] })).ok);

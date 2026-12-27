@@ -18,6 +18,8 @@ Without any code, a macOS app gets this menu bar, so the usual shortcuts work in
 | View | Reload (Cmd+R), Enter Full Screen (Cmd+Ctrl+F) |
 | Window | Minimize (Cmd+M), Zoom, Close (Cmd+W) |
 
+`<WindowTabs>` adds its **Tab** menu, where Cmd+R [reloads the tab](/ui/tabs#reload-a-tab). View > Reload then has no shortcut.
+
 ## Replacing the app menu
 
 `host.menu.setAppMenu` builds the whole menu bar from named menus, from a page or server code. Call it once at startup: in the root layout's `onMount`, or inside `host.ready()` in `hooks.server.ts`. Item clicks arrive through `host.menu.onAction`.

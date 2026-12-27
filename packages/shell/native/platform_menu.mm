@@ -354,6 +354,29 @@ static NSInteger bar_index(NSString *name) {
   return -1;
 }
 
+static char reloadKeyKey;
+static void each_item(NSMenu *menu, void (^visit)(NSMenuItem *)) {
+  for (NSMenuItem *item in menu.itemArray) {
+    visit(item);
+    if (item.submenu) each_item(item.submenu, visit);
+  }
+}
+/// One key can't reload the tab and the window: with `tabs:reload` (<WindowTabs>, or the app's own item) in the bar, it's
+/// the tab's, wherever it is. The window's Reload stays, without a key, and gets it back when the other one goes.
+static void share_reload_key(void) {
+  __block NSMenuItem *tab = nil;
+  each_item(NSApp.mainMenu, ^(NSMenuItem *item) {
+    if (item.action == @selector(itemAction:) && [item.representedObject isEqual:@"tabs:reload"] && item.keyEquivalent.length && !item.hidden) tab = item;
+  });
+  each_item(NSApp.mainMenu, ^(NSMenuItem *item) {
+    if (item.action != @selector(reload:)) return;
+    NSString *own = item.keyEquivalent.length ? item.keyEquivalent : objc_getAssociatedObject(item, &reloadKeyKey);
+    BOOL taken = tab && [own isEqual:tab.keyEquivalent] && item.keyEquivalentModifierMask == tab.keyEquivalentModifierMask;
+    objc_setAssociatedObject(item, &reloadKeyKey, own, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    item.keyEquivalent = taken ? @"" : own ?: @"";
+  });
+}
+
 void platform_register_menu(void) {
   g_menus = [NSMapTable strongToWeakObjectsMapTable];
   g_items = [NSMapTable strongToWeakObjectsMapTable];
@@ -376,6 +399,7 @@ void platform_register_menu(void) {
       if ([name isEqual:@"Help"]) NSApp.helpMenu = sub;
     }
     NSApp.mainMenu = bar; // first menu = app menu (macOS shows the app name)
+    share_reload_key();
     g_app_menu_spec = [menus mutableCopy];
     [c ok:nil];
   });
@@ -409,6 +433,7 @@ void platform_register_menu(void) {
     if (idx < 0 || idx > bar.numberOfItems) idx = bar.numberOfItems;
     [bar insertItem:top atIndex:idx];
     NSApp.mainMenu = bar;
+    share_reload_key();
     spec_remove(name);
     g_app_menu_spec = g_app_menu_spec ?: [NSMutableArray array];
     NSMutableDictionary *entry = [c.args mutableCopy];
@@ -420,6 +445,7 @@ void platform_register_menu(void) {
     NSString *name = [c string:@"name"] ?: @"";
     NSInteger idx = bar_index(name);
     if (idx >= 0) [NSApp.mainMenu removeItemAtIndex:idx];
+    share_reload_key();
     spec_remove(name);
     [c ok:@{@"removed" : @(idx >= 0), @"name" : name}];
   });
@@ -466,6 +492,7 @@ void platform_register_menu(void) {
     if ([c has:@"visible"]) item.hidden = ![c boolean:@"visible" or:YES];
     if ([c has:@"tooltip"]) item.toolTip = [c string:@"tooltip"];
     if ([c has:@"accelerator"]) apply_accelerator(item, [c string:@"accelerator"]);
+    share_reload_key();
     [c ok:nil];
   });
   platform_register(@"menu", @"get", ^(PlatformCall *c) {

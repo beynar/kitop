@@ -6,7 +6,7 @@ import type { AfterNavigate, Navigation } from '$app/navigation';
 import { samePage, type ViewSkeletons } from '../../navigation/pending.svelte.ts';
 import type { TabLike } from '../tabs.svelte.ts';
 import { comeBack, forget, installOwnership, leave, running, settle, tabOf } from './leaks.ts';
-import { RetainedTab, contextTab, layoutDepth, pageOf, targetOf, type BranchNode, type RenderNode, type Result, type Router, type RouterState, type SavedHistory, type Stale, type Where, type WindowKit } from './tab.svelte.ts';
+import { RetainedTab, componentTab, contextTab, layoutDepth, pageOf, targetOf, type BranchNode, type RenderNode, type Result, type Router, type RouterState, type SavedHistory, type Stale, type Where, type WindowKit } from './tab.svelte.ts';
 
 /** What it needs of the tab group (tabs.svelte.ts). */
 export interface TabsHost {
@@ -27,11 +27,21 @@ export interface TabsHost {
 	addressed(): void;
 	/** A tab's page has a `<title>`. */
 	titled(id: string, title: string): void;
+	/** Something isn't saved in a tab's page: whether the user lets it reload. */
+	mayLose(id: string): Promise<boolean>;
 	/** Back or forward in the active tab, one with a view of its own; whether it can. */
 	traverse(delta: number): void;
 	canTraverse(delta: number): boolean;
+	/** The active tab, whatever it is. */
+	reload(): Promise<boolean>;
 }
 type Fn = (...args: any[]) => any;
+/** What SvelteKit keeps for a remote query, for every page that reads it (runtime/client/remote-functions). */
+type Query = PromiseLike<unknown> & { set(value: unknown): void; fail(error: unknown): void };
+type LiveQuery = { reconnect(): Promise<void> };
+type QueryEntry<R = Query> = { resource: R };
+/** A reload doesn't wait longer for the queries (ms): a slow one arrives in the new page. */
+const QUERIES_WAIT = 3000;
 type Kind = 'before' | 'on' | 'after';
 /** In the entries of the window's history: whose they are, and where they are in it. */
 type Mark = { tab: string; key: number; at: number };
@@ -51,6 +61,22 @@ export const canRetain = (): boolean => !!(import.meta as { env?: { KITOP_RETAIN
 const pathOf = (url: URL) => url.pathname + url.search + url.hash;
 /** Its result depends on the address it was loaded for: it isn't another tab's. */
 const bound = (node: BranchNode): boolean => [node.server?.uses, node.universal?.uses].some((uses) => uses && (uses.url || uses.route || uses.params.size > 0 || uses.search_params.size > 0));
+
+/** Another query like it asks the server. SvelteKit gives the answer to the one the pages read, or it's done here. */
+async function readAgain(query: Query, make: () => Query, own: boolean): Promise<void> {
+	let copy!: Query;
+	const stop = $effect.root(() => {
+		copy = make();
+	});
+	try {
+		const value = await copy;
+		if (value !== undefined) query.set(value);
+	} catch (error) {
+		if (own) query.fail(error);
+	} finally {
+		stop();
+	}
+}
 
 export class RetainedTabs {
 	readonly kit: WindowKit;
@@ -81,6 +107,8 @@ export class RetainedTabs {
 	#recent: RetainedTab[] = [];
 	#layouts: (BranchNode | undefined)[] = [];
 	readonly #stamps = new WeakMap<object, number>();
+	/** Who read each remote query: a tab's page, a layout (null), or code that doesn't say (a load). */
+	readonly #queries = new WeakMap<QueryEntry<unknown>, { make: () => Query; readers: Set<RetainedTab | null> }>();
 	readonly #forward: Record<Kind, Fn>;
 	#disposed = false;
 
@@ -345,11 +373,63 @@ export class RetainedTabs {
 		for (const tab of kept) {
 			if (over <= 0) break;
 			if (tab.shown || tab.id === this.#host.activeId) continue;
-			tab.unload();
-			this.pages = this.pages.filter((t) => t !== tab);
-			void tick().then(() => forget(tab));
+			this.letGo(tab);
 			over--;
 		}
+	}
+	/** Its page goes, and loads again when the tab is shown. */
+	letGo(tab: RetainedTab): void {
+		tab.unload();
+		this.pages = this.pages.filter((t) => t !== tab);
+		void tick().then(() => forget(tab));
+	}
+
+	// --- A page made again (`reload`) ---
+
+	/** False: it stays as it was. One that has no page now loads it when it's shown. */
+	async reload(id: string): Promise<boolean> {
+		return (await this.#tabs.get(id)?.reload()) ?? true;
+	}
+
+	reloadFront(): Promise<boolean> {
+		return this.#host.reload();
+	}
+
+	/** Something isn't saved in its page: on screen, the user says. */
+	mayLose(tab: RetainedTab): Promise<boolean> {
+		if (!tab.shown) this.#host.activate(tab.id);
+		return this.#host.mayLose(tab.id);
+	}
+
+	/** SvelteKit made or found a remote query (kit.ts): `make` makes another like it. */
+	reads(entry: QueryEntry<unknown>, make: () => Query): void {
+		const known = this.#queries.get(entry) ?? { make, readers: new Set() };
+		const reader = componentTab();
+		if (reader !== undefined) known.readers.add(reader);
+		this.#queries.set(entry, known);
+	}
+	/** The remote queries of a tab's page, and those nobody is known to read: its loads', maybe. */
+	*#read<R>(cache: unknown, tab: RetainedTab) {
+		for (const entries of (cache as Map<string, Map<string, QueryEntry<R>>>).values()) {
+			for (const entry of entries.values()) {
+				const known = this.#queries.get(entry);
+				if (known && (!known.readers.size || known.readers.has(tab))) yield { ...entry, make: known.make, own: known.readers.has(tab) };
+			}
+		}
+	}
+
+	/** Reads again what a tab's page reads with remote queries. Those who show a query keep the value it has until the
+	 *  next one is there: no `loading`, no placeholder. Over once they all are, or it takes too long. */
+	renew(tab: RetainedTab): Promise<unknown> {
+		const { query_map, live_query_map } = this.kit.caches;
+		const all: Promise<unknown>[] = [];
+		for (const { resource, make, own } of this.#read<Query>(query_map, tab)) all.push(readAgain(resource, make, own));
+		for (const { resource } of this.#read<LiveQuery>(live_query_map, tab)) all.push(resource.reconnect());
+		return Promise.race([Promise.allSettled(all), new Promise((done) => setTimeout(done, QUERIES_WAIT))]);
+	}
+	/** It was asked whether it can go, and stays: SvelteKit stopped its live queries, as when a window closes. */
+	stays(tab: RetainedTab): void {
+		for (const { resource } of this.#read<LiveQuery>(this.kit.caches.live_query_map, tab)) void resource.reconnect().catch(() => {});
 	}
 
 	// --- Asked by a tab's router ---
@@ -373,7 +453,9 @@ export class RetainedTabs {
 		if (!tab.pending) return;
 		const { from, to } = tab.navigation ?? {};
 		if (!to?.route.id || tab.navigation!.willUnload || !to.params) return tab.pending.cancel();
-		if (tab.ready && !tab.page.error && samePage(from, to)) return tab.pending.cancel();
+		if (tab.reloading || (tab.ready && !tab.page.error && samePage(from, to))) return tab.pending.cancel();
+		// Started again before it came: its skeleton is up already.
+		if (!tab.ready && tab.pending.visible && samePage(tab.pending.visible.props, to)) return;
 		tab.pending.start({ route: { id: to.route.id }, params: to.params, url: to.url } as never);
 	}
 
