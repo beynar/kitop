@@ -53,6 +53,54 @@ export default async (t: Harness) => {
     gone = (await t.page("return window.__same === true").catch(() => true)) === false;
   }
   t.check("... without it, the window reloads", gone);
+  // Ctrl+W: the tab's in a window whose page has <WindowTabs>, the window's in one that hasn't.
+  const windowRoles = { name: "Page", items: [{ label: "Close", role: "close", accelerator: "CmdOrCtrl+W" }, ...reloadRole.items] };
+  const both = { name: "Tab", items: [{ id: "tabs:close", label: "Close Tab", accelerator: "CmdOrCtrl+W" }, { id: "tabs:reload", label: "Reload Tab", accelerator: "CmdOrCtrl+R" }] };
+  const press = async (keys: string) => {
+    const action = t.waitEvent("menuAction", 700);
+    xdotool("key", "--clearmodifiers", keys);
+    return ((await action)?.id ?? null) as string | null;
+  };
+  const windows = async () => ((await t.call("window", "list")).value as unknown[]).length;
+  const plain = async () => {
+    const made = (await t.call("window", "create", { label: "plain", path: "/?plain", width: 300, height: 200 })).value.windowId as number;
+    const inIt = async (code: string) => (await t.call("webview", "executeJavaScript", { windowId: made, code })).value;
+    for (let i = 0; i < 40 && (await inIt("document.readyState === 'complete' && !!window.pcall")) !== true; i++) await t.sleep(100);
+    await t.call("window", "focus", { windowId: made });
+    await t.sleep(400);
+    return inIt;
+  };
+  for (let i = 0; i < 40 && (await t.page("return !!window.pcall").catch(() => false)) !== true; i++) await t.sleep(100);
+  await t.call("menu", "setAppMenu", { menus: [windowRoles] });
+  await t.pageCall("menu", "insert", { ...both, tabs: true });
+  const given = (await t.call("menu", "getAppMenu")).value;
+  t.check("getAppMenu: the menu as it was given", Bun.deepEquals(given, [windowRoles, both]), given);
+  t.check("Ctrl+W and Ctrl+R in a window with tabs: the tab's", (await press("ctrl+w")) === "tabs:close" && (await press("ctrl+r")) === "tabs:reload" && (await windows()) === 1);
+  const inPlain = await plain();
+  await inPlain("(window.__same = true)");
+  t.check("... in one without: the window's, it reloads", (await press("ctrl+r")) === null && (await inPlain("window.__same === true")) !== true);
+  await t.sleep(500);
+  const none = await press("ctrl+w");
+  await t.sleep(300);
+  t.check("... and closes", none === null && (await windows()) === 1, { none, windows: await windows() });
+  const withTabs = await plain();
+  await withTabs(`pcall('menu', 'insert', { ...${JSON.stringify(both)}, tabs: true }).then(() => 1)`);
+  await t.sleep(300);
+  t.check("... Ctrl+Shift+W closes one with tabs", (await press("ctrl+w")) === "tabs:close" && (await windows()) === 2 && (await press("ctrl+shift+w")) === null && (await windows()) === 1, await windows());
+  await t.call("window", "focus");
+  await t.sleep(300);
+  await t.pageCall("menu", "insert", { name: "Tab", tabs: false });
+  await t.page("window.__same = true; return 1");
+  t.check("... <WindowTabs> gone from the page: Ctrl+R is the window's again", (await press("ctrl+r")) === null && (await t.page("return window.__same === true").catch(() => true)) !== true);
+  for (let i = 0; i < 40 && (await t.page("return !!window.pcall").catch(() => false)) !== true; i++) await t.sleep(100);
+  await t.pageCall("menu", "insert", { ...both, tabs: true });
+  const had = await press("ctrl+r");
+  await t.page("setTimeout(() => location.reload(), 50); return 1");
+  await t.sleep(1000);
+  for (let i = 0; i < 40 && (await t.page("return !!window.pcall").catch(() => false)) !== true; i++) await t.sleep(100);
+  await t.page("window.__same = true; return 1");
+  t.check("... so it is once another page took its place", had === "tabs:reload" && (await press("ctrl+r")) === null && (await t.page("return window.__same === true").catch(() => true)) !== true, had);
+  for (let i = 0; i < 40 && (await t.page("return !!window.pcall").catch(() => false)) !== true; i++) await t.sleep(100);
   t.check("menu.addRecentDocument", (await t.call("menu", "addRecentDocument", { path: "/etc/hostname" })).ok);
   // A real popup under a real pointer: a click picks from it, unless closePopup took it down first.
   await t.page("document.body.style.cssText = 'margin:0;height:100vh'; return 1");

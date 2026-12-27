@@ -46,6 +46,33 @@ export default async (t: Harness) => {
   t.check("... the window's while the tab's is hidden", JSON.stringify([hidden, keys()]) === '["r",["","r"]]', [hidden, keys()]);
   await t.call("menu", "remove", { name: "Tab" });
   t.check("... and View > Reload's again", menuKey("View", "View", "Reload") === "r");
+  // ⌘W too, and each its own by window: the tab's where the page has <WindowTabs>, the window's elsewhere.
+  await t.call("menu", "insert", { name: "File", items: [{ role: "close", accelerator: "CmdOrCtrl+W" }] });
+  const withClose = { name: "Tab", items: [{ id: "tabs:close", label: "Close Tab", accelerator: "CmdOrCtrl+W" }, ...tab.items] };
+  const all = () => JSON.stringify([menuKey("File", "Close Window"), menuKey("Tab", "Close Tab"), ...keys()]);
+  const [OF_TAB, OF_WINDOW] = ['["⇧w","w","","r"]', '["w","","r",""]'];
+  const becomes = async (what: string, keys: string) => {
+    for (let i = 0; i < 30 && all() !== keys; i++) await t.sleep(100);
+    t.check(what, all() === keys, all());
+  };
+  await t.call("menu", "insert", withClose);
+  await becomes("⌘W: the tab's, ⇧⌘W closes the window", OF_TAB);
+  await t.call("window", "focus");
+  await t.pageCall("menu", "insert", { ...withClose, tabs: true });
+  await becomes("... in a window whose page has tabs", OF_TAB);
+  t.check("... getAppMenu gives it as it was", (await t.call("menu", "getAppMenu")).value.at(-1).tabs === undefined);
+  const plain = (await t.call("window", "create", { label: "plain", path: "/?plain", width: 300, height: 200 })).value.windowId;
+  await t.call("window", "focus", { windowId: plain });
+  await becomes("... the window's in one without", OF_WINDOW);
+  await t.call("window", "close", { windowId: plain });
+  await t.call("window", "focus", { windowId: 0 });
+  await becomes("... and back", OF_TAB);
+  await t.pageCall("menu", "insert", { name: "Tab", tabs: false });
+  await becomes("... the window's once the page has none", OF_WINDOW);
+  await t.pageCall("menu", "insert", { ...withClose, tabs: true });
+  await becomes("... has some again", OF_TAB);
+  await t.page("setTimeout(() => location.reload(), 50); return 1");
+  await becomes("... or once another page took its place", OF_WINDOW);
   t.check("bad role → invalid_args", (await t.call("menu", "setAppMenu", { menus: [{ name: "X", items: [{ role: "teleport" }] }] })).error?.code === "invalid_args");
   t.check("native icon", (await t.call("menu", "insert", { name: "Icons", items: [{ id: "i1", label: "Add", icon: { native: "add" } }] })).ok);
   t.check("setDockMenu", (await t.call("menu", "setDockMenu", { items: [{ id: "dock-new", label: "New Window" }] })).ok);

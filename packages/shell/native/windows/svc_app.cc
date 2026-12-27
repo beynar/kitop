@@ -237,6 +237,7 @@ void quit_request(const std::string &reason) {
 
 void quit_page_unloaded(int native_id) {
   if (!native_id) return;
+  menu_page_gone(native_id);
   bool voting = false;
   for (auto it = g_quit_handlers.begin(); it != g_quit_handlers.end();) {
     if (it->second.owner != native_id) {

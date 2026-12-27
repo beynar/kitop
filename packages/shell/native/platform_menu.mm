@@ -5,6 +5,7 @@
 // window's web view, and preset submenus appMenu/fileMenu/editMenu/viewMenu/windowMenu/spellingMenu.
 #import <objc/message.h>
 #import <objc/runtime.h>
+#include <set>
 
 #include "platform_internal.h"
 
@@ -365,23 +366,58 @@ static void each_item(NSMenu *menu, void (^visit)(NSMenuItem *)) {
     if (item.submenu) each_item(item.submenu, visit);
   }
 }
-/// One key can't reload the tab and the window: with `tabs:reload` (<WindowTabs>, or the app's own item) in the bar, it's
-/// the tab's, wherever it is. The window's Reload stays, without a key, and gets it back when the other one goes.
-static void share_reload_key(void) {
-  NSMutableSet *taken = [NSMutableSet set];
-  each_item(NSApp.mainMenu, ^(NSMenuItem *item) {
-    NSArray *asked = objc_getAssociatedObject(item, &shortcutKey);
-    if (!asked || item.action != @selector(itemAction:) || ![item.representedObject isEqual:@"tabs:reload"]) return;
-    if (!item.hidden) [taken addObject:asked];
-    item.keyEquivalent = item.hidden ? @"" : asked[0]; // hidden, it would still keep the key from the other
-  });
-  each_item(NSApp.mainMenu, ^(NSMenuItem *item) {
-    NSArray *asked = objc_getAssociatedObject(item, &shortcutKey);
-    if (asked && item.action == @selector(reload:)) item.keyEquivalent = [taken containsObject:asked] ? @"" : asked[0];
-  });
+// The windows whose page has <WindowTabs>. Until one says so, an app's own `tabs:` items are taken to be for all of them.
+static std::set<int> g_tab_pages;
+static BOOL g_tab_pages_told = NO;
+
+/// Whether the shortcuts are the tabs' now: the window with the keyboard has some. Not a panel over it (a popover, a
+/// question): the window under it. With none, as it was: the app is in the background.
+static BOOL keys_are_tabs(NSWindow *key) {
+  static BOOL last = YES;
+  if (!g_tab_pages_told) return YES;
+  if (key && !platform_window_of(key) && [key isKindOfClass:NSPanel.class]) key = NSApp.mainWindow;
+  if (key) last = g_tab_pages.count(platform_window_of(key)) > 0;
+  return last;
+}
+
+/// ⌘W and ⌘R are asked for twice, by <WindowTabs> (or the app's own `tabs:close` and `tabs:reload`) and by the window's
+/// Close and Reload: the tab's in a window that has tabs, the window's in another. The one that has to give it up has no
+/// shortcut meanwhile, except Close: ⇧⌘W, as in a browser.
+static void share_tab_keys(NSWindow *key) {
+  BOOL tabs = keys_are_tabs(key);
+  for (NSArray *pair in @[ @[ @"tabs:close", @"performClose:" ], @[ @"tabs:reload", @"reload:" ] ]) {
+    NSMutableArray<NSMenuItem *> *ofTab = [NSMutableArray array], *ofWindow = [NSMutableArray array];
+    NSMutableSet *tabKeys = [NSMutableSet set], *windowKeys = [NSMutableSet set];
+    each_item(NSApp.mainMenu, ^(NSMenuItem *item) {
+      NSArray *asked = objc_getAssociatedObject(item, &shortcutKey);
+      if (!asked) return;
+      BOOL own = item.action == @selector(itemAction:) && [item.representedObject isEqual:pair[0]];
+      if (!own && item.action != NSSelectorFromString(pair[1])) return;
+      [own ? ofTab : ofWindow addObject:item];
+      if (!item.hidden) [own ? tabKeys : windowKeys addObject:asked];
+    });
+    for (NSMenuItem *item in ofTab) {
+      NSArray *asked = objc_getAssociatedObject(item, &shortcutKey);
+      // Hidden, it would still keep the key from the other.
+      item.keyEquivalent = item.hidden || (!tabs && [windowKeys containsObject:asked]) ? @"" : asked[0];
+    }
+    for (NSMenuItem *item in ofWindow) {
+      NSArray *asked = objc_getAssociatedObject(item, &shortcutKey);
+      NSEventModifierFlags mask = [asked[1] unsignedIntegerValue];
+      BOOL gives = tabs && [tabKeys containsObject:asked];
+      BOOL shifted = gives && item.action == @selector(performClose:) && !(mask & NSEventModifierFlagShift);
+      item.keyEquivalent = gives && !shifted ? @"" : asked[0];
+      item.keyEquivalentModifierMask = shifted ? mask | NSEventModifierFlagShift : mask;
+    }
+  }
+}
+
+void platform_menu_page_gone(int native_id) {
+  if (g_tab_pages.erase(native_id)) share_tab_keys(NSApp.keyWindow);
 }
 
 void platform_register_menu(void) {
+  [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidBecomeKeyNotification object:nil queue:nil usingBlock:^(NSNotification *n) { share_tab_keys(n.object); }];
   g_menus = [NSMapTable strongToWeakObjectsMapTable];
   g_items = [NSMapTable strongToWeakObjectsMapTable];
   platform_register_many(@"menu", @[ @"setAppMenu", @"setApplicationMenu" ], ^(PlatformCall *c) {
@@ -403,13 +439,22 @@ void platform_register_menu(void) {
       if ([name isEqual:@"Help"]) NSApp.helpMenu = sub;
     }
     NSApp.mainMenu = bar; // first menu = app menu (macOS shows the app name)
-    share_reload_key();
+    share_tab_keys(NSApp.keyWindow);
     g_app_menu_spec = [menus mutableCopy];
     [c ok:nil];
   });
   platform_register(@"menu", @"getAppMenu", ^(PlatformCall *c) { [c ok:g_app_menu_spec]; });
   platform_register(@"menu", @"getDockMenu", ^(PlatformCall *c) { [c ok:g_dock_menu_spec]; });
   platform_register(@"menu", @"insert", ^(PlatformCall *c) {
+    // <WindowTabs>, in the page of its window: `tabs` while it's there. False inserts nothing.
+    if ([c has:@"tabs"] && c.callerWindow) {
+      if (![c boolean:@"tabs" or:NO]) {
+        platform_menu_page_gone(c.callerWindow);
+        return [c ok:nil];
+      }
+      g_tab_pages_told = YES;
+      g_tab_pages.insert(c.callerWindow);
+    }
     NSString *name = [c string:@"name"];
     if (!name.length) return [c fail:@"invalid_args" message:@"menu.insert: `name` is required"];
     NSMenuItem *top = [[NSMenuItem alloc] initWithTitle:platform_l10n(name) action:nil keyEquivalent:@""];
@@ -437,11 +482,11 @@ void platform_register_menu(void) {
     if (idx < 0 || idx > bar.numberOfItems) idx = bar.numberOfItems;
     [bar insertItem:top atIndex:idx];
     NSApp.mainMenu = bar;
-    share_reload_key();
+    share_tab_keys(NSApp.keyWindow);
     spec_remove(name);
     g_app_menu_spec = g_app_menu_spec ?: [NSMutableArray array];
     NSMutableDictionary *entry = [c.args mutableCopy];
-    [entry removeObjectForKey:@"index"];
+    [entry removeObjectsForKeys:@[ @"index", @"tabs" ]];
     [g_app_menu_spec addObject:entry];
     [c ok:@{@"inserted" : @YES, @"name" : name}];
   });
@@ -449,7 +494,7 @@ void platform_register_menu(void) {
     NSString *name = [c string:@"name"] ?: @"";
     NSInteger idx = bar_index(name);
     if (idx >= 0) [NSApp.mainMenu removeItemAtIndex:idx];
-    share_reload_key();
+    share_tab_keys(NSApp.keyWindow);
     spec_remove(name);
     [c ok:@{@"removed" : @(idx >= 0), @"name" : name}];
   });
@@ -496,7 +541,7 @@ void platform_register_menu(void) {
     if ([c has:@"visible"]) item.hidden = ![c boolean:@"visible" or:YES];
     if ([c has:@"tooltip"]) item.toolTip = [c string:@"tooltip"];
     if ([c has:@"accelerator"]) apply_accelerator(item, [c string:@"accelerator"]);
-    share_reload_key();
+    share_tab_keys(NSApp.keyWindow);
     [c ok:nil];
   });
   platform_register(@"menu", @"get", ^(PlatformCall *c) {

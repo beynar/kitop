@@ -65,7 +65,7 @@ The same item type is used by application, context, Dock and tray menus. Always 
 
 ### Roles
 
-`MenuItemRole` accepts the following named roles and other strings; an unknown native role rejects with `invalid_args`. Role behavior depends on the backend, so acceptance alone does not guarantee an action.
+`MenuItemRole` accepts the following named roles and other strings; an unknown native role rejects with `invalid_args`. Role behavior depends on the backend, so acceptance alone does not guarantee an action. In a window with [`<WindowTabs>`](/ui/tabs), a `close` item on `CmdOrCtrl+W` moves to `CmdOrCtrl+Shift+W` and a `reload` item on `CmdOrCtrl+R` has no shortcut: those are the tab's.
 
 | Roles | Behavior and support |
 | --- | --- |

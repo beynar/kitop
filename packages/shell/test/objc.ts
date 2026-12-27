@@ -59,7 +59,7 @@ export function postDistributed(name: string) {
   withString(name, (ns) => send4b(nc, sel("postNotificationName:object:userInfo:deliverImmediately:"), ns, null, null, true));
 }
 
-/** The key equivalent of an item of the menu bar, by its titles ("View", "Reload"). Null: no such item. */
+/** The key equivalent of an item of the menu bar, by its titles ("View", "Reload"), "⇧" before it with Shift. Null: no such item. */
 export function menuKey(...titles: string[]): string | null {
   let menu = send0(send0(cls("NSApplication"), sel("sharedApplication")), sel("mainMenu"));
   let item: Pointer | null = null;
@@ -68,7 +68,8 @@ export function menuKey(...titles: string[]): string | null {
     if (!item) return null;
     menu = send0(item, sel("submenu"));
   }
-  return new CString(send0(send0(item!, sel("keyEquivalent"))!, sel("UTF8String"))!).toString();
+  const key = new CString(send0(send0(item!, sel("keyEquivalent"))!, sel("UTF8String"))!).toString();
+  return key && BigInt(send0(item!, sel("keyEquivalentModifierMask")) ?? 0) & CGFlags.shift ? `⇧${key}` : key;
 }
 
 export const CGFlags = { cmd: 0x100000n, shift: 0x20000n, ctrl: 0x40000n, alt: 0x80000n };

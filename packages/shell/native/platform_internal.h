@@ -266,6 +266,8 @@ NSArray<NSString *> *platform_links_take_expected(NSArray<NSString *> *urls);
 void platform_links_expect(int page, NSString *state, NSString *_Nullable redirect);
 void platform_links_heard(int page, int seq);
 void platform_links_page_gone(int page);
+/// Its page is gone, and its <WindowTabs> with it. platform_menu.mm.
+void platform_menu_page_gone(int native_id);
 /// The main window in front. NO when no page can hear yet of what was opened (platform_core.mm).
 BOOL platform_show_for_what_opens(void);
 /// To the page, and to the server code: what waits for them.

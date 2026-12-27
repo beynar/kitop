@@ -141,6 +141,7 @@ void request_quit();
 /// `reason` is a QuitReason of app-lifecycle.ts. Ignored while one is running.
 void quit_request(const std::string &reason);
 void quit_page_unloaded(int native_id); // its guards can't answer: it voted against, if it had to answer
+void menu_page_gone(int native_id); // and its <WindowTabs>: the shortcuts of Close and Reload are the window's
 
 // ---- web views (shell_linux.cc) ------------------------------------------
 /// Creates a WebKitWebView with the page bridge attached (bridge script at

@@ -1710,11 +1710,14 @@ export class TabGroup<T extends TabLike = TabLike> {
 				...(this.#detachable() ? [{ type: 'separator' }, { id: 'tabs:detach', label: 'Move Tab to New Window' }] : []),
 			];
 			const insert = () =>
-				void callPlatform('menu', 'insert', { name: 'Tab', items }).then(
+				// `tabs`: this window has some, so Close Tab and Reload Tab have their shortcuts before Window > Close and View > Reload.
+				void callPlatform('menu', 'insert', { name: 'Tab', items, tabs: true }).then(
 					() => (menu = true),
 					() => (menu = false),
 				);
 			insert();
+			// Its page without them from now on: the shortcuts are the window's again. The menu stays, for the other windows.
+			cleanups.push(() => void callPlatform('menu', 'insert', { name: 'Tab', tabs: false }).catch(() => {}));
 			// The app's menu replaced: it goes in the new one.
 			watchPlatformOp('menu.setAppMenu');
 			watchPlatformOp('menu.setApplicationMenu');

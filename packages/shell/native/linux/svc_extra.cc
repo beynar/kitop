@@ -67,23 +67,42 @@ static bool same_accelerator(const json &item, guint key, GdkModifierType mods) 
   return item.contains("accelerator") && item["accelerator"].is_string() && parse_accelerator(item["accelerator"].get<std::string>(), &k, &m, &error) && k == key && m == mods;
 }
 
-/// One key can't reload the tab and the window: with `tabs:reload` (<WindowTabs>, or the app's own item) in the bar, it's
-/// the tab's, wherever it is, and the window's Reload stays without a key.
-static void share_reload_key(json &menus) {
-  guint key = 0;
-  GdkModifierType mods = (GdkModifierType)0;
-  walk_menus(menus, [&](json &it) {
+// The windows whose page has <WindowTabs>. Until one says so, an app's own `tabs:` items are taken to be for all of them.
+static std::set<int> g_tab_pages;
+static bool g_tab_pages_told = false;
+
+/// Ctrl+W and Ctrl+R are asked for twice, by <WindowTabs> (or the app's own `tabs:close` and `tabs:reload`) and by the
+/// window's Close and Reload: the tab's in a window that has tabs, the window's in another. The one that has to give it
+/// up has no shortcut, except Close: Ctrl+Shift+W, as in a browser.
+static json share_tab_keys(json menus, bool tabs) {
+  static const std::pair<const char *, const char *> kPairs[] = {{"tabs:close", "close"}, {"tabs:reload", "reload"}};
+  for (auto &pair : kPairs) {
+    const char *id = pair.first, *role = pair.second;
+    guint key = 0;
+    GdkModifierType mods = (GdkModifierType)0;
     std::string error;
-    return it.contains("id") && it["id"] == "tabs:reload" && it.contains("accelerator") && it["accelerator"].is_string() && parse_accelerator(it["accelerator"].get<std::string>(), &key, &mods, &error);
-  });
-  if (key) walk_menus(menus, [&](json &it) {
-    if (it.contains("role") && it["role"] == "reload" && same_accelerator(it, key, mods)) it.erase("accelerator");
-    return false;
-  });
+    auto tab = [id](const json &it) { return it.contains("id") && it["id"] == id; };
+    walk_menus(menus, [&](json &it) {
+      return tab(it) && it.contains("accelerator") && it["accelerator"].is_string() && parse_accelerator(it["accelerator"].get<std::string>(), &key, &mods, &error);
+    });
+    if (!key) continue;
+    bool shared = false;
+    walk_menus(menus, [&](json &it) {
+      if (!it.contains("role") || it["role"] != role || !same_accelerator(it, key, mods)) return false;
+      shared = true;
+      if (tabs && it["role"] == "close" && !(mods & GDK_SHIFT_MASK)) it["accelerator"] = "Shift+" + it["accelerator"].get<std::string>();
+      else if (tabs) it.erase("accelerator");
+      return false;
+    });
+    if (shared && !tabs) walk_menus(menus, [&](json &it) {
+      if (tab(it) && same_accelerator(it, key, mods)) it.erase("accelerator");
+      return false;
+    });
+  }
+  return menus;
 }
 
-static GtkWidget *build_menubar(json menus, GtkAccelGroup *accel, std::string *error) {
-  share_reload_key(menus);
+static GtkWidget *build_menubar(const json &menus, GtkAccelGroup *accel, std::string *error) {
   GtkWidget *bar = gtk_menu_bar_new();
   for (const auto &m : menus) {
     if (!m.is_object()) {
@@ -120,7 +139,7 @@ void attach_app_menu(Window *w) {
   gtk_window_add_accel_group(GTK_WINDOW(w->window), w->accel);
   if (!g_app_menus.is_array() || g_app_menus.empty()) return;
   std::string error;
-  w->menubar = build_menubar(g_app_menus, w->accel, &error);
+  w->menubar = build_menubar(share_tab_keys(g_app_menus, !g_tab_pages_told || g_tab_pages.count(w->id)), w->accel, &error);
   if (!w->menubar) return;
   gtk_box_pack_start(GTK_BOX(w->box), w->menubar, FALSE, FALSE, 0);
   if (w->aspect > 0) apply_geometry(w);
@@ -129,6 +148,14 @@ void attach_app_menu(Window *w) {
 static void rebuild_menubars() {
   for (int id : window_ids())
     if (Window *w = find_window(id)) attach_app_menu(w);
+}
+
+void menu_page_gone(int native_id) {
+  if (!g_tab_pages.erase(native_id) || !g_app_menus.is_array() || share_tab_keys(g_app_menus, true) == share_tab_keys(g_app_menus, false)) return;
+  // Later: the window may be closing, and the page that comes may have some too.
+  backend_run_on_main([native_id] {
+    if (Window *w = find_window(native_id)) attach_app_menu(w);
+  });
 }
 
 static json *find_item(const std::string &id) {
@@ -169,6 +196,15 @@ static void register_menu() {
     c->ok();
   });
   reg("menu", "insert", [](CallPtr c) {
+    // <WindowTabs>, in the page of its window: `tabs` while it's there. False inserts nothing.
+    if (c->has("tabs") && c->caller) {
+      if (!c->flag("tabs", false)) {
+        menu_page_gone(c->caller);
+        return c->ok();
+      }
+      g_tab_pages_told = true;
+      g_tab_pages.insert(c->caller);
+    }
     std::string name = c->str("name");
     if (name.empty()) return c->fail("invalid_args", "menu.insert: `name` is required");
     json menus = g_app_menus.is_array() ? g_app_menus : json::array();

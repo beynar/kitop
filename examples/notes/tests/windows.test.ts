@@ -1067,6 +1067,26 @@ describe.skipIf(!process.env.WINDOWS_E2E)('windows: beyond notifications', () =>
 			await reload;
 			await Bun.sleep(300);
 			expect(await app.eval('window.__same')).toBe(true);
+			// Ctrl+W: the tab's where the page has <WindowTabs>, the window's in one that hasn't. There, Ctrl+Shift+W closes it.
+			await op('menu', 'setAppMenu', { menus: [{ name: 'File', items: [{ role: 'close', accelerator: 'Ctrl+W' }] }] });
+			const tabMenu = JSON.stringify({ name: 'Tab', items: [{ label: 'Close Tab', id: 'tabs:close', accelerator: 'Ctrl+W' }], tabs: true });
+			const hasTabs = `(window.__shell.post({ id: 'e2e-tabs', service: 'menu', op: 'insert', args: ${tabMenu} }), true)`;
+			await app.eval(hasTabs);
+			await until('its menu', async () => !!(await op('menu', 'get', { id: 'tabs:close' })));
+			const closeTab = app.nextEvent('menuAction', (e: { id: string }) => e.id === 'tabs:close', 10_000);
+			await win('keys', { title: mainTitle, keys: [0x11, 0x57] }); // Ctrl+W
+			await closeTab;
+			for (const [tabs, keys] of [[false, [0x11, 0x57]], [true, [0x11, 0x10, 0x57]]] as const) {
+				const { windowId } = await op<{ windowId: number }>('window', 'create', { label: 'e2e-keys', title: 'e2e keys', path: '/about', width: 640, height: 480 });
+				await until('its page', async () => (await op('webview', 'executeJavaScript', { windowId, code: `location.pathname === '/about' && !!window.__shell` })) === true, 20_000);
+				await op('window', 'setTitle', { windowId, title: 'e2e keys' });
+				if (tabs) await op('webview', 'executeJavaScript', { windowId, code: hasTabs });
+				await Bun.sleep(500);
+				const closed = app.nextEvent('closed', (e: { windowId: number }) => e.windowId === windowId, 10_000);
+				await win('keys', { title: 'e2e keys', keys: [...keys] });
+				await closed;
+			}
+			expect(await op<unknown[]>('window', 'list')).toHaveLength(1);
 
 			const picked = app.nextEvent('menuAction', (e: { id: string }) => e.id === 'e2e-popup', 15_000);
 			const popup = op('menu', 'popup', { items: [{ label: 'Popup item', id: 'e2e-popup' }] }, 25_000);

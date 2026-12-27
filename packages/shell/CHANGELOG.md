@@ -2,6 +2,12 @@
 
 Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.dev/reference/versioning) says what each kind of release may change.
 
+## 0.1.14
+
+- Fix ⌘W with `<WindowTabs>`: with macOS's default menu, or a `close` item on `CmdOrCtrl+W` of your own, it could close the whole window instead of the tab. It closes the tab, and ⇧⌘W the window. In a window without tabs, ⌘W still closes it. The same on Linux and Windows, with Ctrl.
+- ⌘R reloads a window that has no tabs again, while another window of the app has some.
+- Fix the **Tab** menu on macOS: Split Right, Split Down, Next Pane, Previous Pane, Focus Tab Bar and the items of Select Tab are in the app's language, as the others are.
+
 ## 0.1.13
 
 - `<WindowTabs>`: ⌘R (Ctrl+R on Linux and Windows), **Reload Tab** in the Tab menu, `api.reload(id?)` and `useTab().reload()` reload one tab. The others don't move, nor do your layout and the history. With `retain`, the page on screen stays until the new one is ready, without a skeleton, and it comes back where it was scrolled. Its `load`s and its remote queries are read again. ⌘R reloaded the whole window before: View > Reload still does, without a shortcut. See [Reload a tab](https://kitop.beynar.workers.dev/ui/tabs#reload-a-tab).

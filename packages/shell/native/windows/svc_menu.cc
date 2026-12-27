@@ -144,43 +144,73 @@ UINT current_key_mods() {
   return m;
 }
 
-/// One key can't reload the tab and the window: with `tabs:reload` (<WindowTabs>, or the app's own item) in the bar, it's
-/// the tab's, wherever it is. The window's Reload stays, without a key, and gets it back when the other one goes.
-static bool is_window_reload(const Accel &a) {
-  auto it = g_cmds.find(a.cmd);
-  return it != g_cmds.end() && it->second.role == "reload";
+// The windows whose page has <WindowTabs>. Until one says so, an app's own `tabs:` items are taken to be for all of them.
+static std::set<int> g_tab_pages;
+static bool g_tab_pages_told = false;
+static bool has_tabs(const Window *w) { return !g_tab_pages_told || (w && g_tab_pages.count(w->id)); }
+
+/// Ctrl+W and Ctrl+R are asked for twice, by <WindowTabs> (or the app's own `tabs:close` and `tabs:reload`) and by the
+/// window's Close and Reload: the tab's in a window that has tabs, the window's in another. The one that has to give it
+/// up has no shortcut, except Close: Ctrl+Shift+W, as in a browser.
+static std::string rival_of(const MenuItem &item) {
+  if (item.role == "close" || item.role == "closewindow") return "tabs:close";
+  if (item.role == "reload") return "tabs:reload";
+  return item.role.empty() && (item.id == "tabs:close" || item.id == "tabs:reload") ? "window" : "";
 }
-static bool gives_way(const Accel &a) {
-  return is_window_reload(a) && std::any_of(g_accels.begin(), g_accels.end(), [&](const Accel &b) {
-           auto it = g_cmds.find(b.cmd);
-           return b.vk == a.vk && b.mods == a.mods && it != g_cmds.end() && it->second.role.empty() && it->second.id == "tabs:reload";
-         });
+static bool gives_way(const Accel &a, bool tabs) {
+  auto mine = g_cmds.find(a.cmd);
+  std::string rival = mine == g_cmds.end() ? "" : rival_of(mine->second);
+  if (rival.empty() || (rival == "window") == tabs) return false;
+  return std::any_of(g_accels.begin(), g_accels.end(), [&](const Accel &b) {
+    auto it = g_cmds.find(b.cmd);
+    if (b.vk != a.vk || b.mods != a.mods || it == g_cmds.end()) return false;
+    return tabs ? it->second.role.empty() && it->second.id == rival : rival_of(it->second) == mine->second.id;
+  });
 }
-static void write_text(HMENU root, UINT cmd) {
+static bool moves_to_shift(const Accel &a, bool tabs) { return !(a.mods & MOD_SHIFT) && gives_way(a, tabs) && rival_of(g_cmds[a.cmd]) == "tabs:close"; }
+
+static void write_text(HMENU root, UINT cmd, bool tabs) {
   const MenuItem &item = g_cmds[cmd];
-  bool key = !item.display.empty() && std::none_of(g_accels.begin(), g_accels.end(), [cmd](const Accel &a) { return a.cmd == cmd && gives_way(a); });
-  std::wstring text = wide(key ? item.label + "\t" + item.display : item.label);
+  std::string display = item.display;
+  for (auto &a : g_accels) {
+    if (a.cmd != cmd || !gives_way(a, tabs)) continue;
+    if (!moves_to_shift(a, tabs)) display.clear();
+    else display.insert((a.mods & MOD_CONTROL ? 5 : 0) + (a.mods & MOD_ALT ? 4 : 0), "Shift+"); // "Ctrl+", "Alt+", as parse_accelerator writes them
+  }
+  std::wstring text = wide(display.empty() ? item.label : item.label + "\t" + display);
   MENUITEMINFOW mii{sizeof mii};
   mii.fMask = MIIM_STRING;
   mii.dwTypeData = &text[0];
   SetMenuItemInfoW(root, cmd, FALSE, &mii);
 }
-static void share_reload_key(HMENU root) {
+static void write_tab_keys(HMENU root, bool tabs) {
   for (auto &a : g_accels)
-    if (is_window_reload(a)) write_text(root, a.cmd);
+    if (auto it = g_cmds.find(a.cmd); it != g_cmds.end() && !rival_of(it->second).empty()) write_text(root, a.cmd, tabs);
 }
+
+void menu_page_gone(int native_id) {
+  if (!g_tab_pages.erase(native_id)) return;
+  if (Window *w = find_window(native_id); w && w->menu) {
+    write_tab_keys(w->menu, false);
+    DrawMenuBar(w->hwnd);
+  }
+}
+
+static Window *role_window(int nativeWindow);
 
 bool handle_accelerator(UINT vk, int nativeWindow) {
   if (g_accels.empty()) return false;
   UINT mods = current_key_mods();
-  for (auto &a : g_accels)
-    if (a.vk == vk && a.mods == mods && !gives_way(a)) {
-      UINT cmd = a.cmd;
-      // Off the WebView2 event stack.
-      backend_run_on_main([cmd, nativeWindow] { handle_menu_command(cmd, nativeWindow); });
-      return true;
-    }
-  return false;
+  bool tabs = has_tabs(role_window(nativeWindow));
+  auto asked = [&](const Accel &a) { return a.vk == vk && a.mods == mods && !gives_way(a, tabs); };
+  auto shifted = [&](const Accel &a) { return a.vk == vk && (a.mods | MOD_SHIFT) == mods && moves_to_shift(a, tabs); };
+  auto found = std::find_if(g_accels.begin(), g_accels.end(), asked);
+  if (found == g_accels.end()) found = std::find_if(g_accels.begin(), g_accels.end(), shifted);
+  if (found == g_accels.end()) return false;
+  UINT cmd = found->cmd;
+  // Off the WebView2 event stack.
+  backend_run_on_main([cmd, nativeWindow] { handle_menu_command(cmd, nativeWindow); });
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -420,7 +450,7 @@ HMENU build_menu(const json &items, MenuOwner owner, const std::string &ctx, std
 
 // A menu bar for one window from g_app_menus. Command ids restart at the base
 // for every window so all bars share the same ids.
-static HMENU build_bar(std::string &error) {
+static HMENU build_bar(std::string &error, bool tabs = true) {
   g_next[0] = kBase[0];
   g_accels.clear();
   HMENU bar = CreateMenu();
@@ -434,14 +464,14 @@ static HMENU build_bar(std::string &error) {
     }
     AppendMenuW(bar, MF_POPUP | MF_STRING, reinterpret_cast<UINT_PTR>(sub), wide(jstr(m, "name")).c_str());
   }
-  share_reload_key(bar);
+  write_tab_keys(bar, tabs);
   return bar;
 }
 
 void attach_app_menu(Window *w) {
   if (!g_app_menus.is_array() || g_app_menus.empty()) return;
   std::string error;
-  HMENU bar = build_bar(error);
+  HMENU bar = build_bar(error, has_tabs(w));
   if (!bar) return;
   HMENU old = w->menu;
   w->menu = bar;
@@ -687,6 +717,15 @@ void register_menu() {
     c->ok();
   });
   reg("menu", "insert", [](CallPtr c) {
+    // <WindowTabs>, in the page of its window: `tabs` while it's there. False inserts nothing.
+    if (c->has("tabs") && c->caller) {
+      if (!c->flag("tabs", false)) {
+        menu_page_gone(c->caller);
+        return c->ok();
+      }
+      g_tab_pages_told = true;
+      g_tab_pages.insert(c->caller);
+    }
     std::string name = c->str("name");
     if (name.empty()) return c->fail("invalid_args", "menu.insert: `name` is required");
     json menus = g_app_menus.is_array() ? g_app_menus : json::array();
@@ -779,9 +818,11 @@ void register_menu() {
       mii.fMask = MIIM_STATE;
       mii.fState = (item.enabled ? MFS_ENABLED : MFS_GRAYED) | (item.checked ? MFS_CHECKED : MFS_UNCHECKED);
       SetMenuItemInfoW(root, cmd, FALSE, &mii);
-      write_text(root, cmd);
-      share_reload_key(root);
+      write_text(root, cmd, true);
+      write_tab_keys(root, true);
     }
+    for (int id : window_order())
+      if (Window *w = find_window(id); w && w->menu) write_tab_keys(w->menu, has_tabs(w));
     redraw_bars();
     c->ok();
   });

@@ -86,18 +86,18 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *tables(
       ],
     };
     // <WindowTabs>' Tab menu and Window menu items (src/tabs), worded like Safari's.
-    NSArray *tabKeys = @[ @"Tab", @"New Tab", @"Reload Tab", @"Close Tab", @"Reopen Closed Tab", @"Show Next Tab", @"Show Previous Tab", @"Select Tab", @"Move Tab to New Window", @"Close All" ];
+    NSArray *tabKeys = @[ @"Tab", @"New Tab", @"Reload Tab", @"Close Tab", @"Reopen Closed Tab", @"Show Next Tab", @"Show Previous Tab", @"Select Tab", @"Move Tab to New Window", @"Close All", @"Split Right", @"Split Down", @"Next Pane", @"Previous Pane", @"Focus Tab Bar", @"Last Tab", @"Tab %@" ];
     NSDictionary<NSString *, NSArray<NSString *> *> *tabRows = @{
-      @"fr" : @[ @"Onglet", @"Nouvel onglet", @"Recharger l’onglet", @"Fermer l’onglet", @"Rouvrir l’onglet fermé", @"Afficher l’onglet suivant", @"Afficher l’onglet précédent", @"Sélectionner l’onglet", @"Déplacer l’onglet vers une nouvelle fenêtre", @"Tout fermer" ],
-      @"de" : @[ @"Tab", @"Neuer Tab", @"Tab neu laden", @"Tab schließen", @"Geschlossenen Tab erneut öffnen", @"Nächsten Tab anzeigen", @"Vorherigen Tab anzeigen", @"Tab auswählen", @"Tab in neues Fenster bewegen", @"Alle schließen" ],
-      @"es" : @[ @"Pestaña", @"Nueva pestaña", @"Recargar pestaña", @"Cerrar pestaña", @"Reabrir pestaña cerrada", @"Mostrar pestaña siguiente", @"Mostrar pestaña anterior", @"Seleccionar pestaña", @"Mover pestaña a una ventana nueva", @"Cerrar todo" ],
-      @"it" : @[ @"Pannello", @"Nuovo pannello", @"Ricarica pannello", @"Chiudi pannello", @"Riapri pannello chiuso", @"Mostra pannello successivo", @"Mostra pannello precedente", @"Seleziona pannello", @"Sposta pannello in una nuova finestra", @"Chiudi tutto" ],
-      @"pt" : @[ @"Aba", @"Nova Aba", @"Recarregar Aba", @"Fechar Aba", @"Reabrir Aba Fechada", @"Mostrar Próxima Aba", @"Mostrar Aba Anterior", @"Selecionar Aba", @"Mover Aba para Nova Janela", @"Fechar Tudo" ],
-      @"nl" : @[ @"Tabblad", @"Nieuw tabblad", @"Laad tabblad opnieuw", @"Sluit tabblad", @"Open gesloten tabblad opnieuw", @"Toon volgend tabblad", @"Toon vorig tabblad", @"Selecteer tabblad", @"Verplaats tabblad naar nieuw venster", @"Sluit alles" ],
-      @"ja" : @[ @"タブ", @"新規タブ", @"タブを再読み込み", @"タブを閉じる", @"閉じたタブを再度開く", @"次のタブを表示", @"前のタブを表示", @"タブを選択", @"タブを新規ウインドウに移動", @"すべてを閉じる" ],
-      @"zh-Hans" : @[ @"标签页", @"新建标签页", @"重新载入标签页", @"关闭标签页", @"重新打开已关闭的标签页", @"显示下一个标签页", @"显示上一个标签页", @"选择标签页", @"将标签页移到新窗口", @"全部关闭" ],
-      @"ko" : @[ @"탭", @"새로운 탭", @"탭 다시 불러오기", @"탭 닫기", @"닫은 탭 다시 열기", @"다음 탭 보기", @"이전 탭 보기", @"탭 선택", @"탭을 새로운 윈도우로 이동", @"모두 닫기" ],
-      @"ru" : @[ @"Вкладка", @"Новая вкладка", @"Перезагрузить вкладку", @"Закрыть вкладку", @"Открыть закрытую вкладку", @"Показать следующую вкладку", @"Показать предыдущую вкладку", @"Выбрать вкладку", @"Переместить вкладку в новое окно", @"Закрыть все" ],
+      @"fr" : @[ @"Onglet", @"Nouvel onglet", @"Recharger l’onglet", @"Fermer l’onglet", @"Rouvrir l’onglet fermé", @"Afficher l’onglet suivant", @"Afficher l’onglet précédent", @"Sélectionner l’onglet", @"Déplacer l’onglet vers une nouvelle fenêtre", @"Tout fermer", @"Diviser à droite", @"Diviser vers le bas", @"Panneau suivant", @"Panneau précédent", @"Activer la barre d’onglets", @"Dernier onglet", @"Onglet %@" ],
+      @"de" : @[ @"Tab", @"Neuer Tab", @"Tab neu laden", @"Tab schließen", @"Geschlossenen Tab erneut öffnen", @"Nächsten Tab anzeigen", @"Vorherigen Tab anzeigen", @"Tab auswählen", @"Tab in neues Fenster bewegen", @"Alle schließen", @"Nach rechts teilen", @"Nach unten teilen", @"Nächster Bereich", @"Vorheriger Bereich", @"Tableiste aktivieren", @"Letzter Tab", @"Tab %@" ],
+      @"es" : @[ @"Pestaña", @"Nueva pestaña", @"Recargar pestaña", @"Cerrar pestaña", @"Reabrir pestaña cerrada", @"Mostrar pestaña siguiente", @"Mostrar pestaña anterior", @"Seleccionar pestaña", @"Mover pestaña a una ventana nueva", @"Cerrar todo", @"Dividir a la derecha", @"Dividir hacia abajo", @"Panel siguiente", @"Panel anterior", @"Activar la barra de pestañas", @"Última pestaña", @"Pestaña %@" ],
+      @"it" : @[ @"Pannello", @"Nuovo pannello", @"Ricarica pannello", @"Chiudi pannello", @"Riapri pannello chiuso", @"Mostra pannello successivo", @"Mostra pannello precedente", @"Seleziona pannello", @"Sposta pannello in una nuova finestra", @"Chiudi tutto", @"Dividi a destra", @"Dividi in basso", @"Riquadro successivo", @"Riquadro precedente", @"Attiva la barra dei pannelli", @"Ultimo pannello", @"Pannello %@" ],
+      @"pt" : @[ @"Aba", @"Nova Aba", @"Recarregar Aba", @"Fechar Aba", @"Reabrir Aba Fechada", @"Mostrar Próxima Aba", @"Mostrar Aba Anterior", @"Selecionar Aba", @"Mover Aba para Nova Janela", @"Fechar Tudo", @"Dividir à Direita", @"Dividir Abaixo", @"Próximo Painel", @"Painel Anterior", @"Ativar Barra de Abas", @"Última Aba", @"Aba %@" ],
+      @"nl" : @[ @"Tabblad", @"Nieuw tabblad", @"Laad tabblad opnieuw", @"Sluit tabblad", @"Open gesloten tabblad opnieuw", @"Toon volgend tabblad", @"Toon vorig tabblad", @"Selecteer tabblad", @"Verplaats tabblad naar nieuw venster", @"Sluit alles", @"Splits naar rechts", @"Splits naar beneden", @"Volgend paneel", @"Vorig paneel", @"Activeer tabbladbalk", @"Laatste tabblad", @"Tabblad %@" ],
+      @"ja" : @[ @"タブ", @"新規タブ", @"タブを再読み込み", @"タブを閉じる", @"閉じたタブを再度開く", @"次のタブを表示", @"前のタブを表示", @"タブを選択", @"タブを新規ウインドウに移動", @"すべてを閉じる", @"右に分割", @"下に分割", @"次のペイン", @"前のペイン", @"タブバーをアクティブにする", @"最後のタブ", @"タブ%@" ],
+      @"zh-Hans" : @[ @"标签页", @"新建标签页", @"重新载入标签页", @"关闭标签页", @"重新打开已关闭的标签页", @"显示下一个标签页", @"显示上一个标签页", @"选择标签页", @"将标签页移到新窗口", @"全部关闭", @"向右拆分", @"向下拆分", @"下一个窗格", @"上一个窗格", @"激活标签页栏", @"最后一个标签页", @"标签页 %@" ],
+      @"ko" : @[ @"탭", @"새로운 탭", @"탭 다시 불러오기", @"탭 닫기", @"닫은 탭 다시 열기", @"다음 탭 보기", @"이전 탭 보기", @"탭 선택", @"탭을 새로운 윈도우로 이동", @"모두 닫기", @"오른쪽으로 분할", @"아래로 분할", @"다음 패널", @"이전 패널", @"탭 막대 활성화", @"마지막 탭", @"탭 %@" ],
+      @"ru" : @[ @"Вкладка", @"Новая вкладка", @"Перезагрузить вкладку", @"Закрыть вкладку", @"Открыть закрытую вкладку", @"Показать следующую вкладку", @"Показать предыдущую вкладку", @"Выбрать вкладку", @"Переместить вкладку в новое окно", @"Закрыть все", @"Разделить вправо", @"Разделить вниз", @"Следующая панель", @"Предыдущая панель", @"Активировать панель вкладок", @"Последняя вкладка", @"Вкладка %@" ],
     };
     // Edit > Spelling and Grammar, worded as AppKit's, and the questions about a page: it doesn't answer, it reloads
     // (src/tabs) with something that isn't saved.
@@ -154,8 +154,10 @@ NSString *platform_l10n(NSString *english) {
   NSDictionary *table = current();
   if (!table || !english.length) return english;
   if (NSString *t = table[english]) return t;
-  for (NSString *prefix in @[ @"About ", @"Hide ", @"Quit " ]) {
+  for (NSString *prefix in @[ @"About ", @"Hide ", @"Quit ", @"Tab " ]) {
     if (![english hasPrefix:prefix] || [english isEqual:@"Hide Others"]) continue;
+    // "Tab 1" to "Tab 8": "Tab Size" is an app's own.
+    if ([prefix isEqual:@"Tab "] && (english.length != 5 || !isdigit([english characterAtIndex:4]))) continue;
     if (NSString *format = table[[prefix stringByAppendingString:@"%@"]])
       return [format stringByReplacingOccurrencesOfString:@"%@" withString:[english substringFromIndex:prefix.length]];
   }

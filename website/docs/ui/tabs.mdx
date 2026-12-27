@@ -63,6 +63,8 @@ From there, it's links:
 | ⌘T / the + button | A new tab on `newTab` |
 | ⌘R | [Reload the active tab](#reload-a-tab), and nothing else |
 | ⌘W / × / Delete on a tab | Close the tab (`beforeClose` can keep it); the main window keeps a tab on `newTab` |
+| ⇧⌘W | Close the window, where the menu bar has a Close item on ⌘W (the `close` role), as macOS's default one does |
+| ⇧⌘T | Open the last closed tab again |
 | Drag a tab, or ⇧← ⇧→ on it | Reorder. A regular route tab can move to another window's bar; with at least two tabs, dragging it outside opens a new window. Kept-alive and external tabs stay in their window |
 | Back / Forward | The browser's history, shared by the tabs, or [each tab's own](#back-and-forward-in-each-tab) |
 | Enter on a tab, F6 | Into what it shows; F6 goes back and forth between that and the bar. See [Accessibility](/ui/accessibility#the-keyboard-in-windowtabs) |
@@ -111,7 +113,7 @@ The user is asked first when the page has something to lose, as before a browser
 
 Without `retain`, the active tab's page is the window's, and the window reloads. A `keepAlive` tab, another site and a tab of [`split`](#split-panes) alone reload their own view. Neither asks anything.
 
-While **Reload Tab** is in the menu bar, the Reload item of a View menu (the `reload` role) has no shortcut if it was the same one. It still reloads the whole window. If your app has a [`bridge.allow`](/host#restricting-pages) list, put `dialog.showMessageBox` in it for the question, and `view.reload` for the tabs with a view of their own.
+In a window with tabs, the Reload item of a View menu (the `reload` role) has no shortcut if it was the same one. It still reloads the whole window. If your app has a [`bridge.allow`](/host#restricting-pages) list, put `dialog.showMessageBox` in it for the question, and `view.reload` for the tabs with a view of their own.
 
 ### Snippets
 

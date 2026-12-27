@@ -178,6 +178,7 @@ void platform_page_replaced(int native_id) {
   platform_sessions_page_unloaded(native_id);
   platform_links_page_gone(native_id);
   platform_swipe_page_unloaded(native_id);
+  platform_menu_page_gone(native_id);
 }
 
 void platform_page_unloaded(int native_id) {

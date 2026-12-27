@@ -270,6 +270,7 @@ void request_quit();
 /// reason: api, menu, lastWindowClosed, logout, shutdown, system, signal. Joins one under way.
 void quit_request(const std::string &reason);
 void quit_page_unloaded(int native_id); // its guards can't answer: it voted against, if it had to answer
+void menu_page_gone(int native_id); // and its <WindowTabs>: the shortcuts of Close and Reload are the window's
 /// app.hide, the role too: which windows it took off the screen, for app.showAll.
 void app_hide_windows();
 void app_show_hidden_windows();
