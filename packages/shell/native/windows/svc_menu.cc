@@ -16,9 +16,10 @@
 namespace sd::win {
 
 struct MenuItem {
-  std::string id;    // menuAction id ("" for roles)
-  std::string role;  // lowercase role, "" for custom items
-  std::string label; // without the accelerator text
+  std::string id;      // menuAction id ("" for roles)
+  std::string role;    // lowercase role, "" for custom items
+  std::string label;   // without the accelerator text
+  std::string display; // its accelerator's text
   MenuOwner owner = MenuOwner::App;
   bool legacy = false; // shell_menu_set items emit the raw {"type":"menu"} event
   bool enabled = true, checked = false;
@@ -143,11 +144,37 @@ UINT current_key_mods() {
   return m;
 }
 
+/// One key can't reload the tab and the window: with `tabs:reload` (<WindowTabs>, or the app's own item) in the bar, it's
+/// the tab's, wherever it is. The window's Reload stays, without a key, and gets it back when the other one goes.
+static bool is_window_reload(const Accel &a) {
+  auto it = g_cmds.find(a.cmd);
+  return it != g_cmds.end() && it->second.role == "reload";
+}
+static bool gives_way(const Accel &a) {
+  return is_window_reload(a) && std::any_of(g_accels.begin(), g_accels.end(), [&](const Accel &b) {
+           auto it = g_cmds.find(b.cmd);
+           return b.vk == a.vk && b.mods == a.mods && it != g_cmds.end() && it->second.role.empty() && it->second.id == "tabs:reload";
+         });
+}
+static void write_text(HMENU root, UINT cmd) {
+  const MenuItem &item = g_cmds[cmd];
+  bool key = !item.display.empty() && std::none_of(g_accels.begin(), g_accels.end(), [cmd](const Accel &a) { return a.cmd == cmd && gives_way(a); });
+  std::wstring text = wide(key ? item.label + "\t" + item.display : item.label);
+  MENUITEMINFOW mii{sizeof mii};
+  mii.fMask = MIIM_STRING;
+  mii.dwTypeData = &text[0];
+  SetMenuItemInfoW(root, cmd, FALSE, &mii);
+}
+static void share_reload_key(HMENU root) {
+  for (auto &a : g_accels)
+    if (is_window_reload(a)) write_text(root, a.cmd);
+}
+
 bool handle_accelerator(UINT vk, int nativeWindow) {
   if (g_accels.empty()) return false;
   UINT mods = current_key_mods();
   for (auto &a : g_accels)
-    if (a.vk == vk && a.mods == mods) {
+    if (a.vk == vk && a.mods == mods && !gives_way(a)) {
       UINT cmd = a.cmd;
       // Off the WebView2 event stack.
       backend_run_on_main([cmd, nativeWindow] { handle_menu_command(cmd, nativeWindow); });
@@ -302,21 +329,6 @@ bool handle_menu_command(UINT cmd, int nativeWindow) {
 
 static bool append_items(HMENU menu, const json &items, MenuOwner owner, const std::string &ctx, std::string &error, bool legacy);
 
-/// One key can't reload the tab and the window: with `tabs:reload` (<WindowTabs>, or the app's own item) in the bar, it's
-/// the tab's, wherever it is, and the window's Reload stays without a key.
-static bool is_tab_reload(const json &items, UINT vk, UINT mods) {
-  if (!items.is_array()) return false;
-  for (auto &item : items) {
-    if (!item.is_object()) continue;
-    UINT key, with;
-    std::string display, error;
-    if (jstr(item, "id") == "tabs:reload" && jstr(item, "role").empty() && parse_accelerator(jstr(item, "accelerator"), key, with, display, error) && key == vk && with == mods) return true;
-    for (const char *children : {"items", "submenu"})
-      if (item.contains(children) && is_tab_reload(item[children], vk, mods)) return true;
-  }
-  return false;
-}
-
 static bool append_item(HMENU menu, const json &spec, MenuOwner owner, const std::string &ctx, std::string &error, bool legacy) {
   if (!spec.is_object()) {
     error = ctx + ": menu items must be objects";
@@ -377,10 +389,9 @@ static bool append_item(HMENU menu, const json &spec, MenuOwner owner, const std
       error = ctx + ": " + e;
       return false;
     }
-    if (owner != MenuOwner::App || role != "reload" || !is_tab_reload(g_app_menus, vk, mods)) {
-      text += "\t" + display;
-      if (owner == MenuOwner::App && !is_edit_role(role)) g_accels.push_back({vk, mods, cmd});
-    }
+    text += "\t" + display;
+    item.display = display;
+    if (owner == MenuOwner::App && !is_edit_role(role)) g_accels.push_back({vk, mods, cmd});
   }
   g_cmds[cmd] = item;
   if (spec.contains("id") && spec["id"].is_string()) g_ids[spec["id"].get<std::string>()] = cmd;
@@ -423,6 +434,7 @@ static HMENU build_bar(std::string &error) {
     }
     AppendMenuW(bar, MF_POPUP | MF_STRING, reinterpret_cast<UINT_PTR>(sub), wide(jstr(m, "name")).c_str());
   }
+  share_reload_key(bar);
   return bar;
 }
 
@@ -747,39 +759,28 @@ void register_menu() {
       return c->fail("invalid_args", "menu.update: unknown item id `" + id + "`");
     UINT cmd = it->second;
     MenuItem &item = g_cmds[cmd];
-    std::string text = c->str("text", c->str("label", item.label));
-    item.label = text;
+    item.label = c->str("text", c->str("label", item.label));
     if (c->has("enabled")) item.enabled = c->flag("enabled", true);
     if (c->has("checked")) item.checked = c->flag("checked", false);
-    std::string display;
     std::string accel = c->str("accelerator");
     if (!accel.empty()) {
       UINT vk, mods;
-      std::string e;
-      if (parse_accelerator(accel, vk, mods, display, e) && item.owner == MenuOwner::App) {
-        g_accels.erase(std::remove_if(g_accels.begin(), g_accels.end(), [cmd](const Accel &a) { return a.cmd == cmd; }), g_accels.end());
-        if (!is_edit_role(item.role)) g_accels.push_back({vk, mods, cmd});
+      std::string display, e;
+      if (parse_accelerator(accel, vk, mods, display, e)) {
+        item.display = display;
+        if (item.owner == MenuOwner::App) {
+          g_accels.erase(std::remove_if(g_accels.begin(), g_accels.end(), [cmd](const Accel &a) { return a.cmd == cmd; }), g_accels.end());
+          if (!is_edit_role(item.role)) g_accels.push_back({vk, mods, cmd});
+        }
       }
     }
     for (HMENU root : all_roots()) {
-      std::wstring full = wide(display.empty() ? text : text + "\t" + display);
-      if (display.empty()) { // keep the existing accelerator text
-        wchar_t buf[512];
-        MENUITEMINFOW cur{sizeof cur};
-        cur.fMask = MIIM_STRING;
-        cur.dwTypeData = buf;
-        cur.cch = 511;
-        if (GetMenuItemInfoW(root, cmd, FALSE, &cur)) {
-          std::wstring old(buf, cur.cch);
-          auto tab = old.find(L'\t');
-          if (tab != std::wstring::npos) full += old.substr(tab);
-        }
-      }
       MENUITEMINFOW mii{sizeof mii};
-      mii.fMask = MIIM_STRING | MIIM_STATE;
-      mii.dwTypeData = &full[0];
+      mii.fMask = MIIM_STATE;
       mii.fState = (item.enabled ? MFS_ENABLED : MFS_GRAYED) | (item.checked ? MFS_CHECKED : MFS_UNCHECKED);
       SetMenuItemInfoW(root, cmd, FALSE, &mii);
+      write_text(root, cmd);
+      share_reload_key(root);
     }
     redraw_bars();
     c->ok();

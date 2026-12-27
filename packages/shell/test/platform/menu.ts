@@ -36,6 +36,10 @@ export default async (t: Harness) => {
   const both = keys();
   await t.call("menu", "insert", tab);
   t.check("⌘R: View > Reload's, then the tab's", JSON.stringify([alone, both, keys()]) === '[["r",null],["","r"],["","r"]]', [alone, both, keys()]);
+  await t.call("menu", "update", { id: "tabs:reload", accelerator: "Cmd+Alt+R" });
+  const apart = keys();
+  await t.call("menu", "update", { id: "tabs:reload", accelerator: "CmdOrCtrl+R" });
+  t.check("... each its own once the tab's is another key", JSON.stringify([apart, keys()]) === '[["r","r"],["","r"]]', [apart, keys()]);
   await t.call("menu", "remove", { name: "Tab" });
   t.check("... and View > Reload's again", menuKey("View", "Reload") === "r");
   t.check("bad role → invalid_args", (await t.call("menu", "setAppMenu", { menus: [{ name: "X", items: [{ role: "teleport" }] }] })).error?.code === "invalid_args");

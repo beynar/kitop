@@ -25,6 +25,7 @@ export const FILES = {
   router: new RegExp(`${KIT}client[\\\\/]client\\.js\\?(?:.*&)?${ROUTER_QUERY}(?:&|$)`),
   snapshots: file("client/snapshots.js"),
   queries: file("client/remote-functions/cache.svelte.js"),
+  remote: file("client/remote-functions/(?:shared.svelte|query-batch.svelte|query/index|query-live/iterator|query-live/instance.svelte).js"),
   state: file("app/state/client.svelte.js"),
   forms: file("app/forms/client.js"),
   root: file("components/root.svelte"),
@@ -173,7 +174,7 @@ export function tabRouter(code: string, id: string): Edited {
   }
   if (values.size) throw new Unsupported(`no ${[...values].join(", ")} in client.js`);
   if (body.some((n, i) => n.type === "ImportDeclaration" && body.slice(0, i).some((b) => b.type !== "ImportDeclaration"))) throw new Unsupported("client.js has imports after its code");
-  const missing = [...TAB_API, "server_fallback", "load_root_error_page", "load_nearest_error_page", "apply_navigation_result", "has_changed", "get_navigation_intent", "load_node", "restore_snapshot", "_start_router"].filter((name) => !functions.has(name));
+  const missing = [...TAB_API, "server_fallback", "load_root_error_page", "load_nearest_error_page", "apply_navigation_result", "has_changed", "get_navigation_intent", "load_node", "create_navigation", "restore_snapshot", "_start_router"].filter((name) => !functions.has(name));
   if (missing.length) throw new Unsupported(`no ${missing.join(", ")}() in client.js`);
   // A global needs no import; the others are SvelteKit's, and would be missed under another name.
   const globals = ["history", "location", "addEventListener", "scrollTo"];
@@ -185,8 +186,9 @@ export function tabRouter(code: string, id: string): Edited {
   // An entry gone to whose page hasn't come has nothing on screen to keep.
   change("history_info[index].scroll = scroll_state();", "if (kitop_here()) (history_info[index] ??= {}).scroll = scroll_state();");
   change("if (props.components.some((c) => c?.snapshot)) {", "if (kitop_here() && props.components.some((c) => c?.snapshot)) {");
-  // Where a navigation goes is the tabs' to say: a route outside their layout, one with a tab of its own.
-  change("\taccept();\n\n", "\tif (intent && (await kitop_tab.elsewhere(intent.route, { type, url, reset, replace_state, state, persist_state, event, intent, action_result }))) {\n\t\tif (navigation_token === nav_token) navigation_token = prev_token;\n\t\tif (invalidation_token === nav_token) invalidation_token = prev_invalidation_token;\n\t\tnav.fulfil(undefined);\n\t\treturn;\n\t}\n\n\tif (navigation_token !== nav_token) {\n\t\tnav.reject(new Error('navigation aborted'));\n\t\treturn kitop_tab.superseded(event);\n\t}\n\tif (popped) kitop_tab.answered(event);\n\telse kitop_tab.superseded();\n\taccept();\n\n");
+  // Where a navigation goes is the tabs' to say: a route outside their layout, one with a tab of its own. A page
+  // that sends there has nothing more to wait for.
+  change("\taccept();\n\n", "\tif (intent && (await kitop_tab.elsewhere(intent.route, { type, url, reset, replace_state, state, persist_state, event, intent, action_result }))) {\n\t\tif (navigation_token === nav_token) navigation_token = prev_token;\n\t\tif (invalidation_token === nav_token) invalidation_token = prev_invalidation_token;\n\t\tif (redirect_count > 0 && navigation_token === nav_token) {\n\t\t\tis_navigating = false;\n\t\t\tset_navigation(null);\n\t\t}\n\t\tnav.fulfil(undefined);\n\t\treturn;\n\t}\n\n\tif (navigation_token !== nav_token) {\n\t\tnav.reject(new Error('navigation aborted'));\n\t\treturn kitop_tab.superseded(event);\n\t}\n\tif (popped) kitop_tab.answered(event);\n\telse kitop_tab.superseded();\n\taccept();\n\n");
   // Another navigation began while this one looked for its route: it would ask `beforeNavigate`, and take back a
   // traversal, for a place the tab has left.
   change("\tintent ??= await get_navigation_intent(url, false);", "\tintent ??= await get_navigation_intent(url, false);\n\tif (navigation_token !== nav_token) return kitop_tab.superseded(event ?? {});");
@@ -194,7 +196,7 @@ export function tabRouter(code: string, id: string): Edited {
   change("navigation_index === current_navigation_index &&", "navigation_index === kitop_rendered &&");
   // Rendered, unless another navigation began while `onNavigate` was at work. A page Back comes to may send
   // elsewhere: its entry goes there with it.
-  change("\t\tconst target = popped?.shallow\n", "\t\tif (navigation_token !== nav_token) {\n\t\t\tnav.reject(new Error('navigation aborted'));\n\t\t\treturn;\n\t\t}\n\t\tif (popped && redirect_count) kitop_moved = { historyIndex: current_history_index, navigationIndex: (current_navigation_index = kitop_index()) };\n\t\tif (kitop_reload?.token === nav_token) kitop_swap(popped, redirect_count > 0);\n\t\tkitop_rendered = current_navigation_index;\n\t\tconst target = popped?.shallow\n");
+  change("\t\tconst target = popped?.shallow\n", "\t\tif (navigation_token !== nav_token) {\n\t\t\tnav.reject(new Error('navigation aborted'));\n\t\t\treturn;\n\t\t}\n\t\tif (popped && redirect_count) kitop_moved = { historyIndex: current_history_index, navigationIndex: (current_navigation_index = kitop_index()) };\n\t\tif (kitop_reload?.token === nav_token) url = kitop_swap(popped, redirect_count > 0, navigation_result, url);\n\t\tkitop_rendered = current_navigation_index;\n\t\tconst target = popped?.shallow\n");
   // In place of an entry, another page: not the one its neighbours (a fragment, a shallow entry) were on.
   change("navigationIndex: (current_navigation_index += change),", "navigationIndex: (current_navigation_index = replace_state ? kitop_index() : current_navigation_index + 1),");
   // The first page of a tab is one the window waits for, as for any other.
@@ -211,12 +213,14 @@ export function tabRouter(code: string, id: string): Edited {
   // The layout's load just ran for another tab: this one has its result.
   change("if (force_invalidation) return true;", "if (uses && kitop_tab.fresh(uses)) return false;\n\tif (force_invalidation) return true;");
   // A reload (`reload` below): its page's own loads run again, once what it read with remote queries is here again,
-  // and not from the browser's cache. The page on screen isn't left for another: `onNavigate` isn't about it.
+  // and not from the browser's cache. The page on screen isn't left for another: `onNavigate` isn't about it. Hidden
+  // meanwhile, it's paused: nothing of it can be replaced until it's back.
   change("const previous = current.branch[i];", "const previous = kitop_previous(i);", 2);
   change("async function load_node(", "async function kitop_load_node(");
   change("await fetcher(data_url.href, {});", "await fetcher(data_url.href, kitop_fresh({}));");
   change("subsequent_fetch(requested, resolved.href, init)", "subsequent_fetch(requested, resolved.href, kitop_fresh(init))");
-  change("async function run_on_navigate_callbacks(navigation) {", "async function run_on_navigate_callbacks(navigation) {\n\tif (kitop_reloading()) return;");
+  change("async function run_on_navigate_callbacks(navigation) {", "async function run_on_navigate_callbacks(navigation) {\n\tif (kitop_reloading()) return kitop_shown(navigation);");
+  change("node.universal.load.call(null, load_input)", "kitop_tab.loads(uses, () => node.universal.load.call(null, load_input))", 2);
   change("function* cache_entries(map) {", "function* cache_entries(map) {\n\tif (kitop_tab.quiet) return;");
   // To a fragment: the browser would look for it in the whole document, and make an entry of the window's.
   change("if (!options.replace_state) return;", "if (!options.replace_state) {\n\t\t\t\tevent.preventDefault();\n\t\t\t\treturn kitop_fragment(url);\n\t\t\t}");
@@ -247,7 +251,7 @@ function apply_navigation_result(result) {
 	kitop_tab.applied(result.state, moved);
 }
 // The navigation that loads the page again in its place, until it's over or another one begins: what it waits for,
-// the last of the layouts it leaves as they are, whether the page on screen is this entry's.
+// the last of the layouts it leaves as they are, whether the page on screen is this entry's, whether it was replaced.
 let kitop_reload;
 function kitop_reloading() {
 	return !!kitop_reload && navigation_token === kitop_reload.token;
@@ -260,16 +264,31 @@ async function load_node(options) {
 	return kitop_load_node(options);
 }
 function kitop_fresh(init) {
-	return kitop_reloading() && !init?.cache ? { ...init, cache: 'no-cache' } : init;
+	return kitop_reloading() && (!init?.cache || init.cache === 'default') ? { ...init, cache: 'no-cache' } : init;
 }
-/** The page made again is about to replace the one on screen: what that one leaves it. */
-function kitop_swap(popped, moved) {
-	if (moved) popped.scroll = { x: 0, y: 0 };
-	else if (kitop_reload.here) {
+async function kitop_shown(navigation) {
+	if (kitop_tab.shown) return;
+	set_navigation(null);
+	await kitop_tab.awake();
+	if (kitop_reloading()) set_navigation(navigation);
+}
+/** The page made again is about to replace the one on screen: what that one leaves it, as it is by now (\`pushState\`, a
+ *  fragment). Its address. */
+function kitop_swap(popped, moved, { state, props }, url) {
+	const { here } = kitop_reload;
+	kitop_reload.swapped = true;
+	if (moved) {
+		popped.scroll = { x: 0, y: 0 };
+		popped.shallow = props.page.shallow = null;
+	} else if (here) {
 		persist_state();
 		popped.scroll = scroll_state();
+		popped.shallow = props.page.shallow = page.shallow;
+		props.page.state = page.state;
+		url = state.url = new URL(page.url);
 	}
-	kitop_tab.renew(!moved && kitop_reload.here);
+	kitop_tab.renew(!moved && here);
+	return url;
 }
 // SvelteKit's own handling, for what the browser does by itself in a window.
 function kitop_fragment(url) {
@@ -314,19 +333,30 @@ return {
 		return navigate({ type: 'popstate', url: page_url || url, popped: { state: entry ? parse(entry.state) : {}, scroll: history_info[current_history_index]?.scroll, delta: 0, shallow }, ...options });
 	},
 	get reloading() { return kitop_reloading(); },
-	/** Its page made again in place of the one on screen, which stays until then. False: another navigation took over. */
+	/** Whether its page keeps the user, asked as when a browser reloads it: also while it's on its way elsewhere. */
+	held() {
+		let held = false;
+		const nav = create_navigation(current, undefined, null, 'leave');
+		const cancel = () => {
+			held = true;
+			nav.reject(new Error('navigation cancelled'));
+		};
+		kitop_tab.callbacks.before.run({ ...nav.navigation, cancel });
+		return held;
+	},
+	/** Its page made again in place of the one on screen, which stays until then. False: it isn't, it went elsewhere. */
 	async reload(url, renewed) {
-		const token = {};
-		kitop_reload = { token, renewed, kept: page.error ? -1 : kitop_tab.layout, here: kitop_here() };
+		const token = (navigation_token = invalidation_token = {});
+		const reload = (kitop_reload = { token, renewed, kept: page.error ? -1 : kitop_tab.layout, here: kitop_here(), swapped: false });
 		discard_load_cache();
 		// \`page\` is only written again when something changed: an error the page had while rendering is one.
 		if (page.error) current = { ...current, error: page.error };
 		try {
 			await this.return_to(url, { type: 'enter', nav_token: token });
 		} finally {
-			if (kitop_reload?.token === token) kitop_reload = undefined;
+			if (kitop_reload === reload) kitop_reload = undefined;
 		}
-		if (navigation_token !== token || is_navigating) return false;
+		if (!reload.swapped || navigation_token !== token || is_navigating) return false;
 		restore_snapshot(current_navigation_index);
 		return true;
 	},
@@ -372,11 +402,55 @@ export function tabSnapshots(code: string, id: string): Edited {
   return finish(source, id);
 }
 
-/** Remote queries: which tab's page reads each, and how to read it again (`reload`). */
+/** Remote queries: which tab reads each, and how to read it again (`reload`). */
 export function tabQueries(code: string, id: string): Edited {
   const source = new MagicString(code);
   expected(code, "ensure_entry = (id, payload, create_resource) => {", "c.resource = create_resource();");
-  edit(source, code, "\t\treturn entry;\n", "\t\tglobalThis.__desktopTabs?.reads(entry, create_resource);\n\t\treturn entry;\n");
+  edit(source, code, "\t\treturn entry;\n", "\t\tentry.kitop ??= { make: create_resource, pages: new WeakMap(), layout: false, loose: !globalThis.__desktopTabs };\n\t\tglobalThis.__desktopTabs?.reads(entry, id, payload);\n\t\treturn entry;\n");
+  return finish(source, id);
+}
+
+/** Remote functions, by file. A query answered with a redirect sends the tab that reads it there, not the one in focus.
+ *  An answer that comes after a later request's is an old one. A live query that stops when the window goes isn't a page
+ *  that asks to stay. */
+const REMOTE: Record<string, [from: string, to: string][]> = {
+  "query/index.js": [["await _goto(result.redirect);", "await (globalThis.__desktopTabs?.redirects(id, [payload]) ?? _goto)(result.redirect);"]],
+  "query-batch.svelte.js": [["await _goto(response.redirect);", "await (globalThis.__desktopTabs?.redirects(id, [...batched.keys()]) ?? _goto)(response.redirect);"]],
+  "shared.svelte.js": [
+    ["export async function handle_side_channel_response(response) {", "export async function handle_side_channel_response(response, kitop_goto = _goto) {"],
+    ["await _goto(response.location);", "await kitop_goto(response.location);"],
+    ["export async function remote_request(url, init, refreshes) {", "export async function remote_request(url, init, refreshes) {\n\tconst kitop_asked = ++kitop_requests;"],
+    ["refresh(key, entry, data.q[key]);", "if (!entry || kitop_latest(entry, init, kitop_asked)) refresh(key, entry, data.q[key]);"],
+  ],
+  "query-live/iterator.js": [
+    ["handle_side_channel_response(result);", "handle_side_channel_response(result, globalThis.__desktopTabs?.redirects(id, [payload]));"],
+    ["handle_side_channel_response(node);", "handle_side_channel_response(node, globalThis.__desktopTabs?.redirects(id, [payload]));"],
+  ],
+  "query-live/instance.svelte.js": [["window.addEventListener('beforeunload', this.#on_pagehide);", "EventTarget.prototype.addEventListener.call(window, 'beforeunload', this.#on_pagehide);"]],
+};
+const LATEST = `
+let kitop_requests = 0;
+const kitop_answered = new WeakMap();
+// A command's answer has what it changed, whenever it was asked: queries asked before it are older.
+function kitop_latest(entry, init, asked) {
+	if (init) asked = ++kitop_requests;
+	if (kitop_answered.get(entry) > asked) return false;
+	kitop_answered.set(entry, asked);
+	return true;
+}
+`;
+/** One that changed is left as SvelteKit has it, and `retain` stays on: kit-contract.test.ts looks for that. */
+export function tabRemote(code: string, id: string): Edited | undefined {
+  const path = id.replaceAll("\\", "/");
+  const edits = REMOTE[Object.keys(REMOTE).find((name) => path.replace(/\?.*$/, "").endsWith(`/remote-functions/${name}`)) ?? ""];
+  if (!edits) return;
+  const source = new MagicString(code);
+  try {
+    for (const [from, to] of edits) edit(source, code, from, to);
+    if (code.includes("function remote_request(")) source.append(LATEST);
+  } catch {
+    return;
+  }
   return finish(source, id);
 }
 
@@ -518,6 +592,7 @@ export function retainedTabs(root: string, warn: (message: string) => void = con
         if (FILES.state.test(id)) return appState(code, id);
         if (FILES.snapshots.test(id)) return tabSnapshots(code, id);
         if (FILES.queries.test(id)) return tabQueries(code, id);
+        if (FILES.remote.test(id)) return tabRemote(code, id);
         if (FILES.forms.test(id)) return tabForms(code, id);
         if (/\.svelte(?:\?v=[^&]+)?$/.test(id) && !new RegExp(KIT).test(id)) return bindImports(code, id);
       },

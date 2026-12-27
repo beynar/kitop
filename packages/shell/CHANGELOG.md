@@ -6,6 +6,8 @@ Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.d
 
 - `<WindowTabs>`: ⌘R (Ctrl+R on Linux and Windows), **Reload Tab** in the Tab menu, `api.reload(id?)` and `useTab().reload()` reload one tab. The others don't move, nor do your layout and the history. With `retain`, the page on screen stays until the new one is ready, without a skeleton, and it comes back where it was scrolled. Its `load`s and its remote queries are read again. ⌘R reloaded the whole window before: View > Reload still does, without a shortcut. See [Reload a tab](https://kitop.beynar.workers.dev/ui/tabs#reload-a-tab).
 - With `retain`, a page that has something to lose keeps the user from reloading it by mistake, as in a browser: they are asked when it cancels a `beforeNavigate` of type `leave`, or a `beforeunload`. `confirmReload` asks your way.
+- Fix `retain`: a remote query answered with a redirect moves the tab whose page reads it. It moved the one in focus, whichever it was.
+- Fix `retain`: a link to a page that redirects to a `keepAlive` route opens that route's tab, and the tab it was in stops loading: its `navigating` stayed set, and its page's `beforeNavigate` was no longer called.
 
 ## 0.1.12
 

@@ -134,6 +134,13 @@ test("retain: every edit to SvelteKit's client finds what it expects, and maps b
     // The server renders one page, for the only tab it knows.
     expect(plugin.transform.call(server, source, at(file))).toBeUndefined();
   }
+  // One of these that changed doesn't turn it off (tabRemote): it's said here.
+  for (const file of ["query/index.js", "query-batch.svelte.js", "shared.svelte.js", "query-live/iterator.js", "query-live/instance.svelte.js", "cache.svelte.js"]) {
+    const path = `client/remote-functions/${file}`;
+    const result = plugin.transform.call(page, readFileSync(at(path), "utf8"), at(path));
+    expect(result?.code, path).toMatch(/kitop|__desktopTabs|EventTarget\.prototype\.addEventListener/);
+    parses(result!.code);
+  }
   const router = plugin.load(`${at("client/client.js")}?${ROUTER_QUERY}`)!;
   parses(router.code);
   expect(router.code).toContain("export function createRouter(kitop_tab, kitop_main) {");

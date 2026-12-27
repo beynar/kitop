@@ -40,7 +40,7 @@ const requests = () => app.eval<number>(`performance.getEntriesByType('resource'
 const reset = async () => {
 	await app.eval(`(performance.setResourceTimingBufferSize(100000), window.__tabs.open('/', { reuse: false }), window.__tabs.closeOthers(window.__tabs.activeId), true)`);
 	await until(async () => (await panes()).length === 1 && (await shown()).length === 1 && (await at()) === '/', 'one tab');
-	await app.eval(`(window.__kept = Object.assign(window.__kept ?? {}, { mounted: [], destroyed: [], beats: [], shown: [], navigations: [], cancel: '', unsaved: '' }), window.__setAnswers(), true)`);
+	await app.eval(`(window.__kept = Object.assign(window.__kept ?? {}, { mounted: [], destroyed: [], beats: [], shown: [], navigations: [], cancel: '', unsaved: '' }), window.__setAnswers(), window.__guard = undefined, true)`);
 };
 
 beforeAll(start, 90_000);
@@ -416,10 +416,67 @@ describe('a page reloaded', () => {
 		await asked(3);
 		expect(await app.eval(`(window.__answer(true), window.__over)`)).toBe(true);
 		expect([await text(a, '.loads'), await app.eval('window.__a.isConnected')]).toEqual([String(Number(loads) + 1), false]);
-		// Another tab's page isn't asked.
+		// Also while it's on its way elsewhere, which it let happen.
+		await app.eval(`(Object.assign(window.__kept, { cancel: '', unsaved: '' }), void window.__tabs.retained.get('${a}').router._goto('/kept/a-far?wait=600', {}, 0).catch(() => {}), true)`);
+		await until(async () => (await text(a, '.going')) === 'goto', 'on its way');
+		await app.eval(`(window.__kept.cancel = 'a', void (window.__over = window.__tabs.reload()), true)`);
+		await asked(4);
+		expect(await app.eval(`(window.__answer(false), window.__over)`)).toBe(false);
+		await until(async () => (await text(a, 'h1')) === 'a-far', 'there');
+		// Another tab's page isn't asked, nor the layout: nobody leaves it.
+		await app.eval(`(window.__guard = (n) => (window.__guarded = n.type, n.cancel()), window.__guarded = '', true)`);
 		await app.eval(`(Object.assign(window.__kept, { cancel: 'b', unsaved: 'b' }), true)`);
 		expect(await reload()).toBe(true);
-		expect(await app.eval('window.__asked')).toBe(3);
+		expect(await app.eval('[window.__asked, window.__guarded]')).toEqual([4, '']);
+	});
+
+	test('what its page does meanwhile stays: a shallow entry, a fragment', async () => {
+		const a = await open('/kept/meanwhile?wait=400');
+		const during = async (what: string) => {
+			await app.eval(`(void (window.__over = window.__tabs.reload()), true)`);
+			await until(async () => (await text(a, '.going')) === 'enter', 'on its way');
+			await inTab(a, `(${what}, true)`);
+			expect(await app.eval('window.__over')).toBe(true);
+			return [await text(a, '.loads'), (await state(a))![7], await app.eval('location.hash'), await app.eval(`window.__tabs.retained.get('${a}').page.url.hash`)];
+		};
+		expect(await during(`el.querySelector('.note').click()`)).toEqual(['2', 'noted', '', '']);
+		await app.eval('(history.back(), true)');
+		await until(async () => (await state(a))![7] === '-', 'Back');
+		expect(await text(a, '.loads')).toBe('2');
+		expect(await during(`(el.querySelector('.next').insertAdjacentHTML('afterend', '<a class="to" href="?wait=400#field">To</a>'), el.querySelector('.to').click())`)).toEqual(['3', '-', '#field', '#field']);
+	});
+
+	test('its tab hidden meanwhile: the page made again is there when it is back, as it was left', async () => {
+		const [a, b] = [await open('/kept/away?wait=300'), await open('/kept/b')];
+		await activate(a);
+		await inTab(a, `(el.scrollTop = 200, true)`);
+		await Bun.sleep(100);
+		await app.eval(`(window.__kept.navigations = [], window.__over = 'pending', window.__tabs.reload().then((is) => (window.__over = is)), true)`);
+		await until(async () => (await text(a, '.going')) === 'enter', 'on its way');
+		await activate(b);
+		await Bun.sleep(600);
+		// Loaded, and nothing says it still is: it waits for its tab.
+		expect([await text(a, '.loads'), await app.eval(`window.__tabs.retained.get('${a}').navigation`), await app.eval('window.__over'), await app.eval('window.__navigating()')]).toEqual(['1', null, 'pending', null]);
+		await activate(a);
+		await until(async () => (await app.eval('window.__over')) === true, 'over');
+		expect([await text(a, '.loads'), await inTab(a, 'el.scrollTop'), await text(a, '.going'), await text(a, '.navigations')]).toEqual(['2', 200, '-', '1']);
+		expect((await kept<string[]>('navigations')).filter((s) => s.startsWith('away'))).toEqual(['away before leave', 'away after enter']);
+		// Closed, or its page let go: over too.
+		const c = await open('/read/pause');
+		await until(async () => (await text(c, '.ready')) === '1', 'read');
+		await inTab(c, `(el.querySelector('.draft').value = 'a draft', el.querySelector('.draft').dispatchEvent(new Event('input', { bubbles: true })), true)`);
+		await app.eval(`(void window.__tabs.reload(), true)`);
+		await activate(b);
+		await Bun.sleep(900);
+		await activate(c);
+		await until(async () => (await text(c, '.own')) === '2', 'read again');
+		expect(await inTab(c, `el.querySelector('.draft').value`)).toBe('a draft'); // its snapshot
+		await activate(a);
+		await app.eval(`(window.__over = 'pending', window.__tabs.reload().then((is) => (window.__over = is)), true)`);
+		await activate(b);
+		await Bun.sleep(600);
+		await app.eval(`(window.__tabs.close('${a}'), true)`);
+		await until(async () => (await app.eval('window.__over')) === false, 'closed');
 	});
 
 	test('a hidden one loads again when it is shown, scrolled where it was; with something not saved, it is shown and asked', async () => {
@@ -458,6 +515,24 @@ describe('a page reloaded', () => {
 		expect([await app.eval('window.__over'), await text(b, '.going')]).toEqual([false, '-']);
 		await Bun.sleep(600);
 		expect([await text(b, 'h1'), await at()]).toEqual(['left-next', '/kept/left-next']);
+		// Its page isn't left for another tab's: one that only redirects to a page with a view of its own stays there.
+		const c = await open('/kept/once5?to=/live');
+		await app.eval(`(window.__guard = (n) => (window.__guarded = n.type), true)`);
+		for (let i = 0; i < 2; i++) {
+			expect(await reload(c)).toBe(false);
+			await until(async () => (await app.eval('window.__tabs.active.path')) === '/live', 'the other tab');
+			expect([await text(c, '.going'), await text(c, '.loads'), await app.eval(`window.__tabs.get('${c}').path`)]).toEqual(['-', '1', '/kept/once5?to=/live']);
+			await activate(c);
+			expect(await app.eval('window.__navigating()')).toBe(null);
+		}
+		await click(c, '.next');
+		await until(async () => (await text(c, 'h1')) === 'once5-next', 'the link');
+		expect(await app.eval('window.__guarded')).toBe('link');
+		// A link that ends there leaves its tab as it was, too.
+		await app.eval(`(void window.__tabs.retained.get('${c}').router._goto('/kept/once5?to=/live', {}, 0), true)`);
+		await until(async () => (await app.eval('window.__tabs.active.path')) === '/live', 'the other tab');
+		expect([await text(c, '.going'), await text(c, 'h1'), await app.eval(`window.__tabs.get('${c}').path`)]).toEqual(['-', 'once5-next', '/kept/once5-next']);
+		await activate(b);
 		// The other way round: a link asked, then a reload. It's the page on screen again.
 		await app.eval(`(void window.__tabs.retained.get('${b}').router._goto('/kept/far?wait=400', {}, 0).catch(() => {}), true)`);
 		await until(async () => (await text(b, '.going')) === 'goto', 'on its way');
@@ -469,7 +544,8 @@ describe('a page reloaded', () => {
 	test('what it reads with remote queries is read again, and nobody shows a placeholder meanwhile', async () => {
 		const a = await open('/read/x');
 		const b = await open('/read/y', { split: 'right' });
-		await until(async () => (await text(a, '.ready')) === '1' && (await text(b, '.ready')) === '1' && (await text(a, '.shared')) === '1', 'read');
+		await until(async () => (await text(a, '.ready')) === '1' && (await text(b, '.ready')) === '1' && (await text(a, '.shared')) !== '…', 'read');
+		const shared = Number(await text(a, '.shared')) + 1;
 		await activate(a);
 		await app.eval(`(window.__read.length = 0, true)`);
 		await inTab(a, `(el.querySelector('.draft').value = 'a draft', el.querySelector('.draft').dispatchEvent(new Event('input', { bubbles: true })), true)`);
@@ -477,10 +553,10 @@ describe('a page reloaded', () => {
 		expect(await reload()).toBe(true);
 		await Bun.sleep(200);
 		const frames = await stop();
-		expect(frames.at(-1)).toEqual(['21', '22', '21']);
+		expect(frames.at(-1)).toEqual(['21', `${shared}${shared}`, '21']);
 		expect(await inTab(a, `el.querySelector('.draft').value`)).toBe('a draft'); // its snapshot
 		expect(await app.eval(`window.__read.filter((s) => s.endsWith('loading'))`)).toEqual([]);
-		expect(frames.flat().filter((s) => /[^12]/.test(String(s)))).toEqual([]);
+		expect(frames.flat().filter((s) => /\D/.test(String(s)))).toEqual([]);
 		// One that takes too long: the page is made again without waiting for it, and it comes there.
 		const c = await open('/read/slow');
 		await until(async () => (await text(c, '.ready')) === '1', 'read');
@@ -488,8 +564,63 @@ describe('a page reloaded', () => {
 		expect(await reload()).toBe(true);
 		expect(Date.now() - from).toBeLessThan(4500);
 		expect(await text(c, '.own')).toBe('1');
-		await until(async () => (await text(c, '.own')) === '2', 'its answer');
+		// Asked again before that: the last one asked is the one that stays.
+		expect(await reload()).toBe(true);
+		expect(await text(c, '.own')).toBe('3');
+		await Bun.sleep(2500);
+		expect(await text(c, '.own')).toBe('3');
 	}, 30_000);
+
+	const remote = () => app.eval<number>(`performance.getEntriesByType('resource').filter((e) => e.name.includes('/remote/')).length`);
+
+	test('only what its page reads is read again; a query sends its own tab elsewhere; a live one goes on', async () => {
+		const a = await open('/read/p1');
+		for (const id of ['p2', 'p3']) {
+			await app.eval(`(void window.__tabs.retained.get('${a}').router._goto('/read/${id}', {}, 0), true)`);
+			await until(async () => (await text(a, '.ready')) === '1' && (await text(a, 'h1')) === `Read ${id}`, id);
+		}
+		const before = await remote();
+		expect(await reload()).toBe(true);
+		expect([await text(a, '.own'), (await remote()) - before]).toEqual(['2', 2]); // its own, and the shared one
+
+		const [b, c] = [await open('/read/leaves'), await open('/kept/b', { split: 'right' })];
+		await until(async () => (await text(b, '.ready')) === '1', 'read');
+		expect(await reload(b)).toBe(false);
+		await until(async () => (await text(b, 'h1')) === 'arrived', 'elsewhere');
+		expect([await text(c, 'h1'), await at(), await app.eval(`window.__tabs.get('${b}').path`)]).toEqual(['b', '/kept/b', '/kept/arrived']);
+
+		const d = await open('/read/live');
+		const ticks = async () => Number(await text(d, '.live'));
+		const goesOn = async () => {
+			const from = await ticks();
+			await until(async () => (await ticks()) !== from && (await ticks()) > 1, 'another');
+		};
+		await goesOn();
+		await app.eval(`(window.__kept.unsaved = 'live', window.__setAnswers(() => false), true)`);
+		expect(await reload()).toBe(false);
+		await goesOn();
+		await app.eval(`(window.__setAnswers(() => true), true)`);
+		expect(await reload()).toBe(true);
+		await goesOn();
+	}, 30_000);
+
+	test("what its loads read is read again, whoever else reads it; one that fails is the page's error, until it no longer does", async () => {
+		const other = await open('/read/both');
+		const a = await open('/loaded/both', { split: 'right' });
+		await until(async () => (await text(other, '.ready')) === '1', 'read');
+		const cached = Number(await text(a, '.cached'));
+		expect([await text(a, '.count'), await text(a, '.later')]).toEqual(['1', '1']);
+		await app.eval(`(window.__read.length = 0, true)`);
+		expect(await reload(a)).toBe(true);
+		expect([await text(a, '.count'), await text(a, '.later'), Number(await text(a, '.cached'))]).toEqual(['2', '2', cached + 1]);
+		expect([await text(other, '.own'), await app.eval(`window.__read.filter((s) => s.endsWith('loading'))`)]).toEqual(['2', []]);
+		const b = await open('/loaded/fails');
+		expect([await text(b, '.count'), Number(await text(b, '.cached'))]).toEqual(['1', cached + 1]); // from the browser's cache
+		expect(await reload()).toBe(true);
+		expect(await text(b, 'h1')).toBe('500');
+		expect(await reload()).toBe(true);
+		expect([await text(b, 'h1'), await text(b, '.count')]).toEqual(['Loaded fails', '3']);
+	});
 
 	test('a tab with a view of its own reloads it', async () => {
 		const live = await app.eval<string>(`window.__tabs.open('/live').id`);

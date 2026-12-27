@@ -2,7 +2,7 @@
 	import '../app.css';
 	import { onMount, setContext } from 'svelte';
 	import { fade } from 'svelte/transition';
-	import { invalidate, invalidateAll, refreshAll } from '$app/navigation';
+	import { beforeNavigate, invalidate, invalidateAll, refreshAll } from '$app/navigation';
 	import { navigating, page as current } from '$app/state';
 	import * as inModule from '#lib/kept.svelte';
 	import { WindowTabs, type SwipeRender, type TabGroup, type TabLike } from 'kitop/tabs';
@@ -27,6 +27,7 @@
 	// What isn't saved in a page: the tests answer (tests/retain.test.ts), or the system asks.
 	let answers = $state<() => boolean | Promise<boolean>>();
 	$effect(() => void Object.assign(globalThis, { __setAnswers: (fn?: typeof answers) => (answers = fn) }));
+	beforeNavigate((navigation) => (globalThis as any).__guard?.(navigation));
 	onMount(() => void ((globalThis as any).__layouts = ((globalThis as any).__layouts ?? 0) + 1));
 
 	const threads = ['Voice models', 'Usage limits', 'Release notes', 'Native menus'];

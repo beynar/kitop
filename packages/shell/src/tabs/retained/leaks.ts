@@ -44,18 +44,18 @@ function own(node: Node, tab: RetainedTab): void {
 }
 export const elementsOf = (tab: RetainedTab): Element[] => [...(owned.get(tab) ?? [])].filter((el) => el.isConnected);
 
-/** What its page does before the window goes: asks to stay, if something isn't saved. */
+/** What its page listens to before the window goes: it may ask to stay, something not being saved. */
 const guards = new Map<RetainedTab, Set<Listener>>();
 /** Whether its page would keep a browser from leaving it: a `beforeNavigate` that cancels a `leave`, a `beforeunload` it
  *  listens to. Only its own are asked: nothing else leaves. */
 export function unsaved(tab: RetainedTab): boolean {
+	const held = tab.router!.held();
 	const event = document.createEvent('BeforeUnloadEvent') as BeforeUnloadEvent;
 	event.initEvent('beforeunload', false, true);
-	tab.dispatch('beforeunload', event);
 	const page = new EventTarget();
 	for (const listener of guards.get(tab) ?? []) page.addEventListener('beforeunload', listener);
 	page.dispatchEvent(event);
-	return event.defaultPrevented || !!event.returnValue;
+	return held || event.defaultPrevented || !!event.returnValue;
 }
 /** What the page before listened to isn't this one's. */
 export const newPage = (tab: RetainedTab) => void guards.delete(tab);

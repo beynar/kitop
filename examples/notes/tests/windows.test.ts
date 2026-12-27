@@ -1055,6 +1055,19 @@ describe.skipIf(!process.env.WINDOWS_E2E)('windows: beyond notifications', () =>
 			await win('keys', { title: mainTitle, keys: [0x11, 0x10, 0x77] }); // Ctrl+Shift+F8
 			await hi;
 
+			// One Ctrl+R: with `tabs:reload` in the bar it's the tab's, also when it takes the key later, and the window stays.
+			await op('menu', 'setAppMenu', { menus: [
+				{ name: 'View', items: [{ role: 'reload', accelerator: 'Ctrl+R' }] },
+				{ name: 'Tab', items: [{ label: 'Reload Tab', id: 'tabs:reload', accelerator: 'Ctrl+Shift+F7' }] },
+			] });
+			await op('menu', 'update', { id: 'tabs:reload', accelerator: 'Ctrl+R' });
+			await app.eval('window.__same = true');
+			const reload = app.nextEvent('menuAction', (e: { id: string }) => e.id === 'tabs:reload', 10_000);
+			await win('keys', { title: mainTitle, keys: [0x11, 0x52] }); // Ctrl+R
+			await reload;
+			await Bun.sleep(300);
+			expect(await app.eval('window.__same')).toBe(true);
+
 			const picked = app.nextEvent('menuAction', (e: { id: string }) => e.id === 'e2e-popup', 15_000);
 			const popup = op('menu', 'popup', { items: [{ label: 'Popup item', id: 'e2e-popup' }] }, 25_000);
 			await Bun.sleep(1200);

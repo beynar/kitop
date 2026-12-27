@@ -101,7 +101,7 @@ A window the user closed doesn't come back, nor do its tabs. The windows your co
 - **A page in error** can come back. The `load`s of the layout with `<WindowTabs>`, and of those above it, run then too: the error may be theirs. Otherwise they don't, since those layouts are every tab's. `invalidateAll()` is for them.
 - **A hidden tab** loads again when it's shown.
 
-`api.reload()` resolves `true` once the new page is there. It resolves `false` when the page stays: the user kept it, it was reloading already, or it went elsewhere meanwhile.
+`api.reload()` resolves `true` once the new page is there, or at once for a hidden tab, which loads when it's shown, and for a tab with a view of its own. If the user goes to another tab before the new page is ready, it takes its place when they come back. It resolves `false` when the page isn't made again: the user kept it, it was reloading already, it went elsewhere meanwhile, or its tab was closed.
 
 The user is asked first when the page has something to lose, as before a browser's reload: a `beforeNavigate` of type `leave` that it cancels, or a `beforeunload` it listens to and prevents. Only the page that reloads is asked. By default it's a dialog of the system, in the app's language on macOS and in English on Linux and Windows. `confirmReload` asks your way:
 

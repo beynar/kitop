@@ -36,9 +36,10 @@ export default async (t: Harness) => {
   t.check("menu accelerator (Ctrl+Shift+H, real key event) → menuAction {id: hello}", got?.id === "hello", { got, sent, active: xdotool("getactivewindow", "getwindowname") });
   // One Ctrl+R: the tab's while <WindowTabs>' menu is there, wherever it is in the bar, the window's otherwise.
   const reloadRole = { name: "Page", items: [{ label: "Reload", role: "reload", accelerator: "CmdOrCtrl+R" }] };
-  const tabMenu = { name: "Tab", items: [{ id: "tabs:reload", label: "Reload Tab", accelerator: "CmdOrCtrl+R" }] };
+  const tabMenu = { name: "Tab", items: [{ id: "tabs:reload", label: "Reload Tab", accelerator: "CmdOrCtrl+Shift+U" }] };
   await t.call("menu", "setAppMenu", { menus: [reloadRole] });
   await t.call("menu", "insert", tabMenu);
+  await t.call("menu", "update", { id: "tabs:reload", accelerator: "CmdOrCtrl+R" });
   await t.page("window.__same = true; return 1");
   const reload = t.waitEvent("menuAction", 3000);
   xdotool("key", "--clearmodifiers", "ctrl+r");

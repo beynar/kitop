@@ -46,6 +46,7 @@ export interface Router {
 	navigate(options: Where): Promise<void>;
 	return_to(url: URL): Promise<void>;
 	readonly reloading: boolean;
+	held(): boolean;
 	reload(url: URL, renewed: Promise<unknown>): Promise<boolean>;
 	refresh_later(stale: Stale): Promise<void>;
 	adopt(index: number, node: BranchNode): void;
@@ -238,8 +239,12 @@ export class RetainedTab {
 	readonly #inside = new Map<Element, Scrolled>();
 	#lost: { path: number[]; at: Scrolled }[] = [];
 	#loading: Promise<void> | null = null;
-	/** The user is asked whether to lose what isn't saved in its page. */
+	/** A reload was asked, and hasn't begun: the user may have to say whether to lose what isn't saved. */
 	#asked = false;
+	/** What waits for it to be on screen. */
+	#waking: (() => void)[] = [];
+	/** The remote queries its loads read, for the page it has or since one failed. */
+	readonly loaded = new Set<string>();
 
 	constructor(group: RetainedTabs, id: string, url: URL) {
 		this.group = group;
@@ -395,37 +400,47 @@ export class RetainedTab {
 		this.#navigation = null;
 		this.#inside.clear();
 		this.#fresh();
+		this.#wake();
 	}
 
 	/** Its page made again at its address: its loads and what it reads with remote queries run again, and the one on
 	 *  screen stays until then. One at a time. False: the user kept it, or it went elsewhere meanwhile. */
 	async reload(): Promise<boolean> {
 		if (this.closed || this.#asked || this.#asking || this.reloading) return false;
-		if (!this.ready) {
-			// Its first page is on its way, or never came.
-			if (!this.#loading) return true;
-			this.unload();
-			await this.load();
-			return this.ready;
-		}
-		const { key } = this.entry;
-		if (unsaved(this)) {
-			this.#asked = true;
-			try {
-				if (!(await this.group.mayLose(this))) return (this.group.stays(this), false);
-			} finally {
-				this.#asked = false;
+		this.#asked = true;
+		let over: Promise<boolean>;
+		try {
+			await this.group.connected;
+			if (!this.ready) {
+				// Its first page is on its way, or never came.
+				if (this.closed || !this.#loading) return !this.closed;
+				this.unload();
+				await this.load();
+				return this.ready;
 			}
+			const { key } = this.entry;
+			if (unsaved(this) && !(await this.group.mayLose(this))) return false;
+			if (this.closed || !this.ready || this.entry.key !== key) return false;
+			const renewed = this.group.renew(this);
+			if (!this.shown) {
+				this.group.letGo(this);
+				return true;
+			}
+			over = this.router!.reload(new URL(this.entry.url), renewed);
+		} finally {
+			this.#asked = false;
 		}
-		await this.group.connected;
-		if (this.closed || !this.ready || this.entry.key !== key || this.reloading) return false;
-		const renewed = this.group.renew(this);
-		if (this.shown) return this.router!.reload(new URL(this.entry.url), renewed);
-		this.group.letGo(this);
-		return true;
+		return over;
 	}
 	get reloading(): boolean {
 		return !!this.router?.reloading;
+	}
+	/** Once it's on screen: what's hidden is paused, and stays as it is. */
+	awake(): Promise<void> {
+		return new Promise((done) => this.#waking.push(done));
+	}
+	#wake(): void {
+		for (const done of this.#waking.splice(0)) done();
 	}
 	/** Another page takes the place of the one on screen, at the same entry or not. */
 	renew(same: boolean): void {
@@ -453,6 +468,7 @@ export class RetainedTab {
 		this.router?.stop();
 		this.router = null;
 		this.#listeners.clear();
+		this.#wake();
 	}
 
 	/** Runs what SvelteKit listens to in a window: for a tab, only what's its own. */
@@ -686,6 +702,10 @@ export class RetainedTab {
 		};
 	}
 
+	/** One of its loads runs. */
+	loads<T>(uses: object, load: () => T): T {
+		return this.group.loads(this, uses, load);
+	}
 	/** Asked by its router, after `beforeNavigate`: whether this navigation isn't its own to do. */
 	elsewhere(route: Route, options: Where): Promise<boolean> {
 		return this.group.elsewhere(this, route, options);
@@ -780,6 +800,7 @@ export class RetainedTab {
 			if (this.contains(el)) put(el, at);
 			else this.#inside.delete(el);
 		}
+		this.#wake();
 	}
 	/** Where its own containers are scrolled, to find them in the page made again. */
 	#scrolled(): { path: number[]; at: Scrolled }[] {
