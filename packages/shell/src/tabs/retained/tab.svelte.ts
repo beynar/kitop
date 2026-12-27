@@ -47,7 +47,8 @@ export interface Router {
 	return_to(url: URL): Promise<void>;
 	readonly reloading: boolean;
 	held(): boolean;
-	reload(url: URL, renewed: Promise<unknown>): Promise<boolean>;
+	readonly token: object;
+	reload(url: URL, renewed: Promise<unknown>, token: object): Promise<boolean>;
 	refresh_later(stale: Stale): Promise<void>;
 	adopt(index: number, node: BranchNode): void;
 	persist_state(): void;
@@ -243,7 +244,7 @@ export class RetainedTab {
 	#asked = false;
 	/** What waits for it to be on screen. */
 	#waking: (() => void)[] = [];
-	/** The remote queries its loads read, for the page it has or since one failed. */
+	/** The remote queries its loads read since a page came, preloads included. */
 	readonly loaded = new Set<string>();
 
 	constructor(group: RetainedTabs, id: string, url: URL) {
@@ -421,12 +422,13 @@ export class RetainedTab {
 			const { key } = this.entry;
 			if (unsaved(this) && !(await this.group.mayLose(this))) return false;
 			if (this.closed || !this.ready || this.entry.key !== key) return false;
-			const renewed = this.group.renew(this);
+			const token = {};
+			const renewed = this.group.renew(this, token);
 			if (!this.shown) {
 				this.group.letGo(this);
 				return true;
 			}
-			over = this.router!.reload(new URL(this.entry.url), renewed);
+			over = this.router!.reload(new URL(this.entry.url), renewed, token);
 		} finally {
 			this.#asked = false;
 		}

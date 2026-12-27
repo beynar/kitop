@@ -30,7 +30,7 @@ export default async (t: Harness) => {
   t.check("remove unknown", (await t.call("menu", "remove", { name: "Tools" })).value?.removed === false);
   // One ⌘R: the tab's while <WindowTabs>' menu is there, the window's otherwise.
   const tab = { name: "Tab", items: [{ id: "tabs:reload", label: "Reload Tab", accelerator: "CmdOrCtrl+R" }] };
-  const keys = () => [menuKey("View", "Reload"), menuKey("Tab", "Reload Tab")];
+  const keys = () => [menuKey("View", "View", "Reload"), menuKey("Tab", "Reload Tab")];
   const alone = keys();
   await t.call("menu", "insert", tab);
   const both = keys();
@@ -40,8 +40,12 @@ export default async (t: Harness) => {
   const apart = keys();
   await t.call("menu", "update", { id: "tabs:reload", accelerator: "CmdOrCtrl+R" });
   t.check("... each its own once the tab's is another key", JSON.stringify([apart, keys()]) === '[["r","r"],["","r"]]', [apart, keys()]);
+  await t.call("menu", "update", { id: "tabs:reload", visible: false });
+  const hidden = keys()[0];
+  await t.call("menu", "update", { id: "tabs:reload", visible: true });
+  t.check("... the window's while the tab's is hidden", JSON.stringify([hidden, keys()]) === '["r",["","r"]]', [hidden, keys()]);
   await t.call("menu", "remove", { name: "Tab" });
-  t.check("... and View > Reload's again", menuKey("View", "Reload") === "r");
+  t.check("... and View > Reload's again", menuKey("View", "View", "Reload") === "r");
   t.check("bad role → invalid_args", (await t.call("menu", "setAppMenu", { menus: [{ name: "X", items: [{ role: "teleport" }] }] })).error?.code === "invalid_args");
   t.check("native icon", (await t.call("menu", "insert", { name: "Icons", items: [{ id: "i1", label: "Add", icon: { native: "add" } }] })).ok);
   t.check("setDockMenu", (await t.call("menu", "setDockMenu", { items: [{ id: "dock-new", label: "New Window" }] })).ok);

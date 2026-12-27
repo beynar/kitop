@@ -39,10 +39,12 @@ type Fn = (...args: any[]) => any;
 /** What SvelteKit keeps for a remote query, for every page that reads it (runtime/client/remote-functions). */
 type Query = PromiseLike<unknown> & Record<(typeof WRITES)[number], (value?: unknown) => unknown>;
 type LiveQuery = { reconnect(): Promise<void> };
+/** A tab's reload, by its navigation: over once another one begins there. */
+type Asker = { tab: RetainedTab; token: object };
 /** `kitop` (kit.ts): `make` makes another like it. Who reads it: in how many places of a tab's page; a layout; code that
- *  doesn't say whose it is (`loose`: a load once it has waited, a module, what ran before there were tabs). `asks`: the
- *  tab it's read again for. */
-type QueryEntry<R = Query> = { resource: R; kitop: { make: () => R; pages: WeakMap<RetainedTab, number>; layout: boolean; loose: boolean; asks?: RetainedTab } };
+ *  doesn't say whose it is (`loose`: a load once it has waited, a module, what ran before there were tabs). `asker`: the
+ *  reload a live query was connected again for. */
+type QueryEntry<R = Query> = { resource: R; kitop: { make: () => R; pages: WeakMap<RetainedTab, number>; layout: boolean; loose: boolean; asker?: Asker } };
 type Queries<R> = Map<string, Map<string, QueryEntry<R>>>;
 /** A query, whatever its entry: SvelteKit makes another one when it's read again after a while. */
 const keyOf = (id: string, payload: string) => `${id}/${payload}`;
@@ -84,23 +86,6 @@ function count(query: Query): number {
 	}
 	written.set(query, n);
 	return n;
-}
-
-/** Another query like it asks the server. SvelteKit gives the answer to the one the pages read, or it's done here. */
-async function readAgain({ resource: query, kitop: { make } }: QueryEntry, own: boolean): Promise<void> {
-	const asked = count(query);
-	let copy!: Query;
-	const stop = $effect.root(() => {
-		copy = make();
-	});
-	try {
-		const value = await copy;
-		if (value !== undefined && written.get(query) === asked) query.set(value);
-	} catch (error) {
-		if (own && written.get(query) === asked) query.fail(error);
-	} finally {
-		stop();
-	}
 }
 
 export class RetainedTabs {
@@ -465,8 +450,9 @@ export class RetainedTabs {
 	/** The remote queries a tab's page or its loads read, and those that code which doesn't say read. `own`: its failure is
 	 *  that page's to show, and nobody else's. */
 	*#read<R>(cache: unknown, tab: RetainedTab) {
-		// An error may come from the layouts: their loads run again too.
-		const loaded = new Set([...tab.loaded, ...(tab.page.error ? this.#loaded(tab.result!.branch) : [])]);
+		const { branch } = tab.result!;
+		// An error may come from the layouts, and from a load that isn't in the branch then: all of them run again.
+		const loaded = new Set(tab.page.error ? [...tab.loaded, ...this.#loaded(branch)] : this.#loaded(branch.slice(this.layout + 1)));
 		for (const [id, entries] of cache as Queries<R>) {
 			for (const [payload, entry] of entries) {
 				const { pages, layout, loose } = entry.kitop;
@@ -476,30 +462,67 @@ export class RetainedTabs {
 		}
 	}
 
+	/** The reload a query is asked again for, while it's asked (kit.ts). */
+	asker: Asker | undefined;
+	/** Another query like it asks the server. SvelteKit gives the answer to the one the pages read, or it's done here. */
+	async #again({ resource: query, kitop }: QueryEntry, own: boolean, asker: Asker): Promise<void> {
+		const asked = count(query);
+		let answer!: Promise<unknown>;
+		const stop = $effect.root(() => {
+			this.asker = asker;
+			try {
+				answer = Promise.resolve(kitop.make());
+			} finally {
+				this.asker = undefined;
+			}
+		});
+		try {
+			const value = await answer;
+			if (value !== undefined && written.get(query) === asked) query.set(value);
+		} catch (error) {
+			if (own && written.get(query) === asked) query.fail(error);
+		} finally {
+			stop();
+		}
+	}
 	/** Reads again what a tab's page reads with remote queries. Those who show a query keep the value it has until the
 	 *  next one is there: no `loading`, no placeholder. Over once they all are, or it takes too long. */
-	renew(tab: RetainedTab): Promise<unknown> {
+	renew(tab: RetainedTab, token: object): Promise<unknown> {
 		const { query_map, live_query_map } = this.kit.caches;
+		const asker = { tab, token };
 		const all: Promise<unknown>[] = [];
-		for (const { entry, own } of this.#read<Query>(query_map, tab)) {
-			entry.kitop.asks = tab;
-			all.push(readAgain(entry, own).finally(() => entry.kitop.asks === tab && delete entry.kitop.asks));
+		for (const { entry, own } of this.#read<Query>(query_map, tab)) all.push(this.#again(entry, own, asker));
+		for (const { entry } of this.#read<LiveQuery>(live_query_map, tab)) {
+			entry.kitop.asker = asker;
+			all.push(entry.resource.reconnect());
 		}
-		for (const { entry } of this.#read<LiveQuery>(live_query_map, tab)) all.push(entry.resource.reconnect());
 		return Promise.race([Promise.allSettled(all), new Promise((done) => setTimeout(done, QUERIES_WAIT))]);
 	}
 
-	/** Queries of one function are answered with a redirect: it's for the tab that reads them, nobody's once it doesn't.
-	 *  Undefined: SvelteKit's own, for the tab in focus. */
-	redirects(id: string, payloads: string[]): ((url: string) => Promise<void>) | undefined {
+	/** Queries of one function are answered with a redirect. Asked again for a reload: it's for that tab, unless it went
+	 *  elsewhere since. Otherwise for the tab that reads the query, and nobody's once none does. Undefined: SvelteKit's own,
+	 *  for the tab in focus. */
+	redirects(id: string, asked: [payload: string, asker?: Asker][]): ((url: string) => Promise<void>) | undefined {
 		if (!this.create) return;
 		const { query_map, live_query_map } = this.kit.caches as Record<string, Queries<unknown>>;
 		const entries = query_map!.get(id) ?? live_query_map!.get(id);
-		const known = payloads.flatMap((payload) => entries?.get(payload)?.kitop ?? []);
-		const reads = (tab: RetainedTab) => known.some(({ pages }) => pages.get(tab)) || payloads.some((payload) => tab.loaded.has(keyOf(id, payload)));
-		const tab = known.find(({ asks }) => asks)?.asks ?? (this.focused && reads(this.focused) ? this.focused : [...this.#tabs.values()].find(reads));
-		if (tab) return async (url) => void (tab.closed || (await tab.router?._goto(url)));
-		if (known.length && !known.some(({ layout, loose }) => layout || loose)) return async () => {};
+		const current = ({ tab, token }: Asker) => !tab.closed && tab.router?.token === token;
+		const to = new Set<RetainedTab>();
+		let unsaid = false;
+		for (const [payload, asker] of asked) {
+			const kitop = entries?.get(payload)?.kitop;
+			const reload = asker ?? (kitop?.asker && current(kitop.asker) ? kitop.asker : undefined);
+			if (reload) {
+				if (current(reload)) to.add(reload.tab);
+				continue;
+			}
+			const reads = (tab: RetainedTab) => !!kitop?.pages.get(tab) || tab.loaded.has(keyOf(id, payload));
+			const tab = this.focused && reads(this.focused) ? this.focused : [...this.#tabs.values()].find(reads);
+			if (tab) to.add(tab);
+			else unsaid ||= !!kitop && (kitop.layout || kitop.loose);
+		}
+		if (!to.size && unsaid) return;
+		return async (url) => void (await Promise.all([...to].map((tab) => tab.router?._goto(url))));
 	}
 
 	// --- Asked by a tab's router ---

@@ -104,6 +104,10 @@ static WKWebView *key_webview(void) {
 }
 @end
 
+/// The shortcut the app asked for, [key, modifiers]. `keyEquivalent` doesn't say it: macOS answers "" for an item of the
+/// menu bar whose key another one has.
+static char shortcutKey;
+
 static void apply_accelerator(NSMenuItem *item, NSString *acc) {
   if (![acc isKindOfClass:NSString.class] || !acc.length) return;
   NSEventModifierFlags mask = 0;
@@ -128,6 +132,7 @@ static void apply_accelerator(NSMenuItem *item, NSString *acc) {
   }
   item.keyEquivalent = key;
   item.keyEquivalentModifierMask = mask;
+  objc_setAssociatedObject(item, &shortcutKey, @[ key, @(mask) ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 static NSArray *preset(NSString *role) {
@@ -354,7 +359,6 @@ static NSInteger bar_index(NSString *name) {
   return -1;
 }
 
-static char reloadKeyKey;
 static void each_item(NSMenu *menu, void (^visit)(NSMenuItem *)) {
   for (NSMenuItem *item in menu.itemArray) {
     visit(item);
@@ -364,16 +368,16 @@ static void each_item(NSMenu *menu, void (^visit)(NSMenuItem *)) {
 /// One key can't reload the tab and the window: with `tabs:reload` (<WindowTabs>, or the app's own item) in the bar, it's
 /// the tab's, wherever it is. The window's Reload stays, without a key, and gets it back when the other one goes.
 static void share_reload_key(void) {
-  __block NSMenuItem *tab = nil;
+  NSMutableSet *taken = [NSMutableSet set];
   each_item(NSApp.mainMenu, ^(NSMenuItem *item) {
-    if (item.action == @selector(itemAction:) && [item.representedObject isEqual:@"tabs:reload"] && item.keyEquivalent.length && !item.hidden) tab = item;
+    NSArray *asked = objc_getAssociatedObject(item, &shortcutKey);
+    if (!asked || item.action != @selector(itemAction:) || ![item.representedObject isEqual:@"tabs:reload"]) return;
+    if (!item.hidden) [taken addObject:asked];
+    item.keyEquivalent = item.hidden ? @"" : asked[0]; // hidden, it would still keep the key from the other
   });
   each_item(NSApp.mainMenu, ^(NSMenuItem *item) {
-    if (item.action != @selector(reload:)) return;
-    NSString *own = item.keyEquivalent.length ? item.keyEquivalent : objc_getAssociatedObject(item, &reloadKeyKey);
-    BOOL taken = tab && [own isEqual:tab.keyEquivalent] && item.keyEquivalentModifierMask == tab.keyEquivalentModifierMask;
-    objc_setAssociatedObject(item, &reloadKeyKey, own, OBJC_ASSOCIATION_COPY_NONATOMIC);
-    item.keyEquivalent = taken ? @"" : own ?: @"";
+    NSArray *asked = objc_getAssociatedObject(item, &shortcutKey);
+    if (asked && item.action == @selector(reload:)) item.keyEquivalent = [taken containsObject:asked] ? @"" : asked[0];
   });
 }
 

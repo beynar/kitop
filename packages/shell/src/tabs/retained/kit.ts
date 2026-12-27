@@ -328,11 +328,15 @@ return {
 	async return_to(url, options) {
 		const entry = get_history_metadata();
 		const page_url = entry?.pageUrl && new URL(entry.pageUrl);
+		const token = navigation_token;
 		const over = page_url && (await get_navigation_intent(url, false));
+		if (navigation_token !== token) return; // stopped, or gone elsewhere
 		const shallow = page_url ? { params: over?.params ?? null, route: over ? { id: over.route.id } : null, url } : null;
 		return navigate({ type: 'popstate', url: page_url || url, popped: { state: entry ? parse(entry.state) : {}, scroll: history_info[current_history_index]?.scroll, delta: 0, shallow }, ...options });
 	},
 	get reloading() { return kitop_reloading(); },
+	/** The last navigation's: another one began when it changed. */
+	get token() { return navigation_token; },
 	/** Whether its page keeps the user, asked as when a browser reloads it: also while it's on its way elsewhere. */
 	held() {
 		let held = false;
@@ -345,8 +349,8 @@ return {
 		return held;
 	},
 	/** Its page made again in place of the one on screen, which stays until then. False: it isn't, it went elsewhere. */
-	async reload(url, renewed) {
-		const token = (navigation_token = invalidation_token = {});
+	async reload(url, renewed, token) {
+		navigation_token = invalidation_token = token;
 		const reload = (kitop_reload = { token, renewed, kept: page.error ? -1 : kitop_tab.layout, here: kitop_here(), swapped: false });
 		discard_load_cache();
 		// \`page\` is only written again when something changed: an error the page had while rendering is one.
@@ -414,8 +418,14 @@ export function tabQueries(code: string, id: string): Edited {
  *  An answer that comes after a later request's is an old one. A live query that stops when the window goes isn't a page
  *  that asks to stay. */
 const REMOTE: Record<string, [from: string, to: string][]> = {
-  "query/index.js": [["await _goto(result.redirect);", "await (globalThis.__desktopTabs?.redirects(id, [payload]) ?? _goto)(result.redirect);"]],
-  "query-batch.svelte.js": [["await _goto(response.redirect);", "await (globalThis.__desktopTabs?.redirects(id, [...batched.keys()]) ?? _goto)(response.redirect);"]],
+  "query/index.js": [
+    ["return new QueryProxy(id, arg, async (payload) => {", "return new QueryProxy(id, arg, async (payload) => {\n\t\t\tconst kitop_asker = globalThis.__desktopTabs?.asker;"],
+    ["await _goto(result.redirect);", "await (globalThis.__desktopTabs?.redirects(id, [[payload, kitop_asker]]) ?? _goto)(result.redirect);"],
+  ],
+  "query-batch.svelte.js": [
+    ["entry.push({ resolve, reject });", "entry.push({ resolve, reject, kitop_asker: globalThis.__desktopTabs?.asker });"],
+    ["await _goto(response.redirect);", "await (globalThis.__desktopTabs?.redirects(id, [...batched].flatMap(([payload, all]) => all.map((one) => [payload, one.kitop_asker]))) ?? _goto)(response.redirect);"],
+  ],
   "shared.svelte.js": [
     ["export async function handle_side_channel_response(response) {", "export async function handle_side_channel_response(response, kitop_goto = _goto) {"],
     ["await _goto(response.location);", "await kitop_goto(response.location);"],
@@ -423,17 +433,17 @@ const REMOTE: Record<string, [from: string, to: string][]> = {
     ["refresh(key, entry, data.q[key]);", "if (!entry || kitop_latest(entry, init, kitop_asked)) refresh(key, entry, data.q[key]);"],
   ],
   "query-live/iterator.js": [
-    ["handle_side_channel_response(result);", "handle_side_channel_response(result, globalThis.__desktopTabs?.redirects(id, [payload]));"],
-    ["handle_side_channel_response(node);", "handle_side_channel_response(node, globalThis.__desktopTabs?.redirects(id, [payload]));"],
+    ["handle_side_channel_response(result);", "handle_side_channel_response(result, globalThis.__desktopTabs?.redirects(id, [[payload]]));"],
+    ["handle_side_channel_response(node);", "handle_side_channel_response(node, globalThis.__desktopTabs?.redirects(id, [[payload]]));"],
   ],
   "query-live/instance.svelte.js": [["window.addEventListener('beforeunload', this.#on_pagehide);", "EventTarget.prototype.addEventListener.call(window, 'beforeunload', this.#on_pagehide);"]],
 };
 const LATEST = `
 let kitop_requests = 0;
 const kitop_answered = new WeakMap();
-// A command's answer has what it changed, whenever it was asked: queries asked before it are older.
+// Among a query's own: a command's answer is taken as it comes.
 function kitop_latest(entry, init, asked) {
-	if (init) asked = ++kitop_requests;
+	if (init) return true;
 	if (kitop_answered.get(entry) > asked) return false;
 	kitop_answered.set(entry, asked);
 	return true;

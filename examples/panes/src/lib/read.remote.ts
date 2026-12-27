@@ -6,8 +6,8 @@ const reads: Record<string, number> = {};
 export const reading = query('unchecked', async (id: string) => {
 	const count = (reads[id] = (reads[id] ?? 0) + 1);
 	const second = count === 2 ? id : '';
-	await Bun.sleep(second.startsWith('slow') ? 4500 : second.startsWith('pause') ? 600 : 100);
-	if (second.startsWith('leaves')) redirect(303, '/kept/arrived');
+	await Bun.sleep(second.startsWith('slow') ? 4500 : /^(pause|departs)/.test(second) ? 600 : 100);
+	if (/^(leaves|departs)/.test(second)) redirect(303, '/kept/arrived');
 	if (second === 'fails') error(500, 'It failed');
 	return count;
 });

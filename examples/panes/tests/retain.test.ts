@@ -589,6 +589,28 @@ describe('a page reloaded', () => {
 		await until(async () => (await text(b, 'h1')) === 'arrived', 'elsewhere');
 		expect([await text(c, 'h1'), await at(), await app.eval(`window.__tabs.get('${b}').path`)]).toEqual(['b', '/kept/b', '/kept/arrived']);
 
+		// Two that read it, reloaded together: the one whose answer sends elsewhere goes there. Gone since, it stays where it is.
+		const [e, f] = [await open('/read/departs'), await open('/read/departs', { split: 'right' })];
+		await until(async () => (await text(e, '.ready')) === '1' && (await text(f, '.ready')) === '1', 'read');
+		await app.eval(`(window.__over = Promise.all([window.__tabs.reload('${e}'), new Promise((r) => setTimeout(r, 100)).then(() => window.__tabs.reload('${f}'))]), true)`);
+		expect(await app.eval('window.__over')).toEqual([false, true]);
+		await until(async () => (await text(e, 'h1')) === 'arrived', 'elsewhere');
+		expect([await text(f, 'h1'), await text(f, '.own')]).toEqual(['Read departs', '3']);
+		const g = await open('/read/departs-late');
+		await until(async () => (await text(g, '.ready')) === '1', 'read');
+		await app.eval(`(void window.__tabs.reload(), true)`);
+		await Bun.sleep(100);
+		await app.eval(`(void window.__tabs.retained.get('${g}').router._goto('/kept/chosen', {}, 0), true)`);
+		await Bun.sleep(1000);
+		expect([await text(g, 'h1'), await at()]).toEqual(['chosen', '/kept/chosen']);
+		// What it only preloaded isn't its own (the query its `load` reads once it has waited is nobody's, and may be read again).
+		const reads = (id: string) =>
+			app.eval<number>(
+				`performance.getEntriesByType('resource').filter((e) => e.name.includes('/remote/') && atob((new URL(e.name).searchParams.get('payload') ?? '').replaceAll('-', '+').replaceAll('_', '/')) === '["${id}"]').length`,
+			);
+		await app.eval(`window.__tabs.retained.get('${g}').router.preloadData('/loaded/ahead').then(() => true)`);
+		expect([await reads('ahead'), await reload(), await reads('ahead')]).toEqual([1, true, 1]);
+
 		const d = await open('/read/live');
 		const ticks = async () => Number(await text(d, '.live'));
 		const goesOn = async () => {
