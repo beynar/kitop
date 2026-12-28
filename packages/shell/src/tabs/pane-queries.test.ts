@@ -134,6 +134,8 @@ describe("the widths a page sees", () => {
     expect(seenIn(page({ "*": [outer] }))).toBeNull();
     expect(seenIn(page({ "*": [{ localName: "my-card", shadowRoot: null }] }))).toBeNull();
     expect(seenIn(page({ "*": [{ localName: "p", shadowRoot: null }] }))).toEqual([]);
+    // What Svelte puts around a component given a `--color`.
+    expect(seenIn(page({ "*": [{ localName: "svelte-css-wrapper", shadowRoot: null }] }))).toEqual([]);
   });
 
   test("during the drag: looked at again when an element, a unit or a rule comes, and only then", () => {

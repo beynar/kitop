@@ -2,6 +2,11 @@
 
 Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.dev/reference/versioning) says what each kind of release may change.
 
+## 0.1.15
+
+- Dragging the line between two panes stays smooth with heavy pages, with `<WindowTabs split retain>`. A page that takes longer to lay out than a frame has keeps its size while the line moves, and takes the new one when the pointer rests or lets go. The others follow their pane at every frame, as before. kitop measures which are which. See [With `split`](https://kitop.beynar.workers.dev/ui/tabs#with-split).
+- Fix the same drag for a page with a component given a CSS property (`<Icon --color="red" />`): kitop took the `<svelte-css-wrapper>` Svelte puts around it for a custom element, and the whole page's style was computed again at every frame.
+
 ## 0.1.14
 
 - Fix ⌘W with `<WindowTabs>`: with macOS's default menu, or a `close` item on `CmdOrCtrl+W` of your own, it could close the whole window instead of the tab. It closes the tab, and ⇧⌘W the window. In a window without tabs, ⌘W still closes it. The same on Linux and Windows, with Ctrl.

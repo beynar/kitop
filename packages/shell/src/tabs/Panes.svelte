@@ -7,7 +7,7 @@
 	while a tab is dragged is made room for: the view over a drop zone shrinks off it.
 -->
 <script lang="ts">
-	import { untrack, type Snippet } from 'svelte';
+	import { tick, untrack, type Snippet } from 'svelte';
 	import { useTabs, type TabLike, type TabRender } from './tabs.svelte.ts';
 	import type { PaneLeaf, PaneNode, PaneSplit, PaneZone } from './panes.svelte.ts';
 	import { isolatedView } from './isolated.ts';
@@ -15,6 +15,7 @@
 	import { viewSkeletons, type Embedded } from '../navigation/pending.svelte.ts';
 	import { pointerDrag } from './pointer-drag.ts';
 	import { crosses, watchWidths } from './pane-queries.ts';
+	import { PanePace, REST } from './pane-pace.ts';
 	import { callPlatform } from '../platform/bus';
 	import { webview as webviewStore } from '../platform/stores.svelte';
 	import TabBar from './TabBar.svelte';
@@ -240,7 +241,9 @@
 			// Against its padding box, where it's positioned.
 			if (r) next[pane.id] = { left: r.left - root.left - rootNode!.clientLeft, top: r.top - root.top - rootNode!.clientTop, width: r.width, height: r.height };
 		}
-		if (JSON.stringify(next) !== JSON.stringify(boxes)) boxes = next;
+		if (JSON.stringify(next) === JSON.stringify(boxes)) return;
+		boxes = next;
+		draw();
 	};
 	$effect(() => {
 		void [panes.revision, panes.panes.length, JSON.stringify(panes.toJSON())];
@@ -259,6 +262,48 @@
 		const box = placeOf(t);
 		return box ? `left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px` : '';
 	}
+	/** While a boundary is dragged: the size each page has, its pane's or an earlier one. The page's own
+	 *  layout is what takes long, not its pane's: that one goes with the line and clips it. */
+	let drawn = $state.raw<Record<string, Placed> | null>(null);
+	const pace = new PanePace();
+	let draws = 0;
+	/** The pages that can take their pane's size now do; the others once the line rests. */
+	function draw(rests = false) {
+		if (!drawn || resizing === null) return;
+		const next = { ...drawn };
+		const waiting: string[] = [];
+		for (const t of tabs.retained?.pages ?? []) {
+			const box = t.shown && placeOf(t);
+			if (!box) next[t.id] && (sizePage(t.id), delete next[t.id]);
+			else if (!next[t.id]) sizePage(t.id, (next[t.id] = box)); // on screen since the press
+			else if (next[t.id]!.width !== box.width || next[t.id]!.height !== box.height) waiting.push(t.id);
+		}
+		const now = pace.next(waiting, rests);
+		for (const id of now) sizePage(id, (next[id] = last.get(id)!));
+		drawn = next;
+		const mine = ++draws;
+		if (now.length === waiting.length) return;
+		const again = () => requestAnimationFrame(() => mine === draws && draw(true));
+		if (rests) again();
+		else setTimeout(again, REST);
+	}
+	/** Each frame of the drag, timed: asked for before anything else of it, so from its start, and a timer
+	 *  comes once it's done, with its styles, its layout, what observes sizes and its paint. */
+	let clock = 0;
+	function time() {
+		clock = requestAnimationFrame(time);
+		const from = performance.now();
+		setTimeout(() => pace.frame(performance.now() - from));
+	}
+	const pageOf = (id: string) => document.getElementById(`${tabs.id}-panel-${id}`);
+	/** A size of its own for a page, or none: its pane's. */
+	function sizePage(id: string, size?: Placed) {
+		const style = pageOf(id)?.style;
+		if (!style) return;
+		style.boxSizing = size ? 'border-box' : '';
+		style.width = size ? `${size.width}px` : '';
+		style.height = size ? `${size.height}px` : '';
+	}
 	/** While a boundary is dragged: the width each tab's container has, and what in its page sees it change. */
 	let held: { widths: Map<string, number>; watch: ReturnType<typeof watchWidths> } | null = null;
 	/** A page or its styles changed during the drag. */
@@ -266,19 +311,37 @@
 	function hold() {
 		const widths = new Map<string, number>();
 		const containers = new Map<string, Element>();
-		for (const t of tabs.retained?.pages ?? []) {
-			const width = t.shown && last.get(t.id)?.width;
-			const container = document.getElementById(`${tabs.id}-panel-${t.id}`)?.closest('[data-sd-pane-container]');
-			if (width && container) widths.set(t.id, width), containers.set(t.id, container);
+		const sizes: Record<string, Placed> = {};
+		const pages = tabs.retained?.pages ?? [];
+		for (const t of pages) {
+			const box = t.shown ? last.get(t.id) : undefined;
+			const container = pageOf(t.id)?.closest('[data-sd-pane-container]');
+			if (box?.width && container) widths.set(t.id, box.width), containers.set(t.id, container), sizePage(t.id, (sizes[t.id] = box));
 		}
+		held?.watch.stop();
 		held = { widths, watch: watchWidths(containers, () => looked++) };
+		drawn = sizes;
+		pace.start(new Map(pages.map((t) => [t.id, tabs.get(t.id)?.path ?? ''])));
+		cancelAnimationFrame(clock);
+		clock = requestAnimationFrame(time);
+	}
+	/** Each page has its pane's size again. Once the panes have their last one: laid out once, not twice. */
+	async function letGo() {
+		const mine = held;
+		await tick();
+		if (held !== mine) return; // pressed again
+		cancelAnimationFrame(clock);
+		held?.watch.stop();
+		held = null;
+		for (const id in drawn) sizePage(id);
+		drawn = null;
 	}
 	/** Its container: as wide as its page, or as it was when nothing in the page would see it. */
 	function containerOf(t: RetainedTab | ServerTab): string {
-		const width = placeOf(t)?.width;
+		const width = (drawn?.[t.id] ?? placeOf(t))?.width;
 		if (width === undefined) return '';
 		void looked;
-		const was = resizing === null ? undefined : held?.widths.get(t.id);
+		const was = drawn ? held?.widths.get(t.id) : undefined;
 		if (was === undefined) return `width:${width}px`;
 		const seen = held!.watch.seen(t.id);
 		const next = !seen || crosses(was, width, seen) ? width : was;
@@ -293,6 +356,9 @@
 
 	/** The boundary being dragged. */
 	let resizing = $state<string | null>(null);
+	/** Over the window meanwhile: its cursor, and no frame in a page keeps the pointer. A rule for every
+	 *  element would have their styles computed again, at the press and at the release. */
+	const shield = typeof document === 'undefined' ? undefined! : document.createElement('div');
 	const boundary = (split: PaneSplit, index: number) => `${split.id}:${index}`;
 
 	// A split's boundary. Its size comes from the press and the pointer's distance from it, not from
@@ -311,7 +377,6 @@
 			if (!start) return;
 			const length = lengthOf(p.split);
 			if (!length) return;
-			if (tabs.retains && !held) hold();
 			// The window resized meanwhile: on from where the boundary is now, at the new size.
 			if (length !== start.length) {
 				start.a = p.split.sizes[p.index]! - start.delta / length;
@@ -325,8 +390,8 @@
 			frame = 0;
 			start = null;
 			resizing = null;
-			held?.watch.stop();
-			held = null;
+			if (held) void letGo();
+			shield.remove();
 			document.documentElement.removeAttribute('data-sd-pane-resizing');
 		};
 		const off = pointerDrag(node, {
@@ -337,6 +402,10 @@
 				delta = 0;
 				resizing = boundary(p.split, p.index);
 				document.documentElement.setAttribute('data-sd-pane-resizing', p.split.direction);
+				shield.style.cssText = `position:fixed;inset:0;z-index:2147483647;cursor:${row ? 'col' : 'row'}-resize`;
+				document.body.append(shield);
+				// Now, not at the first move: it reads the stylesheets.
+				if (tabs.retains) hold();
 			},
 			onMove({ deltaX, deltaY }) {
 				delta = p.split.direction === 'row' ? deltaX : deltaY;
@@ -601,7 +670,7 @@
 		overflow: auto;
 	}
 	/* A frame in a page would keep the pointer of a drag. */
-	:global(:is([data-sd-pane-dragging], [data-sd-pane-resizing])) [data-sd-pane-layer] {
+	:global([data-sd-pane-dragging]) [data-sd-pane-layer] {
 		pointer-events: none;
 	}
 	:where([data-retain]) :where([data-sd-pane-drop], [data-sd-splitter]) {
@@ -619,6 +688,9 @@
 		flex: none;
 		touch-action: none;
 		outline: none;
+		/* A selection doesn't start here. */
+		user-select: none;
+		-webkit-user-select: none;
 	}
 	:where([data-sd-splitter='row']) {
 		width: var(--sd-pane-gap, 6px);
@@ -668,18 +740,6 @@
 		:where([data-sd-splitter])::after {
 			transition: none;
 		}
-	}
-	:global(:where([data-sd-pane-resizing='row'])),
-	:global(:where([data-sd-pane-resizing='row'] *)) {
-		cursor: col-resize !important;
-		user-select: none;
-		-webkit-user-select: none;
-	}
-	:global(:where([data-sd-pane-resizing='column'])),
-	:global(:where([data-sd-pane-resizing='column'] *)) {
-		cursor: row-resize !important;
-		user-select: none;
-		-webkit-user-select: none;
 	}
 	:global(:where([data-sd-pane-dragging])),
 	:global(:where([data-sd-pane-dragging] *)) {

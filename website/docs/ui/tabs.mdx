@@ -304,6 +304,8 @@ Media queries, `100vh`, `innerWidth` and `matchMedia` are about the window, not 
 | `100vw`, `100vh` | `100cqw`, and `height: 100%` on the page's root |
 | `matchMedia`, `innerWidth` | A `ResizeObserver`, or `bind:clientWidth` |
 
+While the user drags the line between two panes, a page follows its pane at every frame if it takes less than about 12 ms, which kitop measures as it goes: its styles, its layout, and what it draws again after, such as a chart. A slower page keeps its size, cut off by its pane or with room beside it, and takes the new one when the pointer rests for a tenth of a second or lets go. The line itself never waits. What makes a page slow to resize in WebKit is most often `container-type` on elements that hold a lot of others: the style of everything inside is computed again each time their width changes.
+
 ### Back and forward in each tab
 
 By default the window has one history, and Back can go to another tab. With `history: 'tab'`, each tab goes back and forward in its own pages, as in a browser:

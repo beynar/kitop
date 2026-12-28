@@ -706,7 +706,8 @@ describe('panes', () => {
 		expect(await kept('destroyed')).toEqual([]);
 	});
 
-	/** The line between the first two panes: `at(type, dx)` is the pointer on it, `frame()` a frame drawn. */
+	/** The line between the first two panes: `at(type, dx)` is the pointer on it, `frame()` a frame drawn. What a
+	 *  page takes to lay out is `spent`, not this machine's: nothing, unless the test says so. */
 	const line = <T>(code: string) =>
 		app.eval<T>(`(async () => {
 			const el = document.querySelector('[data-sd-splitter]'), from = el.getBoundingClientRect();
@@ -719,7 +720,18 @@ describe('panes', () => {
 				const [a, b] = ['app-panel-' + p.shown, 'app-pane-body-' + p.id].map((id) => document.getElementById(id).getBoundingClientRect());
 				return ['left', 'top', 'width', 'height'].map((k) => Math.abs(a[k] - b[k]));
 			}));
-			${code}
+			let spent = 0;
+			performance.now = () => spent;
+			try {
+				// A page is drawn alone at first, to know what it takes.
+				at('pointerdown', 0);
+				for (let i = 1; i <= 8; i++) at('pointermove', i % 2), await frame();
+				at('pointermove', 0), at('pointerup', 0, 0);
+				await frame();
+				${code}
+			} finally {
+				delete performance.now;
+			}
 		})()`);
 
 	test('the line dragged: one size a frame, under the pointer, and the last one when it is let go', async () => {
@@ -794,6 +806,100 @@ describe('panes', () => {
 			expect(r.end).toEqual([0, 0]);
 		}
 		await app.eval(`(document.documentElement.dir = '', true)`);
+	});
+
+	test('the line dragged: a page that takes longer than a frame waits for the pointer to rest, the line never does', async () => {
+		const [a, b] = await two();
+		await inTab(a, `(el.scrollTop = 300, el.querySelector('.box').scrollTop = 111, el.querySelector('.text').value = 'typed', true)`);
+		for (const direction of ['row', 'column']) {
+			if (direction === 'column') {
+				await app.eval(`(window.__tabs.panes.moveBeside('${b}', window.__tabs.panes.panes[0].id, 'bottom'), true)`);
+				await until(() => app.eval<boolean>(`!!document.querySelector('[data-sd-splitter="column"]')`), 'one over the other');
+			}
+			const size = direction === 'row' ? 'width' : 'height';
+			// One takes long to lay out, the other to draw again in the next frame, as a chart does.
+			const spend = direction === 'row' ? '(spent += 30)' : 'requestAnimationFrame(() => (spent += 30))';
+			const r = await line<Record<string, any>>(`
+				const [slow, quick] = ['${a}', '${b}'].map((id) => document.getElementById('app-panel-' + id));
+				const body = (page) => document.getElementById('app-pane-body-' + window.__tabs.panes.panes.find((p) => 'app-panel-' + p.shown === page.id).id);
+				const length = (el) => el.getBoundingClientRect().${size};
+				/** How much longer it is than its pane, and whether its pane clips it. */
+				const over = (page) => Math.round(length(page) - length(body(page)));
+				const clipped = () => Math.abs(length(slow.parentElement) - length(body(slow))) < 1;
+				const container = () => slow.closest('[data-sd-pane-container]').getBoundingClientRect().width;
+				const line = () => { const r = el.getBoundingClientRect(); return Math.round(${direction === 'row' ? 'r.left - from.left' : 'r.top - from.top'}); };
+				const move = (type, by, buttons) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 9, button: 0, buttons: buttons ?? 1, clientX: from.left + 40 * ${direction === 'column' ? 1 : 0} + ${direction === 'row' ? 'by' : 0}, clientY: from.top + ${direction === 'column' ? 'by' : 40} }));
+				let laidOut = 0;
+				const observer = new ResizeObserver(() => (laidOut++, ${spend}));
+				observer.observe(slow);
+				await frame();
+				move('pointerdown', 0);
+				for (let by = 1; by <= 14; by++) move('pointermove', -by), await frame();
+				const under = document.elementFromPoint(from.left + 200, from.top + 200);
+				const cursor = [getComputedStyle(under).cursor, slow.contains(under)];
+				laidOut = 0;
+				const steps = [], was = container();
+				for (const by of [-20, -40, -60, -80]) move('pointermove', by), await frame(), steps.push([line() - by, over(quick), clipped(), container() - was]);
+				// What is past its pane isn't over the other one.
+				const edge = body(slow).getBoundingClientRect();
+				const there = ${direction === 'row' ? 'document.elementsFromPoint(edge.right + 25, edge.top + 100)' : 'document.elementsFromPoint(edge.left + 100, edge.bottom + 60)'};
+				const during = { steps, laidOut, over: over(slow) > 60, spills: there.some((e) => slow.contains(e)) };
+				// The pointer rests: it takes its size, without a move.
+				const still = Date.now();
+				while (over(slow) && Date.now() - still < 5000) await new Promise((done) => setTimeout(done, 5));
+				const waited = Date.now() - still;
+				const rested = { over: over(slow), laidOut, waited: waited > 50 && waited < 1500 };
+				// Wider than its page now.
+				for (const by of [-60, -40]) move('pointermove', by), await frame();
+				const back = { over: over(slow) < -30, quick: over(quick), laidOut };
+				move('pointerup', -30, 0);
+				await effects();
+				const released = { line: line(), off: off(), style: slow.style.cssText, shield: under.isConnected };
+				move('pointerdown', -30);
+				for (const by of [-50, -90]) move('pointermove', by), await frame();
+				const again = over(slow) > 30;
+				dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+				await frame();
+				const canceled = { line: line(), off: off(), style: slow.style.cssText };
+				observer.disconnect();
+				return { cursor, during, rested, back, released, again, canceled };
+			`);
+			const step = [0, 0, true, 0];
+			expect({ direction, ...r }).toEqual({
+				direction,
+				cursor: [direction === 'row' ? 'col-resize' : 'row-resize', false],
+				during: { steps: [step, step, step, step], laidOut: 0, over: true, spills: false },
+				rested: { over: 0, laidOut: 1, waited: true },
+				back: { over: true, quick: 0, laidOut: 1 },
+				released: { line: -30, off: 0, style: '', shield: false },
+				again: true,
+				canceled: { line: -30, off: 0, style: '' },
+			});
+		}
+		expect(await inTab(a, `[el.scrollTop, el.querySelector('.box').scrollTop, el.querySelector('.text').value]`)).toEqual([300, 111, 'typed']);
+	});
+
+	test('the line dragged while a tab gives way to another in its pane: neither keeps a size of its own', async () => {
+		const [a, b] = await two();
+		await app.eval(`(window.__tabs.focus(window.__tabs.panes.panes[0].id), true)`);
+		const c = await open('/kept/c');
+		expect(await shown()).toEqual(expect.arrayContaining([b, c]));
+		const r = await line<Record<string, unknown>>(`
+			const [first, second] = ['${c}', '${a}'].map((id) => document.getElementById('app-panel-' + id));
+			const observer = new ResizeObserver(() => (spent += 30));
+			for (const page of [first, second]) observer.observe(page);
+			at('pointerdown', 0);
+			for (let dx = -5; dx >= -80; dx -= 5) at('pointermove', dx), await frame();
+			const waits = first.getBoundingClientRect().width - first.parentElement.getBoundingClientRect().width > 20;
+			window.__tabs.activate('${a}');
+			for (let i = 0; i < 300 && second.hidden; i++) await new Promise((done) => setTimeout(done, 10));
+			for (const dx of [-90, -100, -110]) at('pointermove', dx), await frame();
+			at('pointerup', -120, 0);
+			await effects();
+			observer.disconnect();
+			return { waits, hidden: [first.hidden, second.hidden], styles: [...document.querySelectorAll('[data-sd-pane-page]')].map((page) => page.style.cssText).join(''), off: off() };
+		`);
+		expect(r).toEqual({ waits: true, hidden: [true, false], styles: '', off: 0 });
 	});
 
 	test('the line dragged: what comes to see its width meanwhile, in a page, sees the one it has', async () => {

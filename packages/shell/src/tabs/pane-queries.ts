@@ -104,7 +104,8 @@ const forPane = (rule: ContainerRule) => !rule.name || rule.name === PANE_CONTAI
 /** The stylesheets of these documents and shadow roots, each once: components share theirs. */
 export const sheetsOf = (trees: Iterable<Tree>): Set<Sheet> => new Set([...trees].flatMap((tree) => [...Array.from(tree.styleSheets), ...Array.from(tree.adoptedStyleSheets ?? [])]));
 
-/** The shadow roots in `node`, whose styles the document's don't include. Null when one may be closed. */
+/** The shadow roots in `node`, whose styles the document's don't include. Null when one may be closed.
+ *  `<svelte-css-wrapper>` isn't a custom element: Svelte puts it around a component given a `--color`. */
 export function shadowRoots(node: ParentNode): ShadowRoot[] | null {
 	const roots: ShadowRoot[] = [];
 	for (const el of node.querySelectorAll('*')) {
@@ -112,7 +113,7 @@ export function shadowRoots(node: ParentNode): ShadowRoot[] | null {
 			const inner = shadowRoots(el.shadowRoot);
 			if (!inner) return null;
 			roots.push(el.shadowRoot, ...inner);
-		} else if (el.localName.includes('-')) return null; // a custom element that doesn't show its own
+		} else if (el.localName.includes('-') && el.localName !== 'svelte-css-wrapper') return null; // a custom element that doesn't show its own
 	}
 	return roots;
 }
@@ -155,6 +156,11 @@ export function widthsSeen(container: Element, roots: ShadowRoot[] | null = shad
 	return [...widths];
 }
 
+/** What each stylesheet holds, from a drag to the next. Reading them all takes longer than a frame has: each
+ *  is read again only once it's turned on or off, or has a rule more or less. A rule changed in place isn't
+ *  seen: what it's for has an earlier width until the line is let go. */
+const known = new WeakMap<Sheet, { state: unknown[]; rules: ContainerRule[] | null }>();
+
 /**
  * The widths each page sees, while a line is dragged. They're looked for again at the next frame when
  * something that counts has changed, and `changed` is called. A page seen at every width once stays so.
@@ -164,9 +170,6 @@ export function watchWidths(containers: Map<string, Element>, changed: () => voi
 	let trees: Tree[] = [];
 	let frame = 0;
 	let dirty = false;
-	// Reading every stylesheet takes longer than a frame has: each is read again only once it's turned on
-	// or off, or has a rule more or less.
-	const known = new Map<Sheet, { state: unknown[]; rules: ContainerRule[] | null }>();
 	const read: typeof containerRules = (sheets) => {
 		const all: ContainerRule[] = [];
 		for (const sheet of sheets) {
