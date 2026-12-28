@@ -1,6 +1,6 @@
 // The tabs of the last launch, and what the window is opened for: whose they are (`restore: { key }`), those
 // forgotten by the server, an address asked for, a tab opened before they're back. The app built with
-// VITE_PANES_RETAIN=1, without it, or with VITE_PANES_SPLIT=0. It opens windows: run it when that's fine.
+// VITE_PANES_RETAIN=1 (VITE_PANES_HISTORY=tab too), without it, or with VITE_PANES_SPLIT=0. It opens windows: run it when that's fine.
 import { afterAll, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -88,7 +88,8 @@ test('a tab opened before the others are back stays, in front', async () => {
 	await until(async () => (await tabs()).at === '/kept/early', 'its address');
 	expect((await tabs()).front).toBe('/kept/early');
 	await isSaved();
-	// Its page there first: the address stays its, and Back goes to the page the window was loaded at.
+	// Its page there first: the address stays its, and Back goes to the page the window was loaded at (with a
+	// history for each tab, it has nothing before it: Back does nothing).
 	await app.eval(`(sessionStorage.setItem('slow', '1'), window.__tabs.closeOthers(window.__tabs.activeId), true)`);
 	const a = await open('/kept/a');
 	await isSaved();
@@ -100,6 +101,11 @@ test('a tab opened before the others are back stays, in front', async () => {
 	expect(await tabs()).toMatchObject({ front: '/kept/late', at: '/kept/late' });
 	expect(await page()).toBe('late');
 	await app.eval(`(sessionStorage.removeItem('slow'), history.back(), true)`);
+	if (await app.eval(`!!window.__tabs.retained?.perTab`)) {
+		await Bun.sleep(500);
+		expect(await tabs()).toMatchObject({ front: '/kept/late', at: '/kept/late' });
+		await app.eval(`(window.__tabs.activate('${a}'), true)`);
+	}
 	await until(async () => (await tabs()).at === '/kept/a' && (await page()) === 'a', 'Back');
 	if (await app.eval(`window.__tabs.retains`)) expect((await tabs()).id).toBe(a);
 	await app.eval(`(window.__tabs.activate(window.__tabs.items.find((t) => t.path === '/kept/early').id), true)`);
