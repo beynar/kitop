@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deliverPlatformEvent, initPlatformForTests } from "../platform/bus.ts";
-import { tabsFile } from "../platform/app-files.ts";
+import { forgetTabs, tabsFile } from "../platform/app-files.ts";
 import { onScreen } from "../platform/on-screen.ts";
 import { restoreWindows } from "./restore-windows.ts";
 
@@ -15,6 +15,7 @@ type Win = { label: string; restore: boolean; focused: boolean; visible: boolean
 function launch(dir: string, { mainReady = Promise.resolve() as Promise<unknown> } = {}) {
   const wins: Win[] = [{ label: "main", restore: false, focused: true, visible: true, state: "normal", minimized: false, bounds: { x: 0, y: 0, width: 800, height: 600 }, url: `${ORIGIN}/` }];
   const calls: { op: string; args: any }[] = [];
+  const hooks = new Map<string, (args: any) => unknown>();
   let quitToken = "";
   // A window's public id: 0 for the first, whichever that is by now.
   const at = (id: number): Win => wins[id === 0 ? 0 : wins.findIndex((w) => `id-${w.label}` === ids.get(id))]!;
@@ -23,6 +24,7 @@ function launch(dir: string, { mainReady = Promise.resolve() as Promise<unknown>
   const idOf = (w: Win) => (wins[0] === w ? 0 : [...ids].find(([, name]) => name === `id-${w.label}`)![0]);
   const focus = (one?: Win) => wins.forEach((w) => (w.focused = w === one));
   const ops: Record<string, (args: any) => unknown> = {
+    "app.getPath": () => dir,
     "app.subscribeQuit": (a) => void (quitToken = a.token),
     "app.replyQuit": () => null,
     "screen.getAllDisplays": () => [{ workArea: { x: 0, y: 25, width: 1440, height: 875 } }],
@@ -53,6 +55,7 @@ function launch(dir: string, { mainReady = Promise.resolve() as Promise<unknown>
     platformCall(request: string) {
       const { service, op, args } = JSON.parse(request);
       calls.push({ op: `${service}.${op}`, args });
+      hooks.get(`${service}.${op}`)?.(args);
       try {
         return JSON.stringify({ ok: true, value: ops[`${service}.${op}`]?.(args) ?? null });
       } catch (err) {
@@ -76,6 +79,7 @@ function launch(dir: string, { mainReady = Promise.resolve() as Promise<unknown>
       deliverPlatformEvent("beforeQuit", { requestId: 1, reason, deadline: Date.now() + 1000, tokens: [quitToken] });
       while (!calls.some((c) => c.op === "app.replyQuit")) await Bun.sleep(1);
     },
+    on: (op: string, fn: (args: any) => unknown) => void hooks.set(op, fn),
     start: () => restoreWindows({ origin: ORIGIN, dir, mainReady }),
   };
 }
@@ -144,6 +148,33 @@ test("a window the user closed doesn't, nor do its tabs", async () => {
   app = launch(dir);
   await app.start();
   expect(app.created()).toEqual([]);
+});
+
+test("the tabs forgotten for a user who signs out: the windows open then don't come back, those opened after do", async () => {
+  const dir = folder();
+  app = launch(dir);
+  await app.start();
+  app.create({ label: "theirs", path: "/private", restore: true });
+  await Bun.sleep(500);
+  expect(saved(dir).length).toBe(1);
+  await forgetTabs();
+  expect(existsSync(join(dir, "restore-windows.json")) || existsSync(join(dir, "restore-windows.json.bak"))).toBe(false);
+  app.create({ label: "after", path: "/open", restore: true });
+  await app.quit("menu");
+  expect(readFileSync(join(dir, "restore-windows.json"), "utf8")).not.toContain("/private");
+  expect(saved(dir).map((w: any) => w.options.label)).toEqual(["after"]);
+});
+
+test("forgotten while they are being opened again: none more, and the one on its way isn't kept", async () => {
+  const dir = folder();
+  const windows = ["a", "b", "c"].map((label) => ({ options: { label, path: `/${label}`, restore: true } }));
+  writeFileSync(join(dir, "restore-windows.json"), JSON.stringify({ windows }));
+  app = launch(dir);
+  app.on("window.create", (a) => a.label === "b" && void forgetTabs());
+  await app.start();
+  expect(app.created().map((a) => a.label)).toEqual(["a", "b"]);
+  await app.quit("menu");
+  expect(existsSync(join(dir, "restore-windows.json"))).toBe(false);
 });
 
 test("a window already there is left alone, one that can't be opened doesn't hold up the others", async () => {

@@ -54,6 +54,12 @@ export default defineConfig({
 
 Set `appName` and `identifier`: `defineConfig` requires them. If you omit them (a plain object, or a `.js` file), the loader falls back: `appName` falls back to `productName` or `name` in `package.json`, `identifier` to `dev.kitop.` followed by the lowercased app name with non-alphanumeric characters removed, and `version` to the `package.json` version or `0.0.0`. `identifier` must be reverse-DNS (`com.example.app`): it names the bundle and the data directories.
 
+`vite dev` and [`kitop/test`](/features/testing) use the same data directories as the app installed on your machine: its store, its windows' places, its tabs. If you use that app yourself, give the others an identifier of their own, with a variable you set when you start them:
+
+```ts desktop.config.ts
+identifier: 'com.example.notes' + (process.env.NOTES_DEV ? '.dev' : ''),
+```
+
 The plugin loads the first file it finds (`desktop.config.ts`, `.js`, then `.mjs`) for both `vite dev` (window, native plugins) and `vite build` (bundle, signing, release). Editing it during windowed `vite dev` restarts the dev server and the shell. Browser-only mode skips this watcher.
 
 `singleInstance` and `quitOnLastWindowClosed` apply to built apps. The dev shell currently receives neither setting: it allows multiple instances and quits when its last window closes. `exitOnClose` controls whether Vite also stops.

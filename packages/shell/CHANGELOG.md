@@ -2,6 +2,15 @@
 
 Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.dev/reference/versioning) says what each kind of release may change.
 
+## 0.1.16
+
+- `<WindowTabs restore={{ key }}>` says whose the saved tabs are, a user's id for example. Those saved under another key aren't restored: they are deleted, and the window stays on the page it's at. `windows: true` beside it does what `restore="windows"` does. See [Whose tabs they are](https://kitop.beynar.workers.dev/ui/tabs#whose-tabs-they-are).
+- `forgetTabs()`, from `kitop/server`, deletes the saved tabs of every window, for a user who signs out. The page that still has them doesn't save them again, not even as it closes, and the next launch opens on `/`, without the other windows that were open.
+- Fix `<WindowTabs restore>` for a window loaded at another address than the one it left: that page is in front, in its tab if it has one, else in a new one. The window went back to the tab it had left.
+- Fix `<WindowTabs restore>` for a tab opened before the saved ones are back, for a link that launched the app for example. It was lost.
+- `<WindowTabs>` saves its tabs from the first launch. It waited for one of them to change, so a user who had only signed in found `/` at the next launch.
+- With `retain={{ history: 'tab' }}`, a window loaded at another address keeps the history of each tab.
+
 ## 0.1.15
 
 - Dragging the line between two panes stays smooth with heavy pages, with `<WindowTabs split retain>`. A page that takes longer to lay out than a frame has keeps its size while the line moves, and takes the new one when the pointer rests or lets go. The others follow their pane at every frame, as before. kitop measures which are which. See [With `split`](https://kitop.beynar.workers.dev/ui/tabs#with-split).

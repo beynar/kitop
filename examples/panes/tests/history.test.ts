@@ -419,6 +419,31 @@ describe('back and forward, in one tab', () => {
 		await api('forward()');
 		await reaches(id, 'a-next');
 	}, 40_000);
+
+	test('the window loaded at another address keeps each tab\'s', async () => {
+		const a = await open('/kept/a', 'a');
+		await next(a, 'a-next');
+		const b = await open('/kept/b', 'b');
+		await next(b, 'b-next');
+		const load = async (path: string, title: string) => {
+			await Bun.sleep(500); // the tabs are saved
+			await app.eval(`(window.__before = true, location.assign('${path}'), true)`).catch(() => {});
+			await until(async () => app.eval<boolean>(`!window.__before && !!window.__tabs?.retained?.ready && !!window.__tabs.get('${a}') && window.__tabs.active.path === '${path}'`), path, 20_000);
+			const id = await active();
+			await reaches(id, title);
+			return id;
+		};
+		const c = await load('/kept/c', 'c');
+		expect([await can(c), await can(b), await can(a)]).toEqual([[false, false], [true, false], [true, false]]);
+		// Its tab: with the pages it had.
+		expect(await load('/kept/a-next', 'a-next')).toBe(a);
+		expect([await can(a), await can(b)]).toEqual([[true, false], [true, false]]);
+		await api('back()');
+		await reaches(a, 'a');
+		await activate(b);
+		await api('back()');
+		await reaches(b, 'b');
+	}, 60_000);
 });
 
 // The gesture as the page hears it, on every system.

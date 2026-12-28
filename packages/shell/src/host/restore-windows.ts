@@ -5,7 +5,7 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { appLifecycle } from "../platform/app-lifecycle.ts";
-import { replaceFile, tabsFile } from "../platform/app-files.ts";
+import { onForgetTabs, replaceFile, tabsFile } from "../platform/app-files.ts";
 import { callPlatform, onPlatform } from "../platform/bus.ts";
 import { webview, windows, type WindowBounds, type WindowCreateOptions, type WindowInfo, type WindowStateName } from "../platform/index.ts";
 import { putBack } from "../platform/windowState.ts";
@@ -46,6 +46,7 @@ export async function restoreWindows({ origin, dir, mainReady }: RestoreDeps): P
   const placing = new Set<Saved>(); // open again, not as it was yet: its record stays as it is
   let lastFocused = "";
   let quitting = false;
+  let forgotten = false; // with the tabs, while the last launch's windows were still being opened
   let written = "";
 
   const save = () => {
@@ -60,6 +61,14 @@ export async function restoreWindows({ origin, dir, mainReady }: RestoreDeps): P
     open.delete(label);
     for (const name of [tabsFile(label), `${tabsFile(label)}.bak`]) rmSync(join(dir, name), { force: true });
   };
+  // The user signed out: these windows are at that user's pages.
+  onForgetTabs(() => {
+    forgotten = true;
+    written = "";
+    open.clear();
+    waiting.clear();
+    for (const name of [FILE, `${FILE}.bak`]) rmSync(join(dir, name), { force: true });
+  });
   const look = async (w: Saved, { windowId }: WindowInfo) => {
     const [{ bounds, state }, size, { minimized }, page] = await Promise.all([windows.getBounds(windowId), windows.getSize(windowId), windows.isMinimized(windowId), webview.getInfo({ windowId })]);
     if (!minimized) w.state = state;
@@ -90,6 +99,7 @@ export async function restoreWindows({ origin, dir, mainReady }: RestoreDeps): P
 
   onPlatform<Saved["options"]>("windowToRestore", (options) => {
     const { label } = options;
+    if (forgotten && [...placing].some((w) => w.options.label === label)) return; // being opened again as it was forgotten
     // A parent and its modal are of one run: the app opens them for something it's doing.
     if (options.modal || options.parentId != null) return;
     const w = waiting.get(label);
@@ -130,7 +140,7 @@ export async function restoreWindows({ origin, dir, mainReady }: RestoreDeps): P
   const shown: { w: Saved; id: number }[] = [];
   const list = [...waiting.values()].sort((a, b) => Number(a.focused ?? false) - Number(b.focused ?? false)); // that one above the others
   for (const w of list) {
-    if (quitting) return;
+    if (quitting || forgotten) return;
     const { label } = w.options;
     // Opened by the app itself, or still there: `vite dev` started its server again.
     const there = (await already()).get(label);
@@ -143,6 +153,7 @@ export async function restoreWindows({ origin, dir, mainReady }: RestoreDeps): P
     placing.add(w);
     try {
       const start = await startPath(join(dir, tabsFile(label)), "");
+      if (forgotten) return;
       // The options as they went to the system the first time: not through windows.create, which prepares them.
       const { windowId } = await callPlatform<{ windowId: number }>("window", "create", {
         ...w.options,
@@ -157,6 +168,7 @@ export async function restoreWindows({ origin, dir, mainReady }: RestoreDeps): P
       console.error(`[shell] the window ${label} could not be opened again:`, err);
     } finally {
       waiting.delete(label);
+      if (forgotten) placing.delete(w);
     }
   }
   // Once they show: maximizing would show one before its page is there.

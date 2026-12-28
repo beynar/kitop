@@ -207,6 +207,12 @@ jobs:
         env:
           PANES_APP: ${{ github.workspace }}\panes
         run: bun test --timeout 60000 tests/history.test.ts
+      - name: The tabs of the last launch, and what the window is opened for
+        if: ${{ !cancelled() }}
+        working-directory: examples/panes
+        env:
+          PANES_APP: ${{ github.workspace }}\panes
+        run: bun test --timeout 60000 tests/restore.test.ts
       - name: Screenshots
         if: always()
         uses: actions/upload-artifact@v4

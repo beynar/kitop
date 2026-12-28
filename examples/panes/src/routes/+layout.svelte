@@ -1,3 +1,13 @@
+<script module lang="ts">
+	import { initPlatform } from 'kitop/platform';
+
+	// The app's files read slowly, for a tab shown before the saved ones are back (tests/restore.test.ts).
+	if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('slow')) {
+		const { post } = (globalThis as unknown as { __shell: { post(request: string): void } }).__shell;
+		initPlatform({ platformCall: (request) => (setTimeout(() => post(request), request.includes('"op":"read"') ? 500 : 0), '{"pending":true}') });
+	}
+</script>
+
 <script lang="ts">
 	import '../app.css';
 	import { onMount, setContext } from 'svelte';
@@ -19,8 +29,15 @@
 	// VITE_PANES_RETAIN=1: the panes show the pages of this window, kept (tests/retain.test.ts). `account`: everything
 	// under the {#key} is made again for another one.
 	const retain = import.meta.env.VITE_PANES_RETAIN === '1' && { max: Number(import.meta.env.VITE_PANES_MAX) || undefined, history: import.meta.env.VITE_PANES_HISTORY === 'tab' ? ('tab' as const) : undefined };
-	let account = $state('ann');
+	const signedIn = typeof document !== 'undefined' && document.documentElement.dataset.account;
+	let account = $state(signedIn || 'ann');
 	$effect(() => void Object.assign(globalThis, { __setAccount: (name: string) => (account = name) }));
+	// A tab opened at once, as for a link that launched the app (tests/restore.test.ts).
+	onMount(() => {
+		const early = sessionStorage.getItem('early');
+		sessionStorage.removeItem('early');
+		if (early) tabs!.open(...(JSON.parse(early) as Parameters<TabGroup<TabLike>['open']>));
+	});
 	// A swipe drawn by the app (tests/history.test.ts).
 	let ownSwipe = $state(false);
 	$effect(() => void Object.assign(globalThis, { __setOwnSwipe: (own: boolean) => (ownSwipe = own) }));
@@ -40,7 +57,7 @@
 
 <!-- Every tab in its own web view. Drag one to a side of a pane to split it, or use ⌘\ and ⇧⌘\. -->
 {#key account}
-	<WindowTabs page={children} newTab="/" split {retain} keepAlive={['/live', '/live/[id]', '/numbers/[n=int]']} prewarm={import.meta.env.VITE_PANES_PREWARM === '1'} swipe={ownSwipe ? mySwipe : undefined} confirmReload={answers} bind:api={tabs} bind:value={active}>
+	<WindowTabs page={children} newTab="/" split={import.meta.env.VITE_PANES_SPLIT !== '0'} restore={signedIn ? { key: account, windows: true } : true} {retain} keepAlive={['/live', '/live/[id]', '/numbers/[n=int]']} prewarm={import.meta.env.VITE_PANES_PREWARM === '1'} swipe={ownSwipe ? mySwipe : undefined} confirmReload={answers} bind:api={tabs} bind:value={active}>
 		{#snippet layout({ content, api })}
 			<div class="shell">
 				<nav class="sidebar">

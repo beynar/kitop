@@ -639,7 +639,7 @@ describe('a page reloaded', () => {
 		const b = await open('/loaded/fails');
 		expect([await text(b, '.count'), Number(await text(b, '.cached'))]).toEqual(['1', cached + 1]); // from the browser's cache
 		expect(await reload()).toBe(true);
-		expect(await text(b, 'h1')).toBe('500');
+		expect([await text(b, 'h1'), await text(b, '.count')]).toEqual(['500', null]);
 		expect(await reload()).toBe(true);
 		expect([await text(b, 'h1'), await text(b, '.count')]).toEqual(['Loaded fails', '3']);
 	});

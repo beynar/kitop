@@ -566,12 +566,13 @@ export class RetainedTab {
 		const { entries, at } = this.#past;
 		return { entries: entries.map(({ state, url }) => ({ state, url: url.href })), at };
 	}
-	/** The window was reloaded: what it had, around the page it's at. */
-	recall({ entries, at }: SavedHistory): void {
-		if (entries[at]?.url !== this.entry.url.href) return;
+	/** The window was reloaded: what it had, around the page it's at. False: it's at another. */
+	recall({ entries, at }: SavedHistory): boolean {
+		if (entries[at]?.url !== this.entry.url.href) return false;
 		const saved = entries.map(({ state, url }) => ({ key: ++seq, state, url: new URL(url) }));
 		this.entry = { ...this.entry, state: this.entry.state ?? saved[at]!.state };
 		this.#past = { entries: replaced(saved, at, this.entry), at };
+		return true;
 	}
 
 	#setEntry(entry: { state: Record<string, unknown> | null; url: URL }, key = ++seq): void {

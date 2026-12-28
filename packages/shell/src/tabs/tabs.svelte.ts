@@ -11,7 +11,7 @@
 import { getContext, setContext, tick, untrack } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
 import { callPlatform, onPlatform, platformReady, reducesMotion, STATE_CHANNEL, watchPlatformOp } from '../platform/bus';
-import { onSaveBeforeQuit, readAppFile, tabsFile, writeAppFile } from '../platform/app-files';
+import { onSaveBeforeQuit, savedTabs, tabsFile, type SavedTabs } from '../platform/app-files';
 import type { WindowAnimation } from '../platform/index';
 import { whenStopped } from './panes-drag.ts';
 import { contentBox, deliverState, dropView, forgetMissed, navigateView, prepareView, navigationTaken, retargetView, viewComing, viewHistories, whenSettled, type GotoOptions } from './isolated.ts';
@@ -48,13 +48,19 @@ export interface TabRender {
 	close: () => void;
 }
 
+export type RestoreTabs = boolean | 'windows' | { key: string; windows?: boolean };
+
+/** What's in the file. `start`: where the window opens next time (the shell reads it). `at`: where it was. */
+type Saved<T> = { key?: string; items: T[]; activeId: string | null; start?: string; at?: string; panes?: unknown };
+
 /** A tab before it has an id (one is made). */
 export type TabInit<T extends TabLike = TabLike> = Omit<T, 'id'> & { id?: string };
 
 export interface TabsOptions<T extends TabLike = TabLike> {
 	/** Save the tabs and restore them at the next launch: the main window's (`true`, the default), or those
-	 *  of the windows tabs were moved to as well, which open again (`'windows'`). */
-	restore?: boolean | 'windows';
+	 *  of the windows tabs were moved to as well, which open again (`'windows'`). `key`: whose they are;
+	 *  those saved under another one aren't restored, and go. */
+	restore?: RestoreTabs;
 	/** Routes that keep running when their tab isn't shown (SvelteKit route ids: '/chat',
 	 *  '/terminal/[id]'): their tabs live in their own web view. */
 	keepAlive?: string[];
@@ -105,7 +111,8 @@ const isPage = typeof window !== 'undefined' && typeof document !== 'undefined';
 export const windowAnimation = (wanted?: boolean | WindowAnimation): boolean | WindowAnimation => (reducesMotion() ? false : (wanted ?? true));
 let seq = 0;
 const newId = () => `t${Date.now().toString(36)}${(seq++).toString(36)}`;
-const here = () => location.pathname + location.search + location.hash;
+const pathOf = (url: { pathname: string; search: string; hash: string }) => url.pathname + url.search + url.hash;
+const here = () => pathOf(location);
 /** The page's address, reactive: set as history changes, before SvelteKit renders the page. */
 const address = $state({ path: isPage ? here() : '/' });
 const ADOPTED = 'tabs:adopted';
@@ -312,6 +319,10 @@ export class TabGroup<T extends TabLike = TabLike> {
 	 *  document's: an isolated tab's web view having the keyboard still counts. */
 	#focused: boolean | null = null;
 	#style: Promise<{ titleBarStyle?: string }> | undefined;
+	/** The tab made for the page the window was loaded at; those opened before the saved ones are back, and
+	 *  whether one of these would have done. */
+	#first: string | null = null;
+	#early: Map<string, boolean> | null = new Map();
 	/** The tab being dragged out (its handoff), and whether another window took it. */
 	#outgoing: { id: string; adopted: boolean; off: () => void } | null = null;
 
@@ -325,7 +336,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 		this.retains = !!o.retain && !forView() && canRetain();
 		this.panes = o.split && (this.retains || !o.retain || forView()) ? new PaneLayout() : null;
 		// It starts on the page it's on.
-		if (!this.items.length && isPage) this.items = [{ id: newId(), path: here() } as T];
+		if (!this.items.length && isPage) this.items = [{ id: (this.#first = newId()), path: here() } as T];
 		this.panes?.reconcile(this.items.map((t) => t.id));
 		if (!this.active) this.activeId = this.items[0]?.id ?? null;
 		if (this.retains && isPage) this.retained = this.#retain();
@@ -333,6 +344,17 @@ export class TabGroup<T extends TabLike = TabLike> {
 			this.panes?.activate(this.active.id);
 			this.#show(this.active);
 		}
+	}
+
+	/** Whose tabs they are. */
+	get #owner(): string | undefined {
+		const { restore } = this.options;
+		return typeof restore === 'object' ? restore.key : undefined;
+	}
+	/** The windows tabs were moved to open again too. */
+	get #restoresWindows(): boolean {
+		const { restore } = this.options;
+		return restore === 'windows' || (typeof restore === 'object' && !!restore.windows);
 	}
 
 	/** The panes, each tab in its own web view: `split` without `retain`. */
@@ -371,6 +393,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 					return (typeof retain === 'object' ? retain.max : undefined) ?? Infinity;
 				},
 				perTab: this.ownHistories,
+				owner: this.#owner,
 				skeletons: viewSkeletons(),
 			},
 		);
@@ -620,6 +643,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 			return existing;
 		}
 		const tab = { ...init, id: init.id ?? this.#takeAhead(init.path) ?? this.#takeSpare(init.path) ?? newId() } as T;
+		this.#early?.set(tab.id, kept && !init.id);
 		const items = this.items;
 		if (this.panes) {
 			const activate = opts.activate !== false;
@@ -1207,14 +1231,14 @@ export class TabGroup<T extends TabLike = TabLike> {
 		try {
 			// The same profile (only macOS has several): its cookies, and the handoff stored next. Not known: it stays here.
 			const session = /Mac/.test(navigator.platform) ? (await callPlatform<{ session?: string }>('window', 'getInfo')).session : undefined;
-			localStorage.setItem(handoffKey(this.id, label), JSON.stringify($state.snapshot(tab)));
+			localStorage.setItem(handoffKey(this.id, label), JSON.stringify({ owner: this.#owner, tab: $state.snapshot(tab) }));
 			this.#style ??= callPlatform<{ style: string }>('window', 'getTitleBarStyle')
 				.then((s) => (s.style && s.style !== 'default' ? { titleBarStyle: s.style } : {}))
 				.catch(() => ({}));
 			await callPlatform('window', 'create', {
 				label,
 				path: tab.path,
-				...(this.options.restore === 'windows' && { restore: true }),
+				...(this.#restoresWindows && { restore: true }),
 				...(session && { session }),
 				width: innerWidth,
 				height: innerHeight,
@@ -1238,7 +1262,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 		const out = { id, adopted: false, off: () => {} };
 		out.off = onPlatform<Message<{ nonce: string }>>('message', (m) => void (m?.channel === ADOPTED && m.data?.nonce === nonce && (out.adopted = true)));
 		this.#outgoing = out;
-		return JSON.stringify({ group: this.id, nonce, tab: $state.snapshot(this.get(id)) });
+		return JSON.stringify({ group: this.id, owner: this.#owner, nonce, tab: $state.snapshot(this.get(id)) });
 	}
 
 	/** A dragged tab was let go: on this window's bar (`at` null: nothing to do), else away from
@@ -1273,8 +1297,8 @@ export class TabGroup<T extends TabLike = TabLike> {
 
 	/** A tab dragged here from another window's bar (its `handoff`), opened at `index`. */
 	receive(handoff: string, index?: number): boolean {
-		const d = JSON.parse(handoff) as { group: string; nonce: string; tab: T };
-		if (d.group !== this.id || !this.#detachable()) return false;
+		const d = JSON.parse(handoff) as { group: string; owner?: string; nonce: string; tab: T };
+		if (d.group !== this.id || d.owner !== this.#owner || !this.#detachable()) return false; // or left open by the user before
 		this.open({ ...d.tab, id: this.get(d.tab.id) ? undefined : d.tab.id }, { index });
 		void callPlatform('events', 'emit', { channel: ADOPTED, data: { nonce: d.nonce } }).catch(() => {});
 		void callPlatform('window', 'focus').catch(() => {});
@@ -1299,10 +1323,12 @@ export class TabGroup<T extends TabLike = TabLike> {
 		const cleanups: Array<() => void> = [];
 		const o = this.options;
 		const persist = o.restore ?? true;
+		const key = this.#owner;
 		let restored = false;
 		// Where this window's tabs are saved: null for a window that isn't opened again.
-		let file = $state<string | null>(null);
-		let ready = $state(false);
+		let file: string | null = null;
+		// Once they're read: until then nothing is written.
+		let saved = $state.raw<SavedTabs | null>(null);
 		// What a notification's click waits for, to go to its tab.
 		let tabsBack: (() => void) | undefined;
 		if (this.panes && persist) {
@@ -1319,25 +1345,30 @@ export class TabGroup<T extends TabLike = TabLike> {
 		// dragged into starts from that tab. Without the shell (a browser), it's the main one.
 		void (platformReady() ? callPlatform<WindowInfo>('window', 'getInfo') : Promise.resolve(null))
 			.then(
-				(info) => {
+				async (info) => {
 					if (!connected) return;
 					this.window = info?.label ?? 'main';
 					this.#windowId = info?.windowId;
 					this.#focused = info?.focused ?? null;
 					const main = this.window === 'main';
-					if (main ? persist : persist === 'windows' && info?.restore) file = tabsFile(main ? undefined : this.window);
-					if (main || !this.#adoptHandoff()) return file ? this.#restore(file) : undefined;
+					if (main ? persist : this.#restoresWindows && info?.restore) file = tabsFile(main ? undefined : this.window);
+					const adopted = !main && this.#adoptHandoff();
+					if (!file) return;
+					const read = await savedTabs(file);
+					if (!connected) return;
+					if (!adopted) await this.#restore(read, key);
+					if (connected) saved = read;
 				},
 				(e) => console.warn('[tabs] window.getInfo failed: the tabs are not saved', e),
 			)
 			.catch((e) => {
-				file = null; // what's in it is better than what would replace it
+				// Nothing is written: what's in it is better than what would replace it.
 				console.warn('[tabs] the saved tabs could not be read: this launch leaves them as they are', e);
 			})
 			.finally(() => {
 				if (!connected) return;
 				restored = true;
-				if (this.window !== 'main') ready = true; // its first tabs were never saved
+				this.#early = this.#first = null;
 				if (this.#revealOnce && this.get(this.#revealOnce)) this.activate(this.#revealOnce);
 				this.#revealOnce = null;
 				tabsBack?.();
@@ -1349,17 +1380,21 @@ export class TabGroup<T extends TabLike = TabLike> {
 			$effect.root(() => {
 				let timer: ReturnType<typeof setTimeout> | undefined;
 				let save: (() => Promise<void>) | undefined;
-				let saved: Promise<void> | undefined; // the last one sent
+				let sent: Promise<void> | undefined;
+				let last: string | undefined;
 				$effect(() => {
-					// `start`: where the window opens next time (the shell reads it): the active tab's
-					// page, or the last page shown under a tab in its own view (its view comes over it).
+					// `start`: the active tab's page, or the last page shown under a tab in its own view
+					// (its view comes over it).
 					const active = this.active;
 					const page = active && !this.isIsolated(active) ? active : this.get(this.#lastPage ?? '');
-					const state = JSON.stringify({ items: this.items, activeId: this.activeId, start: (this.panes ? active : page)?.path ?? '/', panes: this.panes?.toJSON() });
-					void ready;
-					if (!restored || !file) return;
+					const start = pathOf(new URL((this.panes ? active : page)?.path ?? '/', location.href));
+					const at = address.path === start ? undefined : address.path;
+					const state = JSON.stringify({ key, items: this.items, activeId: this.activeId, start, at, panes: this.panes?.toJSON() } satisfies Saved<T>);
+					const to = saved;
+					if (!to || state === (last ?? to.text)) return;
+					last = state;
 					clearTimeout(timer);
-					save = () => writeAppFile('userData', file!, state).catch(() => {});
+					save = () => to.save(state).catch(() => {});
 					timer = setTimeout(() => void flush(), 300);
 				});
 				// The window title follows the active tab.
@@ -1381,11 +1416,11 @@ export class TabGroup<T extends TabLike = TabLike> {
 				// The window closing or the app quitting: a save still waiting goes out now.
 				const flush = (): Promise<void> | undefined => {
 					clearTimeout(timer);
-					if (save) saved = save();
+					if (save) sent = save();
 					save = undefined;
-					return saved;
+					return sent;
 				};
-				$effect(() => (file ? onSaveBeforeQuit(file, flush) : undefined));
+				$effect(() => (saved ? onSaveBeforeQuit(file!, flush) : undefined));
 				if (isPage) addEventListener('pagehide', flush);
 				return () => {
 					if (isPage) removeEventListener('pagehide', flush);
@@ -1602,28 +1637,48 @@ export class TabGroup<T extends TabLike = TabLike> {
 		if (tab && !this.isIsolated(tab) && tab.path === here() && title && tab.title !== title) this.update(tab.id, { title } as Partial<Omit<T, 'id'>>);
 	}
 
-	async #restore(file: string): Promise<void> {
-		const text = await readAppFile('userData', file);
-		let saved: { items: T[]; activeId: string | null; panes?: unknown } | null = null;
+	/** The saved tabs come back, around what the window was opened for: the page it was loaded at, when it isn't
+	 *  the one they start it on, and the tabs opened since. */
+	async #restore(file: SavedTabs, key: string | undefined): Promise<void> {
+		let saved: Saved<T> | null = null;
 		try {
-			saved = text ? JSON.parse(text) : null;
+			saved = file.text ? JSON.parse(file.text) : null;
 		} catch {} // cut off: these tabs replace it
+		// None yet, and they have an owner: what a page of someone else's is still saving isn't theirs.
+		if (saved?.key !== key) return file.forget();
 		if (!saved?.items?.length) return;
-		const opened = this.active;
-		this.items = saved.items;
-		this.activeId = saved.activeId && this.get(saved.activeId) ? saved.activeId : saved.items[0]!.id;
-		if (this.panes) {
-			const ids = this.items.map((t) => t.id);
-			if (!this.panes.restore(saved.panes, ids)) this.panes.reconcile(ids);
-			this.panes.activate(this.activeId!);
+		const { items } = saved;
+		const left = items.find((t) => t.id === saved.activeId) ?? items[0]!;
+		const first = this.get(this.#first ?? '');
+		const path = first?.path;
+		const asked = path !== undefined && path !== saved.start && path !== saved.at;
+		const home = path === undefined ? undefined : ([left, ...items].find((t) => t.path === path) ?? (asked ? first : undefined));
+		let front = (asked && home) || left;
+		const added = home && home === first ? [home] : [];
+		for (const tab of this.items) {
+			const kept = this.#early?.get(tab.id);
+			if (kept === undefined) continue;
+			// As `open` finds one: a kept-alive route has one tab, whatever its parameters.
+			const there = items.find((t) => t.id === tab.id) ?? items.find((t) => kept && t.path !== undefined && tab.path !== undefined && this.#samePath(t.path, tab.path));
+			if (!there) added.push(tab);
+			if (tab.id === this.activeId) front = there ?? tab;
 		}
-		// The page here is the active tab's, if it's at its address, or the one it was opened on.
-		if (this.retained && opened) {
-			const here_ = this.active?.path === here() ? this.active : this.items.find((t) => t.path === here());
-			if (here_ && !this.isIsolated(here_)) {
-				this.retained.rename(opened.id, here_.id);
-				if (this.shown === opened.id) this.shown = here_.id;
-			}
+		// Next to the one that was active, as `open` does.
+		const after = Math.max(items.indexOf(left) + 1, items.filter((t) => t.pinned).length);
+		this.items = this.panes ? [...items, ...added] : items.toSpliced(after, 0, ...added);
+		this.activeId = front.id;
+		if (this.panes) {
+			const ids = items.map((t) => t.id);
+			if (!this.panes.restore(saved.panes, ids)) this.panes.reconcile(ids);
+			const { id: pane, tabs, active } = this.panes.focused;
+			const at = Math.max(tabs.indexOf(active ?? '') + 1, tabs.filter((id) => items.find((t) => t.id === id)?.pinned).length);
+			added.forEach((t, i) => this.panes!.add(t.id, { pane, index: at + i, activate: false }));
+			this.panes.activate(front.id);
+		}
+		// The page here is that tab's.
+		if (this.retained && first && home && home !== first && !this.isIsolated(home)) {
+			this.retained.rename(first.id, home.id);
+			if (this.shown === first.id) this.shown = home.id;
 		}
 		// Tabs in their own view, the active one most recent: within `maxViews` from the start.
 		const own = this.items.filter((t) => this.isIsolated(t)).map((t) => t.id);
@@ -1643,7 +1698,8 @@ export class TabGroup<T extends TabLike = TabLike> {
 		const text = localStorage.getItem(key);
 		if (!text) return false;
 		localStorage.removeItem(key);
-		const tab = JSON.parse(text) as T;
+		const { owner, tab } = JSON.parse(text) as { owner?: string; tab: T };
+		if (owner !== this.#owner) return false; // from a window the user before left open
 		if (this.activeId) this.retained?.rename(this.activeId, tab.id);
 		this.items = [{ ...tab, path: here() }];
 		this.activeId = tab.id;

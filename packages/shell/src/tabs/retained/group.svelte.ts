@@ -56,7 +56,7 @@ type Mark = { tab: string; key: number; at: number };
 type Globals = { __desktopKit?: WindowKit; __desktopTabs?: RetainedTabs };
 /** For a reload of the window, by tab (sessionStorage), with `history: 'tab'`. */
 const SAVED = 'kitop:tab-history';
-type Saved = { active: string | null; tabs: (readonly [string, SavedHistory])[] };
+type Saved = { owner?: string; active: string | null; tabs: (readonly [string, SavedHistory])[] };
 
 /** On the server, the page of the only tab it knows: drawn the same, for the browser to take over. */
 export type ServerTab = { id: string; shown: boolean; running: boolean; ready: boolean };
@@ -105,6 +105,8 @@ export class RetainedTabs {
 	}
 	/** Each tab goes back and forward in its own pages (`history: 'tab'`). */
 	readonly perTab: boolean;
+	/** Whose tabs they are (`restore: { key }`): another's histories aren't theirs. */
+	readonly #owner: string | undefined;
 	/** From before the window was reloaded, for the tabs that haven't been shown since. */
 	#saved = $state.raw(new Map<string, SavedHistory>());
 	readonly #host: TabsHost;
@@ -124,9 +126,10 @@ export class RetainedTabs {
 	#disposed = false;
 
 	/** `first`: the tab of the page the window opened with; null when that's a tab with a view of its own. */
-	constructor(host: TabsHost, first: string | null, options: { max: () => number; perTab?: boolean; skeletons?: ViewSkeletons }) {
+	constructor(host: TabsHost, first: string | null, options: { max: () => number; perTab?: boolean; owner?: string; skeletons?: ViewSkeletons }) {
 		this.#host = host;
 		this.perTab = !!options.perTab;
+		this.#owner = options.owner;
 		this.#max = options.max;
 		this.#skeletons = options.skeletons;
 		const kit = (this.kit = (globalThis as Globals).__desktopKit!);
@@ -181,9 +184,7 @@ export class RetainedTabs {
 	/** What it was before a reload, under this id. */
 	#recall(tab: RetainedTab, id: string): void {
 		const saved = this.#saved.get(id);
-		if (!saved) return;
-		tab.recall(saved);
-		this.#saved = new Map([...this.#saved].filter(([other]) => other !== id));
+		if (saved && tab.recall(saved)) this.#saved = new Map([...this.#saved].filter(([other]) => other !== id));
 	}
 
 	/** `history` is the tab's whose code asks, else the one in focus's. Installed once: without tabs, it's the window's.
@@ -193,8 +194,10 @@ export class RetainedTabs {
 		try {
 			const saved = JSON.parse(sessionStorage.getItem(SAVED) ?? 'null') as Saved | null;
 			sessionStorage.removeItem(SAVED);
-			front = saved?.active ?? undefined;
-			this.#saved = new Map(saved?.tabs);
+			if (saved && saved.owner === this.#owner) {
+				front = saved.active ?? undefined;
+				this.#saved = new Map(saved.tabs);
+			}
 		} catch {}
 		addEventListener('pagehide', this.#save);
 		if (Object.hasOwn(history, 'go')) return front;
@@ -220,7 +223,7 @@ export class RetainedTabs {
 	readonly #save = () => {
 		const tabs = [...[...this.#saved].filter(([id]) => this.#host.get(id)), ...[...this.#tabs].map(([id, tab]) => [id, tab.history] as const)];
 		try {
-			sessionStorage.setItem(SAVED, JSON.stringify({ active: this.#host.activeId, tabs } satisfies Saved));
+			sessionStorage.setItem(SAVED, JSON.stringify({ owner: this.#owner, active: this.#host.activeId, tabs } satisfies Saved));
 		} catch {} // a state that isn't JSON, no room: the tabs start again where they are
 	};
 
@@ -252,14 +255,17 @@ export class RetainedTabs {
 		return this.#tabs.get(id);
 	}
 
-	/** The first tab is one saved at the last launch. */
+	/** The first tab is one that was saved. */
 	rename(from: string, to: string): void {
 		const tab = this.#tabs.get(from);
 		if (!tab) return;
 		this.#tabs.delete(from);
 		tab.id = to;
 		this.#tabs.set(to, tab);
-		this.#mark(tab);
+		this.#recall(tab, to);
+		this.#renamed.set(from, to);
+		this.#marks = this.#marks.map((id) => (id === from ? to : id));
+		if (tab === this.focused) this.#mark(tab); // else the address is another's by now
 	}
 
 	/** A tab is wanted on screen: whether it has a page to show now. */
@@ -765,6 +771,8 @@ export class RetainedTabs {
 
 	#at = 0;
 	#marks: (string | undefined)[] = [];
+	/** The ids in entries already behind that have changed since. */
+	#renamed = new Map<string, string>();
 	/** Where it was before the last traversal, and the tab it brings back. */
 	#from = 0;
 	#arriving: string | null = null;
@@ -852,7 +860,7 @@ export class RetainedTabs {
 		}
 		this.#from = this.#at;
 		this.#at = mark.at;
-		const like = this.#host.get(mark.tab);
+		const like = this.#host.get(this.#renamed.get(mark.tab) ?? mark.tab);
 		if (!like) {
 			this.#skip();
 			return true;

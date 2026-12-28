@@ -146,7 +146,7 @@ Server-owned operations on otherwise shared services have their own references: 
 
 ## The explicit desktop object
 
-`kitop/server` exports `desktop`, `isDesktop`, `onDesktopReady`, `sidecar`, `loadAddon`, `jobs`, `services` and `diagnostics`. The last six are the explicit counterparts of the host APIs above (`onDesktopReady` is `host.ready`).
+`kitop/server` exports `desktop`, `isDesktop`, `onDesktopReady`, `sidecar`, `loadAddon`, `jobs`, `services`, `diagnostics` and `forgetTabs`. The six from `onDesktopReady` to `diagnostics` are the explicit counterparts of the host APIs above (`onDesktopReady` is `host.ready`). `forgetTabs()` deletes the tabs `<WindowTabs>` saved, for [a user who signs out](/ui/tabs#whose-tabs-they-are).
 
 `desktop.window`, `desktop.dialog` and `desktop.menu` are older, shorter wrappers. Prefer the `host.*` members: they return results and errors, which these wrappers swallow.
 

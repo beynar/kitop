@@ -1,6 +1,6 @@
 // The app's files as a page writes them: through the server, over the events bus.
 import { afterAll, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type * as AppFiles from "./app-files.ts";
@@ -55,6 +55,88 @@ test("a write takes the place of the one before, that nobody answered yet", asyn
   await Promise.all([a, b]);
   await Bun.sleep(550);
   expect(requests().length).toBe(5);
+});
+
+test("the tabs of a user who signs out: gone, whatever a page that has them saves after", async () => {
+  server.serveAppFiles();
+  const [main, other] = [server.tabsFile(), server.tabsFile("app-2")];
+  const files = () => readdirSync(dir).filter((name) => name.startsWith("tabs-"));
+  const [before, beside] = [await page.savedTabs(main), await page.savedTabs(other)];
+  await Promise.all([before.save("a"), beside.save("b")]);
+  await before.save("c");
+  writeFileSync(join(dir, `${main}.1.x.tmp`), "a write cut short");
+  writeFileSync(join(dir, "kitop-store.json"), "{}");
+  expect(files()).toContain(`${main}.bak`);
+  await server.forgetTabs();
+  expect(files()).toEqual([]);
+  expect(read("kitop-store.json")).toBe("{}");
+  await Promise.all([before.save("still"), beside.save("there")]);
+  expect(files()).toEqual([]);
+  // The next one's: read after, saved.
+  const next = await page.savedTabs(main);
+  expect(next.text).toBeNull();
+  await next.save("next");
+  await before.save("late");
+  expect(read(main)).toBe("next");
+  // One window's tabs, that are another user's: those of the others stay.
+  await (await page.savedTabs(other)).save("others");
+  const theirs = await page.savedTabs(main);
+  expect(theirs.text).toBe("next");
+  await theirs.forget();
+  expect(files()).toEqual([other]);
+  await next.save("from the page before");
+  expect(files()).toEqual([other]);
+  await theirs.save("mine");
+  expect([read(main), read(other)]).toEqual(["mine", "others"]);
+});
+
+test("a read that crosses a forget doesn't bring the tabs back", async () => {
+  server.serveAppFiles();
+  const main = server.tabsFile();
+  await (await page.savedTabs(main)).save("hers");
+  const [read_] = await Promise.all([page.savedTabs(main), server.forgetTabs()]);
+  await read_.save(read_.text ?? "nothing");
+  expect(readdirSync(dir).includes(main) && read(main) === "hers").toBe(false);
+});
+
+test("another user's tabs forgotten, and asked for again while the server is slow: what's saved next is kept", async () => {
+  server.serveAppFiles();
+  const main = server.tabsFile();
+  await (await page.savedTabs(main)).save("hers");
+  const his = await page.savedTabs(main);
+  deliver = (m) => {
+    if (m.channel !== "appfile:reply") return true;
+    setTimeout(() => deliverPlatformEvent("message", m), 700); // the page asks again after 500
+    return false;
+  };
+  await his.forget();
+  expect(sent.filter((m) => m.data.op === "forget").length).toBeGreaterThan(1);
+  deliver = () => true;
+  await his.save("his");
+  expect(read(main)).toBe("his");
+});
+
+test("signed out while a page forgets another user's tabs: it doesn't save either", async () => {
+  server.serveAppFiles();
+  const his = await page.savedTabs(server.tabsFile());
+  await server.forgetTabs();
+  await his.forget();
+  await his.save("his");
+  expect(readdirSync(dir)).not.toContain(server.tabsFile());
+});
+
+test("a page forgets tabs, and nothing else", async () => {
+  server.serveAppFiles();
+  writeFileSync(join(dir, "kitop-store.json"), "{}");
+  const ask = async (name: string) => {
+    const nonce = `n-${name}`;
+    deliverPlatformEvent("message", { channel: "appfile:request", data: { op: "forget", dir: "userData", name, nonce } });
+    while (!sent.some((m) => m.channel === "appfile:reply" && m.data.nonce === nonce)) await Bun.sleep(1);
+    return sent.find((m) => m.channel === "appfile:reply" && m.data.nonce === nonce)!.data;
+  };
+  expect((await ask("kitop-store.json")).error).toContain("not one a page can forget");
+  expect((await ask("tabs-app.json")).ok).toBe(true);
+  expect(read("kitop-store.json")).toBe("{}");
 });
 
 test("before a quit, the pages that save write what still waits; no other is waited for", async () => {

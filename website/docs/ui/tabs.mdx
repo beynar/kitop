@@ -79,9 +79,39 @@ The main window's tabs are restored at the next launch:
 
 - A regular active tab: the window opens on its page.
 - A kept-alive active tab: the window opens on the last regular page, then shows the tab's view when ready. Restored kept-alive tabs start after the window page hydrates, subject to `maxViews`.
+- When the window is loaded at another address than the one it left (your code sends it there), that page is in front, in its tab if it has one, else in a new one. The other tabs come back around it. A tab that `api.open()` opens before the others are back stays, in front too.
 - The window title follows the active tab.
 - A native **Tab** menu has ⌘T ⌘R ⌘W ⇧⌘T ⌃⇥ and ⌘1–9 (in its **Select Tab** submenu). It wins over the page and over a kept-alive tab's view, and only the focused window acts on it. On Linux and Windows these use Ctrl, and Ctrl+9 selects the last tab.
 - With `titleBarStyle: 'hiddenInset'` the bar sits next to the traffic lights: tabs and buttons stay clickable, the empty parts of the strip move the window.
+
+### Whose tabs they are
+
+If several people sign in to your app, say whose tabs they are: `key` is a string that names the user, their id for example.
+
+```svelte
+{#key data.user.id}
+	<WindowTabs page={children} newTab="/" restore={{ key: data.user.id }} />
+{/key}
+```
+
+The tabs saved under another key aren't restored. They are deleted, and the window stays on the page it's at. `key` is read when `<WindowTabs>` is made: with `{#key}` around it, someone else who signs in while the window is open gets tabs of their own. A tab isn't dragged from one user's window to another's.
+
+The file is on the disk until then, with the addresses and titles of the tabs, and the window opens on the last one. When the user signs out, have your server code forget them:
+
+```ts src/routes/sign-out/+page.server.ts
+import { redirect } from '@sveltejs/kit';
+import { forgetTabs } from 'kitop/server';
+
+export const actions = {
+	default: async ({ cookies }) => {
+		cookies.delete('session', { path: '/' });
+		await forgetTabs();
+		redirect(303, '/sign-in');
+	}
+};
+```
+
+`forgetTabs()` deletes the tabs of every window, and the next launch opens on `/`. The other windows open at that moment don't [open again](/ui/windows#windows-that-open-again) either: they were at that user's pages. The tabs on screen stay, but nothing saves them again, not even as the page closes. Saving starts again with the next `<WindowTabs>` that's made, or when the window reloads. Outside the desktop app it does nothing, so a website built from the same code can call it.
 
 ### Restore the windows too
 
@@ -90,6 +120,8 @@ A tab dragged out of the window has a window of its own, which by default isn't 
 ```svelte
 <WindowTabs page={children} newTab="/" restore="windows" />
 ```
+
+With a [`key`](#whose-tabs-they-are), it's `restore={{ key: data.user.id, windows: true }}`.
 
 A window the user closed doesn't come back, nor do its tabs. The windows your code opens with [`restore: true`](/ui/windows#windows-that-open-again) keep their tabs this way too, if their layout has `<WindowTabs>`. A tab keeps its address, title and `data` from one launch to the next, not its state in memory.
 
@@ -160,7 +192,7 @@ A view is drawn over the page: your page's popovers and dialogs can't cover a ke
     split: { type: "boolean", default: "false", description: "Divide the window into panes the user arranges by dragging, every tab in its own web view: see [Split panes](#split-panes). Set once, at start." },
     minPaneSize: { type: "number", default: "180", description: "The smallest a pane gets when resized or when the window gets smaller, while there's room (px)." },
     resizeLabel: { type: "string", default: "'Resize panes'", description: "Accessible name of the line between two panes." },
-    restore: { type: "boolean | 'windows'", default: "true", description: "Restore the main window's tabs at the next launch; with `'windows'`, also the windows tabs were dragged to: see [Restore the windows too](#restore-the-windows-too)." },
+    restore: { type: "boolean | 'windows' | { key: string; windows?: boolean }", default: "true", description: "Restore the main window's tabs at the next launch; with `'windows'`, also the windows tabs were dragged to: see [Restore the windows too](#restore-the-windows-too). `key`: only for the same user, see [Whose tabs they are](#whose-tabs-they-are)." },
     detachable: { type: "boolean | (tab) => boolean", default: "true", description: "Move regular route tabs between windows. Kept-alive and external tabs cannot detach; opening a new window requires at least two tabs." },
     windowAnimation: { type: "boolean | WindowAnimation", default: "true", description: "How the window a tab is dragged into comes in (macOS): see [Animation](/ui/windows#animation)." },
     prewarm: { type: "boolean", default: "false", description: "Keep an extra view ready for the next kept-alive tab: it opens without starting a process or the app — any kept-alive route, by SvelteKit's router." },

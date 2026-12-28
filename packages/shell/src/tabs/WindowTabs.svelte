@@ -17,7 +17,7 @@
 	import { onDestroy, type Snippet } from 'svelte';
 	import type { Embedded } from '../navigation/pending.svelte.ts';
 	import type { WindowAnimation } from '../platform/index';
-	import { TabGroup, forView, setTabs, type TabLike, type TabRender } from './tabs.svelte.ts';
+	import { TabGroup, forView, setTabs, type RestoreTabs, type TabLike, type TabRender } from './tabs.svelte.ts';
 	import TabBar from './TabBar.svelte';
 	import TabContent from './TabContent.svelte';
 	import Panes from './Panes.svelte';
@@ -51,8 +51,10 @@
 		/** Accessible name of the line between two panes. Default 'Resize panes'. */
 		resizeLabel?: string;
 		/** Restore the tabs at the next launch: the main window's (true, the default), or with 'windows' also
-		 *  the windows tabs were moved to, open again where they were. */
-		restore?: boolean | 'windows';
+		 *  the windows tabs were moved to, open again where they were. `key`: whose tabs they are, the signed-in
+		 *  user's id for example. Those saved under another key aren't restored, and are deleted. Read once: make
+		 *  <WindowTabs> again when it changes, with {#key}. */
+		restore?: RestoreTabs;
 		/** Drag a tab out of the window (its own window, another window's bar). Default true. */
 		detachable?: boolean | ((tab: Tab) => boolean);
 		/** How the window a tab is dragged into comes in (macOS). Default true. */

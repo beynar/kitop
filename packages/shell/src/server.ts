@@ -85,6 +85,9 @@ export { mcp } from "./mcp/clients.ts";
 export type { McpClient, McpClientStatus, McpInstallResult, McpStatus } from "./mcp/clients.ts";
 export type { ShellEnvOptions } from "./shell-env.ts";
 
+/** The tabs <WindowTabs> saved, forgotten: when the user signs out. */
+export { forgetTabs } from "./platform/app-files.ts";
+
 /** Persistent duplex children; server code owns their lifetime and page-facing commands. */
 export { services };
 export type * from "./services/types.ts";

@@ -10,8 +10,10 @@ export type AppDir = 'userData';
 
 const CHANNEL = { request: 'appfile:request', reply: 'appfile:reply', saves: 'appfile:saves', flush: 'appfile:flush', flushed: 'appfile:flushed' } as const;
 const FLUSH_MS = 300; // the quit waits no longer for pages: one may be gone, or stuck
-type Request = { op: 'read' | 'write' | 'place'; dir: AppDir; name: string; text?: string; nonce: string };
-type Reply = { nonce: string; ok: true; text: string | null } | { nonce: string; ok: false; error: string };
+type Request = { op: 'read' | 'write' | 'place' | 'forget'; dir: AppDir; name: string; text?: string; since?: number; nonce: string };
+/** `at`: when the server looked (see `forget`). */
+type Answer = { text: string | null; at: number };
+type Reply = ({ nonce: string; ok: true } & Answer) | { nonce: string; ok: false; error: string };
 
 const isPage = typeof window !== 'undefined' && typeof document !== 'undefined';
 const validName = (name: string) => /^[A-Za-z0-9._-]+$/.test(name);
@@ -21,7 +23,7 @@ const validName = (name: string) => /^[A-Za-z0-9._-]+$/.test(name);
 // so a script in a page with events.emit could grant itself the camera. Server code isn't limited.
 const pageMayUse = (op: Request['op'], name: unknown) =>
 	typeof name === 'string' &&
-	(name === 'kitop-store.json' || name === 'window-state.json' || /^tabs-[A-Za-z0-9._-]+\.json$/.test(name) ||
+	((op !== 'forget' && (name === 'kitop-store.json' || name === 'window-state.json')) || /^tabs-[A-Za-z0-9._-]+\.json$/.test(name) ||
 		(op === 'read' && name === 'kitop-store.json.bak') || (op === 'write' && name === 'kitop-store.json.corrupt'));
 
 /** The file <WindowTabs> saves its tabs in: the main window's, or that of a window opened again at the next
@@ -81,10 +83,48 @@ export function replaceFile(path: string, text: string): void {
 	}
 }
 
-async function local(op: 'read' | 'write', dir: AppDir, name: string, text?: string): Promise<string | null> {
+// When the tabs of a window ('' for all of them) were last forgotten, the last moment given, and what else is
+// forgotten with them all. In globalThis: the app's server bundle has its own copy of this module.
+type Moments = { last: number; forgotten: Map<string, number>; also: Set<() => void> };
+const moments = (): Moments => ((globalThis as { __sdTabsForgotten?: Moments }).__sdTabsForgotten ??= { last: 0, forgotten: new Map(), also: new Set() });
+/** Later than the one before, and than any given before the server started again. */
+const moment = () => (moments().last = Math.max(moments().last + 1, Date.now()));
+const forgottenSince = (name: string, at: number) => ['', name].some((of) => (moments().forgotten.get(of) ?? 0) > at);
+
+/** Server code: `forgetTabs` does this too. */
+export const onForgetTabs = (fn: () => void) => void moments().also.add(fn);
+
+/** Server code. The tabs saved in `name`, or by every window: deleted, with the copy kept beside. A page still
+ *  has them, and saves once more as it closes: what was read before now is no longer written.
+ *  `since`: a page asks, that read them then. If they were forgotten meanwhile, it's no longer for it to save:
+ *  its moment stays that one. Else the moment it saves from. */
+async function forget(name?: string, since = Infinity): Promise<number> {
+	const path = await filePath('userData', name ?? tabsFile());
+	const fs = process.getBuiltinModule('node:fs');
+	const dir = path.slice(0, path.lastIndexOf('/'));
+	// Nothing waits from here on: no read or write comes in between.
+	if (name && forgottenSince(name, since)) return since;
+	moments().forgotten.set(name ?? '', moment());
+	if (!name) for (const also of moments().also) also();
+	const files = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+	const gone = files.filter((file) => (name ? file === name || file.startsWith(`${name}.`) : file.startsWith('tabs-app.')));
+	for (const file of gone) fs.rmSync(`${dir}/${file}`, { force: true });
+	if (gone.length) syncDir(fs, path);
+	return moment();
+}
+
+/** Forgets the tabs `<WindowTabs>` saved, for the user who signs out: none is back at the next launch, which opens
+ *  on `/`, nor any other window open now. The tabs on screen stay, and aren't saved again until <WindowTabs> is
+ *  made again. */
+export async function forgetTabs(): Promise<void> {
+	if (platformReady()) await forget(); // not in the desktop app: a website has none
+}
+
+/** `since`: a tabs file's text comes from what was read then. */
+async function local(op: 'read' | 'write', dir: AppDir, name: string, text?: string, since = Infinity): Promise<string | null> {
 	const path = await filePath(dir, name);
 	if (op === 'write') {
-		replaceFile(path, text ?? '');
+		if (!forgottenSince(name, since)) replaceFile(path, text ?? '');
 		return null;
 	}
 	const file = Bun.file(path);
@@ -93,15 +133,15 @@ async function local(op: 'read' | 'write', dir: AppDir, name: string, text?: str
 
 // The write of each file the server hasn't answered yet. A newer one takes its place: asked again after
 // it, the older one would come back over it.
-const writing = new Map<string, (by: Promise<string | null>) => void>();
+const writing = new Map<string, (by: Promise<Answer>) => void>();
 
-function viaServer(op: Request['op'], dir: AppDir, name: string, text?: string): Promise<string | null> {
+function viaServer(op: Request['op'], dir: AppDir, name: string, text?: string, since?: number): Promise<Answer> {
 	const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
-	const request: Request = { op, dir, name, text, nonce };
+	const request: Request = { op, dir, name, text, since, nonce };
 	const older = op === 'write' ? writing.get(name) : undefined;
-	const answer = new Promise<string | null>((resolve, reject) => {
+	const answer = new Promise<Answer>((resolve, reject) => {
 		let resend: ReturnType<typeof setInterval>;
-		const replaced = (by: Promise<string | null>) => (done(), resolve(by));
+		const replaced = (by: Promise<Answer>) => (done(), resolve(by));
 		const done = () => {
 			clearInterval(resend);
 			clearTimeout(timer);
@@ -112,7 +152,7 @@ function viaServer(op: Request['op'], dir: AppDir, name: string, text?: string):
 		const off = onPlatform<{ channel: string; data: Reply }>('message', (m) => {
 			if (m?.channel !== CHANNEL.reply || m.data?.nonce !== nonce) return;
 			done();
-			m.data.ok ? resolve(m.data.text) : reject(new Error(m.data.error));
+			m.data.ok ? resolve(m.data) : reject(new Error(m.data.error));
 		});
 		// Refused here, it won't change: at once, naming the rule to add, and not as a server that doesn't answer.
 		const send = () => void callPlatform('events', 'emit', { channel: CHANNEL.request, data: request }).catch((e) => {
@@ -131,12 +171,15 @@ function viaServer(op: Request['op'], dir: AppDir, name: string, text?: string):
 
 async function run(op: 'read' | 'write', dir: AppDir, name: string, text?: string): Promise<string | null> {
 	if (!isPage) return local(op, dir, name, text);
-	if (!platformReady()) {
-		const key = `kitop:${dir}/${name}`;
-		if (op === 'write') localStorage.setItem(key, text ?? '');
-		return op === 'write' ? null : localStorage.getItem(key);
-	}
-	return viaServer(op, dir, name, text);
+	if (!platformReady()) return inBrowser(op, dir, name, text);
+	return (await viaServer(op, dir, name, text)).text;
+}
+
+function inBrowser(op: 'read' | 'write' | 'forget', dir: AppDir, name: string, text?: string): string | null {
+	const key = `kitop:${dir}/${name}`;
+	if (op === 'read') return localStorage.getItem(key);
+	op === 'write' ? localStorage.setItem(key, text ?? '') : localStorage.removeItem(key);
+	return null;
 }
 
 /** Where a window can go back to (on-screen.ts). A page asks the server, which may look at the screens: an
@@ -144,12 +187,37 @@ async function run(op: 'read' | 'write', dir: AppDir, name: string, text?: strin
 export async function placeOnScreen<T extends { x: number; y: number; width: number; height: number }>(bounds: T): Promise<T> {
 	if (!isPage) return { ...bounds, ...(await onScreenNow(bounds)) };
 	if (!platformReady()) return bounds;
-	const text = await viaServer('place', 'userData', 'window-state.json', JSON.stringify(bounds)).catch(() => null);
-	return text ? JSON.parse(text) : bounds;
+	const answer = await viaServer('place', 'userData', 'window-state.json', JSON.stringify(bounds)).catch(() => null);
+	return answer?.text ? JSON.parse(answer.text) : bounds;
 }
 
 export const readAppFile = (dir: AppDir, name: string) => run('read', dir, name);
 export const writeAppFile = (dir: AppDir, name: string, text: string) => run('write', dir, name, text).then(() => undefined);
+
+export interface SavedTabs {
+	/** As they were saved: null when there are none. */
+	readonly text: string | null;
+	/** Unless they were forgotten since these were read. */
+	save(text: string): Promise<void>;
+	/** These may be another user's: deleted, and what the page that had them still saves isn't written. */
+	forget(): Promise<void>;
+}
+
+/** Page code: the tabs saved in `name`. */
+export async function savedTabs(name: string): Promise<SavedTabs> {
+	if (!platformReady())
+		return {
+			text: inBrowser('read', 'userData', name),
+			save: async (text) => void inBrowser('write', 'userData', name, text),
+			forget: async () => void inBrowser('forget', 'userData', name),
+		};
+	let { text, at } = await viaServer('read', 'userData', name);
+	return {
+		text,
+		save: async (text) => void (await viaServer('write', 'userData', name, text, at)),
+		forget: async () => void ({ at } = await viaServer('forget', 'userData', name, undefined, at)),
+	};
+}
 
 /** Page code that saves its tabs in `name` a moment after they change: `flush` sends what still waits, and
  *  ends once it's written. The app asks for it before it quits, until the returned function is called. */
@@ -211,21 +279,27 @@ export function serveAppFiles(): void {
 		if (m?.channel !== CHANNEL.saves || typeof m.data?.name !== 'string') return;
 		m.data.on ? saving.add(m.data.name) : saving.delete(m.data.name);
 	});
-	onPlatform<{ channel: string; data: Request }>('message', async (m) => {
-		if (m?.channel !== CHANNEL.request) return;
-		const r = m.data;
-		if (!r || typeof r.nonce !== 'string') return;
+	const answer = async (r: Request) => {
 		let reply: Reply;
 		try {
-			if ((r.op !== 'read' && r.op !== 'write' && r.op !== 'place') || r.dir !== 'userData') throw new Error('invalid request');
+			if ((r.op !== 'read' && r.op !== 'write' && r.op !== 'place' && r.op !== 'forget') || r.dir !== 'userData') throw new Error('invalid request');
 			if (!pageMayUse(r.op, r.name)) throw new Error(`app file ${r.name}: not one a page can ${r.op}. Do it in server code`);
 			let text: string | null = null;
+			// Before it looks: what's forgotten meanwhile isn't written again.
+			const at = r.op === 'forget' ? await forget(r.name, r.since) : moment();
 			if (r.op === 'place') text = JSON.stringify(await onScreenNow(JSON.parse(r.text ?? '')));
-			else if (r.op === 'read' || !over(r.name)) text = await local(r.op, r.dir, r.name, r.text);
-			reply = { nonce: r.nonce, ok: true, text };
+			else if (r.op === 'read' || (r.op === 'write' && !over(r.name))) text = await local(r.op, r.dir, r.name, r.text, r.since);
+			reply = { nonce: r.nonce, ok: true, text, at };
 		} catch (err) {
 			reply = { nonce: r.nonce, ok: false, error: (err as Error).message };
 		}
 		void callPlatform('events', 'emit', { channel: CHANNEL.reply, data: reply }).catch(() => {});
+	};
+	// One after the other, as they were asked: a page's last save, then what the next one reads.
+	let answered: Promise<void> = Promise.resolve();
+	onPlatform<{ channel: string; data: Request }>('message', (m) => {
+		if (m?.channel !== CHANNEL.request || typeof m.data?.nonce !== 'string') return;
+		if (m.data.op === 'place') void answer(m.data); // no file
+		else answered = answered.then(() => answer(m.data));
 	});
 }
