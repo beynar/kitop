@@ -2,6 +2,18 @@
 
 Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.dev/reference/versioning) says what each kind of release may change.
 
+## 0.1.17
+
+- An app can keep itself up to date without anyone noticing: `update.download()` prepares a version while the app goes on, and `host.update.install({ relaunch: 'background' })` installs it. The app comes back behind the others, without the keyboard, on the page it had left, and every window is where it was: same place, same size, same order, minimized, hidden or on another desktop if it was. It refuses with `busy` when something would be lost: a page that isn't saved, a job, a download, a call, a dialog. See [Without interrupting](https://kitop.beynar.workers.dev/shipping/self-update#without-interrupting).
+- `update.installOnQuit: true` in `desktop.config.ts` installs the version that's ready when the user quits. The app stays closed, and the next launch is the new version, even one made at once, while the files are being replaced.
+- `host.update.staged` is the version that's ready, across launches too, and `host.update.install()` installs it. `progress.quiet` says that nobody is waiting for a download or an install.
+- Fix quitting with something unsaved: ⌘Q, Quit, or closing the last window lost it without a word, on macOS, Linux and Windows, where a browser asks. The app now asks, from the same `beforeunload` or SvelteKit `beforeNavigate`. An app with a guard of its own, `host.app.onQuitRequested()`, isn't changed. See [Cancellable quit](https://kitop.beynar.workers.dev/host/app/app#cancellable-quit).
+- Fix a quit that went on by itself after 10 seconds while the user was reading the guard's question. A dialog of the system has no deadline any more, and `request.hold()` says the same of a question you draw.
+- `host.app.hasUnsavedChanges()` says whether a page has something that isn't saved, in any window, tab or popover.
+- Fix an app opened while an update replaced its files: it could run with some of the old ones and some of the new ones. It waits for them, and the new version opens.
+- Fix an update put back to the previous version though it ran well, when the app was opened twice in its first seconds, on Linux and Windows.
+- Windows: fix a terminal window that appeared for an instant, and took the keyboard, each time an app started and each time an update was downloaded.
+
 ## 0.1.16
 
 - `<WindowTabs restore={{ key }}>` says whose the saved tabs are, a user's id for example. Those saved under another key aren't restored: they are deleted, and the window stays on the page it's at. `windows: true` beside it does what `restore="windows"` does. See [Whose tabs they are](https://kitop.beynar.workers.dev/ui/tabs#whose-tabs-they-are).

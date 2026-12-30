@@ -6,6 +6,8 @@ import { openNative, openedWith, cstr } from "./ffi.ts";
 import { logCrash, logFilePath, redirectConsole, shouldLogToFile } from "./logging.ts";
 import { moveToApplications } from "./updater/applications.ts";
 import { isCompiledBinary } from "./updater/platform.ts";
+import { takeScene } from "./updater/scene.ts";
+import type { LaunchAsked } from "./updater/index.ts";
 import { countUpdateLaunch, shellUpdater } from "./updater/startup.ts";
 import type { InitMessage, ShellOptions } from "./types.ts";
 
@@ -25,7 +27,11 @@ async function run(opts: ShellOptions): Promise<never> {
   if (opts.update?.moveToApplications && isCompiledBinary() && (await moveToApplications({ appName: opts.appName, identifier: opts.identifier, version: opts.version ?? "0.0.0", update: opts.update, args: process.argv.slice(2), opened: () => openedWith(opts.lib) }))) return new Promise<never>(() => {});
   // Before anything that can crash: a version that dies in its native layer counts too. And before
   // `opts.lib` is read: it can be one of the files an update that was cut short has left to put in place.
-  if (opts.update && isCompiledBinary() && (await countUpdateLaunch(shellUpdater(opts.update, opts.version ?? "0.0.0", opts.identifier)))) return new Promise<never>(() => {});
+  const updater = opts.update && isCompiledBinary() ? shellUpdater(opts.update, opts.version ?? "0.0.0", opts.identifier) : null;
+  const launch: LaunchAsked = process.platform === "darwin" ? { args: process.argv.slice(2), links: () => openedWith(opts.lib) } : { args: process.argv.slice(2), single: opts.singleInstance ?? false };
+  if (updater && (await countUpdateLaunch(updater, launch))) return new Promise<never>(() => {});
+  // After an update in the background: where the app was.
+  const scene = updater && takeScene(updater.dataDir);
   // The server starts loading while the window is made (~200 ms); it waits for `init` to serve.
   // This thread's events only arrive once the run loop has stopped: what watches the server while
   // the app runs is on another thread (supervisor.ts, the Worker `createWorker` gives a built app).
@@ -47,12 +53,14 @@ async function run(opts: ShellOptions): Promise<never> {
   const windowId = ui.shell_window_create(
     // `version`: app.getVersion on Linux/Windows (macOS reads Info.plist).
     // `args`/`cwd`: URLs and documents the app was opened with (Linux/Windows; macOS gets Apple events).
-    cstr(JSON.stringify({ title: opts.appName, appName: opts.appName, identifier: opts.identifier, windowless: opts.window === false, version: opts.version, args: process.argv.slice(2), cwd: process.cwd(), singleInstance: opts.singleInstance ?? false, quitOnLastWindowClosed: opts.quitOnLastWindowClosed ?? true, appIcon: opts.appIcon, testChannel: opts.testChannel ?? false, usageDescriptions: opts.usageDescriptions, protocols: opts.protocols, ...win, splash })),
+    cstr(JSON.stringify({ title: opts.appName, appName: opts.appName, identifier: opts.identifier, windowless: opts.window === false, version: opts.version, args: process.argv.slice(2), cwd: process.cwd(), singleInstance: opts.singleInstance ?? false, quitOnLastWindowClosed: opts.quitOnLastWindowClosed ?? true, appIcon: opts.appIcon, testChannel: opts.testChannel ?? false, usageDescriptions: opts.usageDescriptions, protocols: opts.protocols, ...win, splash, ...(scene && { scene }) })),
   );
   if (windowId <= 0) {
     worker.terminate();
     throw new Error(`shell_window_create failed (${windowId})`);
   }
+  // One app at a time: it has waited in there for the one that was quitting, which can have left an update to install.
+  if (updater && launch.single && (await updater.giveWay(launch))) return new Promise<never>(() => {});
   if (opts.pagePermissions) ui.shell_set_page_permissions(cstr(JSON.stringify(opts.pagePermissions)));
   for (const plugin of opts.plugins ?? []) {
     const rc = ui.shell_load_plugin(cstr(plugin));
@@ -68,7 +76,7 @@ async function run(opts: ShellOptions): Promise<never> {
     });
     worker.addEventListener("close", () => resolve());
   });
-  worker.postMessage({ type: "init", lib: opts.lib, windowId, secret, appName: opts.appName, identifier: opts.identifier, version: opts.version ?? "0.0.0", update: opts.update, url: opts.url, logFile } satisfies InitMessage);
+  worker.postMessage({ type: "init", lib: opts.lib, windowId, secret, appName: opts.appName, identifier: opts.identifier, version: opts.version ?? "0.0.0", update: opts.update, url: opts.url, path: scene?.path, logFile } satisfies InitMessage);
 
   const rc = ui.shell_run(); // blocks: [NSApp run]
 

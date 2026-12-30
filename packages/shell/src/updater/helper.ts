@@ -15,6 +15,7 @@
  * All values are embedded as quoted literals (no argument parsing in the
  * script); quoting is single-quote based for both sh and PowerShell.
  */
+import { readFileSync } from "node:fs";
 import type { Move } from "./state.ts";
 
 /** How long the helper waits for the app to exit, by default. */
@@ -34,7 +35,20 @@ export interface HelperPlan {
 	failedSwapJson: string;
 	/** argv to relaunch the app with, or null. */
 	relaunch: string[] | null;
+	/** macOS: instead, if nobody has touched the Mac since. */
+	inFront?: InFront;
 	relaunchCwd: string;
+	/** Whoever makes this file opens the app: the helper, or a launch made meanwhile (giveWay() in index.ts). After the
+	 *  state is written. It holds that process, then OPENED: if it dies in between, the other one opens it. */
+	claimPath: string;
+}
+
+export const OPENED = "opened";
+
+export interface InFront {
+	/** In ms. */
+	since: number;
+	argv: string[];
 }
 
 export function shQuote(s: string): string {
@@ -45,11 +59,27 @@ export function psQuote(s: string): string {
 	return `'${s.replace(/'/g, "''")}'`;
 }
 
+/** Starts the app. Whether it comes to the front is settled here, with how it's opened: macOS doesn't let an
+ *  app opened in the background come there by its own asking. Seconds, rounded so that a doubt leaves it behind. */
+export function shLaunch(argv: string[], inFront?: InFront): string {
+	const run = (command: string[]) => `nohup ${command.map(shQuote).join(" ")} >/dev/null 2>&1 &`;
+	if (!inFront) return run(argv);
+	const idle = `$(/usr/sbin/ioreg -c IOHIDSystem -r -d 1 2>/dev/null | /usr/bin/awk '/"HIDIdleTime"/ { print int($NF / 1000000000); exit }')`;
+	return `if [ "${idle}" -gt $(( $(date +%s) - ${Math.floor(inFront.since / 1000)} )) ] 2>/dev/null; then ${run(inFront.argv)} else ${run(argv)} fi`;
+}
+
 export function renderShHelper(p: HelperPlan): string {
 	const q = shQuote;
 	const exists = (path: string) => `{ [ -e ${q(path)} ] || [ -L ${q(path)} ]; }`;
 	const relaunch = p.relaunch
-		? `  log "relaunching"\n  (cd ${q(p.relaunchCwd)} && nohup ${p.relaunch.map(q).join(" ")} >/dev/null 2>&1 &)`
+		? `  if (set -C; : >${q(p.claimPath)}) 2>/dev/null; then echo $$ >${q(p.claimPath)}
+  elif [ -e ${q(p.claimPath)} ]; then
+    by=$(cat ${q(p.claimPath)})
+    case "$by" in *[!0-9]*|'') by=$$;; esac
+    if kill -0 "$by" 2>/dev/null; then log "opened meanwhile, by the user"; return; fi
+  fi
+  log "relaunching"\n  (cd ${q(p.relaunchCwd)} && ${p.inFront ? `{ ${shLaunch(p.relaunch, p.inFront)}; }` : shLaunch(p.relaunch)})
+  echo ${OPENED} >${q(p.claimPath)}`
 		: "  :";
 	const restore = [...p.moves]
 		.map((m, i) => ({ m, i }))
@@ -102,6 +132,7 @@ fail() { restore; rm -f "$STATE.next"; write_state ${q(p.failedSwapJson)}; relau
 # Nothing moved yet. restore() must not run: it would put this stale backup in place of the install.
 stale() { log "cannot remove the old backup $1"; write_state ${q(p.failedSwapJson)}; relaunch; exit 1; }
 
+echo $$ >"$STATE.pid"
 log "helper $$ waiting for pid ${p.waitPid}"
 deadline=$(( $(date +%s) + ${p.waitTimeoutSec} ))
 while kill -0 ${p.waitPid} 2>/dev/null; do
@@ -138,7 +169,19 @@ export function renderPs1Helper(p: HelperPlan): string {
 	if (p.relaunch) {
 		const [exe, ...args] = p.relaunch;
 		const argList = args.length ? ` -ArgumentList @(${args.map(q).join(", ")})` : "";
-		relaunch = `  Log 'relaunching'\n  Start-Process -FilePath ${q(exe!)}${argList} -WorkingDirectory ${q(p.relaunchCwd)}`;
+		relaunch = `  $mine = $false
+  try {
+    $claim = [System.IO.File]::Open(${q(p.claimPath)}, 'CreateNew')
+    $mine = $true
+    try { $me = [System.Text.Encoding]::ASCII.GetBytes("$PID"); $claim.Write($me, 0, $me.Length) } finally { $claim.Close() }
+  } catch {}
+  if (-not $mine -and (Test-Path -LiteralPath ${q(p.claimPath)})) {
+    $by = 0
+    try { [void][int]::TryParse([System.IO.File]::ReadAllText(${q(p.claimPath)}), [ref]$by) } catch {}
+    if ($by -eq 0 -or (Get-Process -Id $by -ErrorAction SilentlyContinue)) { Log 'opened meanwhile, by the user'; return }
+  }
+  Log 'relaunching'\n  Start-Process -FilePath ${q(exe!)}${argList} -WorkingDirectory ${q(p.relaunchCwd)}
+  try { [System.IO.File]::WriteAllText(${q(p.claimPath)}, '${OPENED}') } catch {}`;
 	}
 	const restore = [...p.moves]
 		.map((m, i) => ({ m, i }))
@@ -161,9 +204,21 @@ $StatePath = ${q(p.statePath)}
 $LogPath = ${q(p.logPath)}
 # On a full disk, a line less in the log must not keep the app from coming back.
 function Log([string]$m) { try { Add-Content -LiteralPath $LogPath -Value ("[{0}] {1}" -f (Get-Date -Format o), $m) } catch {} }
+# The app, opened meanwhile, reads it: retry. In one step, or in two where the disk can't.
 function Put-State([string]$from) {
-  if (Test-Path -LiteralPath $StatePath) { Remove-Item -LiteralPath $StatePath -Force }
-  Move-Item -LiteralPath $from -Destination $StatePath
+  for ($i = 0; ; $i++) {
+    try {
+      if (Test-Path -LiteralPath $StatePath) {
+        if ($i % 2 -eq 0) { [System.IO.File]::Replace($from, $StatePath, [NullString]::Value); return }
+        Remove-Item -LiteralPath $StatePath -Force
+      }
+      Move-Item -LiteralPath $from -Destination $StatePath
+      return
+    } catch {
+      if ($i -ge 40) { throw }
+      Start-Sleep -Milliseconds 50
+    }
+  }
 }
 function Write-State([string]$json) {
   [System.IO.File]::WriteAllText("$StatePath.tmp", $json)  # UTF-8 without BOM
@@ -196,6 +251,7 @@ ${restore || "  # nothing to restore"}
 }
 
 $TargetPid = ${p.waitPid}
+try { [System.IO.File]::WriteAllText("$StatePath.pid", "$PID") } catch {}
 Log "helper $PID waiting for pid $TargetPid"
 $deadline = (Get-Date).AddSeconds(${p.waitTimeoutSec})
 while (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue) {
@@ -253,4 +309,16 @@ export function helperCommand(platform: string, scriptPath: string): string[] {
 		return [windowsPowerShell(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", scriptPath];
 	}
 	return ["/bin/sh", scriptPath];
+}
+
+/** Whether this process is that script. Its number can be another one's, once it's gone. */
+export function runs(pid: number, scriptPath: string): boolean {
+	try {
+		if (process.platform === "linux") return readFileSync(`/proc/${pid}/cmdline`, "utf8").includes(scriptPath);
+		const windows = process.platform === "win32";
+		const command = windows ? [`${process.env.SystemRoot || "C:\\Windows"}\\System32\\tasklist.exe`, "/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"] : ["/bin/ps", "-ww", "-o", "command=", "-p", String(pid)];
+		return Bun.spawnSync(command, { windowsHide: true }).stdout.toString().includes(windows ? "powershell.exe" : scriptPath);
+	} catch {
+		return false;
+	}
 }

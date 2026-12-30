@@ -195,6 +195,16 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force $env:WINDOWS_SHOTS | Out-Null
           bun test --timeout 300000 tests/windows.test.ts tests/windows-web.test.ts tests/windows-sessions.test.ts tests/windows-desktop.test.ts tests/windows-window.test.ts tests/windows-page.test.ts
+      - name: What holds a quit, and every window where it was after an update in the background
+        if: ${{ !cancelled() }}
+        working-directory: packages/shell
+        env:
+          KITOP_DEV: '1'
+          KITOP_LIB: ${{ github.workspace }}\notes-app\shell.dll
+        run: |
+          bun test/harness.ts test/platform/quit.ts
+          if ($LASTEXITCODE) { exit 1 }
+          bun test/harness.ts test/scene/pc.ts
       - name: A link opens the app
         if: ${{ !cancelled() }}
         working-directory: examples/notes

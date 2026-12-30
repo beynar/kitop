@@ -100,23 +100,23 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *tables(
       @"ru" : @[ @"Вкладка", @"Новая вкладка", @"Перезагрузить вкладку", @"Закрыть вкладку", @"Открыть закрытую вкладку", @"Показать следующую вкладку", @"Показать предыдущую вкладку", @"Выбрать вкладку", @"Переместить вкладку в новое окно", @"Закрыть все", @"Разделить вправо", @"Разделить вниз", @"Следующая панель", @"Предыдущая панель", @"Активировать панель вкладок", @"Последняя вкладка", @"Вкладка %@" ],
     };
     // Edit > Spelling and Grammar, worded as AppKit's, and the questions about a page: it doesn't answer, it reloads
-    // (src/tabs) with something that isn't saved.
+    // (src/tabs) or goes with something that isn't saved.
     NSArray *pageKeys = @[
       @"Spelling and Grammar", @"Show Spelling and Grammar", @"Check Document Now", @"Check Spelling While Typing", @"This page isn’t responding",
       @"You can wait for it, or reload it and lose what isn’t saved in it.", @"Wait",
-      @"Reload this page?", @"Changes you made may not be saved.", @"Cancel"
+      @"Reload this page?", @"Changes you made may not be saved.", @"Cancel", @"Quit %@?", @"Quit", @"Close this window?"
     ];
     NSDictionary<NSString *, NSArray<NSString *> *> *pageRows = @{
-      @"fr" : @[ @"Orthographe et grammaire", @"Afficher l’orthographe et la grammaire", @"Vérifier le document maintenant", @"Vérifier l’orthographe lors de la saisie", @"Cette page ne répond pas", @"Vous pouvez attendre, ou la recharger et perdre ce qui n’y est pas enregistré.", @"Attendre", @"Recharger cette page ?", @"Vos modifications pourraient ne pas être enregistrées.", @"Annuler" ],
-      @"de" : @[ @"Rechtschreibung und Grammatik", @"Rechtschreibung und Grammatik einblenden", @"Dokument jetzt prüfen", @"Während der Texteingabe prüfen", @"Diese Seite reagiert nicht", @"Du kannst warten oder sie neu laden. Nicht Gesichertes geht dabei verloren.", @"Warten", @"Diese Seite neu laden?", @"Deine Änderungen werden eventuell nicht gesichert.", @"Abbrechen" ],
-      @"es" : @[ @"Ortografía y gramática", @"Mostrar ortografía y gramática", @"Comprobar documento ahora", @"Comprobar ortografía al escribir", @"Esta página no responde", @"Puedes esperar o volver a cargarla y perder lo que no esté guardado.", @"Esperar", @"¿Volver a cargar esta página?", @"Es posible que los cambios no se guarden.", @"Cancelar" ],
-      @"it" : @[ @"Ortografia e grammatica", @"Mostra ortografia e grammatica", @"Controlla documento adesso", @"Controlla ortografia durante la scrittura", @"Questa pagina non risponde", @"Puoi attendere oppure ricaricarla e perdere ciò che non è salvato.", @"Attendi", @"Ricaricare questa pagina?", @"Le modifiche potrebbero non essere salvate.", @"Annulla" ],
-      @"pt" : @[ @"Ortografia e Gramática", @"Mostrar Ortografia e Gramática", @"Verificar Documento Agora", @"Verificar Ortografia ao Digitar", @"Esta página não está respondendo", @"Você pode esperar ou recarregá-la e perder o que não foi salvo.", @"Esperar", @"Recarregar esta página?", @"As alterações feitas podem não ser salvas.", @"Cancelar" ],
-      @"nl" : @[ @"Spelling en grammatica", @"Toon spelling en grammatica", @"Controleer document nu", @"Controleer spelling tijdens typen", @"Deze pagina reageert niet", @"Je kunt wachten, of de pagina opnieuw laden en verliezen wat niet is bewaard.", @"Wacht", @"Deze pagina opnieuw laden?", @"Je wijzigingen worden mogelijk niet bewaard.", @"Annuleer" ],
-      @"ja" : @[ @"スペルと文法", @"スペルと文法を表示", @"今すぐ書類をチェック", @"入力中にスペルチェック", @"このページは応答していません", @"応答を待つか、再読み込みすることができます。再読み込みすると、保存されていない内容は失われます。", @"待つ", @"このページを再読み込みしますか?", @"変更内容が保存されない可能性があります。", @"キャンセル" ],
-      @"zh-Hans" : @[ @"拼写和语法", @"显示拼写和语法", @"立即检查文稿", @"键入时检查拼写", @"此页面没有响应", @"你可以等待，也可以重新载入，但未存储的内容将会丢失。", @"等待", @"要重新载入此页面吗？", @"你所做的更改可能不会存储。", @"取消" ],
-      @"ko" : @[ @"맞춤법 및 문법", @"맞춤법 및 문법 보기", @"지금 문서 검사", @"입력하는 동안 맞춤법 검사", @"이 페이지가 응답하지 않습니다", @"기다리거나 다시 불러올 수 있습니다. 다시 불러오면 저장되지 않은 내용을 잃게 됩니다.", @"기다리기", @"이 페이지를 다시 불러오겠습니까?", @"변경사항이 저장되지 않을 수 있습니다.", @"취소" ],
-      @"ru" : @[ @"Правописание и грамматика", @"Показать правописание и грамматику", @"Проверить документ сейчас", @"Проверять правописание при вводе", @"Эта страница не отвечает", @"Можно подождать или перезагрузить ее. При перезагрузке несохраненные данные будут потеряны.", @"Ждать", @"Перезагрузить эту страницу?", @"Внесенные изменения могут не сохраниться.", @"Отменить" ],
+      @"fr" : @[ @"Orthographe et grammaire", @"Afficher l’orthographe et la grammaire", @"Vérifier le document maintenant", @"Vérifier l’orthographe lors de la saisie", @"Cette page ne répond pas", @"Vous pouvez attendre, ou la recharger et perdre ce qui n’y est pas enregistré.", @"Attendre", @"Recharger cette page ?", @"Vos modifications pourraient ne pas être enregistrées.", @"Annuler", @"Quitter %@ ?", @"Quitter", @"Fermer cette fenêtre ?" ],
+      @"de" : @[ @"Rechtschreibung und Grammatik", @"Rechtschreibung und Grammatik einblenden", @"Dokument jetzt prüfen", @"Während der Texteingabe prüfen", @"Diese Seite reagiert nicht", @"Du kannst warten oder sie neu laden. Nicht Gesichertes geht dabei verloren.", @"Warten", @"Diese Seite neu laden?", @"Deine Änderungen werden eventuell nicht gesichert.", @"Abbrechen", @"%@ beenden?", @"Beenden", @"Dieses Fenster schließen?" ],
+      @"es" : @[ @"Ortografía y gramática", @"Mostrar ortografía y gramática", @"Comprobar documento ahora", @"Comprobar ortografía al escribir", @"Esta página no responde", @"Puedes esperar o volver a cargarla y perder lo que no esté guardado.", @"Esperar", @"¿Volver a cargar esta página?", @"Es posible que los cambios no se guarden.", @"Cancelar", @"¿Salir de %@?", @"Salir", @"¿Cerrar esta ventana?" ],
+      @"it" : @[ @"Ortografia e grammatica", @"Mostra ortografia e grammatica", @"Controlla documento adesso", @"Controlla ortografia durante la scrittura", @"Questa pagina non risponde", @"Puoi attendere oppure ricaricarla e perdere ciò che non è salvato.", @"Attendi", @"Ricaricare questa pagina?", @"Le modifiche potrebbero non essere salvate.", @"Annulla", @"Uscire da %@?", @"Esci", @"Chiudere questa finestra?" ],
+      @"pt" : @[ @"Ortografia e Gramática", @"Mostrar Ortografia e Gramática", @"Verificar Documento Agora", @"Verificar Ortografia ao Digitar", @"Esta página não está respondendo", @"Você pode esperar ou recarregá-la e perder o que não foi salvo.", @"Esperar", @"Recarregar esta página?", @"As alterações feitas podem não ser salvas.", @"Cancelar", @"Encerrar %@?", @"Encerrar", @"Fechar esta janela?" ],
+      @"nl" : @[ @"Spelling en grammatica", @"Toon spelling en grammatica", @"Controleer document nu", @"Controleer spelling tijdens typen", @"Deze pagina reageert niet", @"Je kunt wachten, of de pagina opnieuw laden en verliezen wat niet is bewaard.", @"Wacht", @"Deze pagina opnieuw laden?", @"Je wijzigingen worden mogelijk niet bewaard.", @"Annuleer", @"%@ stoppen?", @"Stop", @"Dit venster sluiten?" ],
+      @"ja" : @[ @"スペルと文法", @"スペルと文法を表示", @"今すぐ書類をチェック", @"入力中にスペルチェック", @"このページは応答していません", @"応答を待つか、再読み込みすることができます。再読み込みすると、保存されていない内容は失われます。", @"待つ", @"このページを再読み込みしますか?", @"変更内容が保存されない可能性があります。", @"キャンセル", @"%@を終了しますか?", @"終了", @"このウインドウを閉じますか?" ],
+      @"zh-Hans" : @[ @"拼写和语法", @"显示拼写和语法", @"立即检查文稿", @"键入时检查拼写", @"此页面没有响应", @"你可以等待，也可以重新载入，但未存储的内容将会丢失。", @"等待", @"要重新载入此页面吗？", @"你所做的更改可能不会存储。", @"取消", @"要退出%@吗？", @"退出", @"要关闭此窗口吗？" ],
+      @"ko" : @[ @"맞춤법 및 문법", @"맞춤법 및 문법 보기", @"지금 문서 검사", @"입력하는 동안 맞춤법 검사", @"이 페이지가 응답하지 않습니다", @"기다리거나 다시 불러올 수 있습니다. 다시 불러오면 저장되지 않은 내용을 잃게 됩니다.", @"기다리기", @"이 페이지를 다시 불러오겠습니까?", @"변경사항이 저장되지 않을 수 있습니다.", @"취소", @"%@ 앱을 종료하겠습니까?", @"종료", @"이 윈도우를 닫겠습니까?" ],
+      @"ru" : @[ @"Правописание и грамматика", @"Показать правописание и грамматику", @"Проверить документ сейчас", @"Проверять правописание при вводе", @"Эта страница не отвечает", @"Можно подождать или перезагрузить ее. При перезагрузке несохраненные данные будут потеряны.", @"Ждать", @"Перезагрузить эту страницу?", @"Внесенные изменения могут не сохраниться.", @"Отменить", @"Завершить %@?", @"Завершить", @"Закрыть это окно?" ],
     };
     NSArray *allKeys = [[keys arrayByAddingObjectsFromArray:tabKeys] arrayByAddingObjectsFromArray:pageKeys];
     NSMutableDictionary *out = [NSMutableDictionary new];
@@ -154,6 +154,9 @@ NSString *platform_l10n(NSString *english) {
   NSDictionary *table = current();
   if (!table || !english.length) return english;
   if (NSString *t = table[english]) return t;
+  // "Quit Notes?", kitop's own question (src/platform/unsaved.ts).
+  if ([english hasPrefix:@"Quit "] && [english hasSuffix:@"?"])
+    return [table[@"Quit %@?"] stringByReplacingOccurrencesOfString:@"%@" withString:[english substringWithRange:NSMakeRange(5, english.length - 6)]];
   for (NSString *prefix in @[ @"About ", @"Hide ", @"Quit ", @"Tab " ]) {
     if (![english hasPrefix:prefix] || [english isEqual:@"Hide Others"]) continue;
     // "Tab 1" to "Tab 8": "Tab Size" is an app's own.

@@ -2,7 +2,7 @@
  * Auto-updater: signed static manifest -> verified download -> post-exit swap
  * helper -> confirm / automatic rollback. See ./README.md.
  */
-import { lstatSync } from "node:fs";
+import { closeSync, lstatSync, openSync, writeSync } from "node:fs";
 import { chmod, lstat, mkdir, readdir, rename, rm } from "node:fs/promises";
 import os from "node:os";
 import { basename, join } from "node:path";
@@ -10,11 +10,11 @@ import { extractArchive } from "./archive.ts";
 import { downloadVerified, hasVerifiedFile, requireSecure, type DownloadProgress } from "./download.ts";
 import { UpdateError } from "./errors.ts";
 import type { UpdateFailure } from "./events.ts";
-import { HELPER_WAIT_SEC, helperCommand, psQuote, renderPs1Helper, renderShHelper, shQuote, windowsLauncher, type HelperPlan, type PlannedMove } from "./helper.ts";
+import { HELPER_WAIT_SEC, helperCommand, OPENED, psQuote, renderPs1Helper, renderShHelper, runs, shLaunch, windowsLauncher, type HelperPlan, type PlannedMove } from "./helper.ts";
 import { isSemver, parseSignedManifest, type Artifact, type PlatformKey, type UpdateManifest } from "./manifest.ts";
 import { APP_FOLDER_MARKER, defaultDataDir, isCompiledBinary, locateInstall, platformKeyOf, type InstallLocation } from "./platform.ts";
 import { codeFiles, verifyMacUpdate, verifyWindowsUpdate } from "./signature.ts";
-import { clearFailure, clearState, readFailure, readState, writeFailure, writeState, type Move, type UpdateState } from "./state.ts";
+import { SCENE_FILE, clearFailure, clearState, readFailure, readState, writeFailure, writeJson, writeState, type Move, type UpdateState } from "./state.ts";
 
 export { UpdateError, type UpdateErrorCode } from "./errors.ts";
 export type { DownloadProgress } from "./download.ts";
@@ -72,6 +72,8 @@ export interface UpdateInfo {
 	/** A delta patch from the installed version, when the release ships one (url resolved). */
 	patch?: { from: string; url: string; sha256: string; size: number };
 	manifest: UpdateManifest;
+	/** The signed text it comes from, and where it was. download() keeps it with the files, for recall(). */
+	feed?: { url: string; text: string };
 }
 
 export interface Staged {
@@ -102,9 +104,17 @@ export interface DownloadOptions {
 	signal?: AbortSignal;
 }
 
+/** A relaunch that doesn't bring the app to the front (macOS: elsewhere, its windows see to it). */
+export interface Relaunch {
+	/** The app was hidden. */
+	hidden?: boolean;
+	/** The app was in front, then (ms): it's in front again if nobody has touched the Mac since. */
+	frontSince?: number;
+}
+
 export interface ApplyOptions {
 	/** Relaunch the app after the swap (or after a failed swap, the restored version). */
-	relaunch?: boolean;
+	relaunch?: boolean | Relaunch;
 	relaunchArgs?: string[];
 	/** Quit the app after spawning the helper. Default true. Tests pass false. */
 	quit?: boolean;
@@ -124,14 +134,34 @@ export interface ApplyHandle {
 	exited?: Promise<number>;
 }
 
+/** What a launch of the app was asked with, for the one that takes its place. */
+export interface LaunchAsked {
+	args?: string[];
+	/** macOS: the links and documents it was opened with. Asked for once it's sure to leave. */
+	links?(): string[];
+	/** The system lets one app run at a time (`singleInstance`, not macOS): one that's still open is its business. */
+	single?: boolean;
+	/** Tests: the process that leaves, instead of this one, which stays. */
+	waitForPid?: number;
+	/** How long it waits for an app that's still open to quit, which can have been asked not to. 5 s by default. */
+	atMostMs?: number;
+}
+
 export interface Updater {
 	readonly dataDir: string;
 	readonly channel: string;
 	check(opts?: { signal?: AbortSignal }): Promise<UpdateInfo | null>;
+	/** Its files stay for recall(), and those of the version that was ready until these are. */
 	download(info: UpdateInfo, opts?: DownloadOptions): Promise<Staged>;
+	/** What an earlier run of the app downloaded and didn't install, checked again without the network. Null: none, or it can't be used, and it's deleted. Call it after confirm(). */
+	recall(): Promise<Staged | null>;
+	/** Throws when it couldn't be installed now: its files are gone, or the app can't be replaced where it is. */
+	assertReady(staged: Staged): Promise<void>;
 	apply(staged: Staged, opts?: ApplyOptions): Promise<ApplyHandle>;
 	/** Call after a healthy start of the new version: deletes the `.kitop-old` copies, staging and state. */
 	confirm(): Promise<void>;
+	/** Call first at startup: the app can be opened while a helper is at its files. Waits for it, and returns true when this process has to leave: the installed version is set to open in its place, or is open. */
+	giveWay(launch?: LaunchAsked): Promise<boolean>;
 	/** Call early at startup. Returns true if it restored the previous version (then call restart()). */
 	rollbackIfNeeded(): Promise<boolean>;
 	/** Current update state, if any. */
@@ -141,12 +171,14 @@ export interface Updater {
 	/** The user knows: failure() is null until another update fails. check() still skips a rolled-back version. */
 	dismissFailure(): Promise<void>;
 	/** Wait for this process to exit, then relaunch the installed app. Quits unless { quit: false }. */
-	restart(opts?: { quit?: boolean; args?: string[]; waitForPid?: number }): Promise<void>;
+	restart(opts?: { quit?: boolean; args?: string[]; waitForPid?: number; relaunch?: Relaunch }): Promise<void>;
 	/** Resolved install location (throws install_not_found when running uncompiled without installPath). */
 	install(): InstallLocation;
 }
 
 const MAX_MANIFEST_BYTES = 1 << 20;
+/** After the files are replaced, for how long a launch can have started from the old ones. */
+const JUST_REPLACED_MS = 10_000;
 
 async function exists(path: string): Promise<boolean> {
 	try {
@@ -159,6 +191,14 @@ async function exists(path: string): Promise<boolean> {
 
 /** How many of them there are. */
 const present = async (paths: string[]) => (await Promise.all(paths.map(exists))).filter(Boolean).length;
+
+const alive = (pid: number) => {
+	try {
+		return process.kill(pid, 0);
+	} catch (err) {
+		return (err as NodeJS.ErrnoException).code !== "ESRCH";
+	}
+};
 
 const statOf = (path: string) => {
 	try {
@@ -192,8 +232,15 @@ export function createUpdater(options: UpdaterOptions): Updater {
 	const dataDir = options.dataDir ?? defaultDataDir(appName, platform);
 	const statePath = join(dataDir, "state.json");
 	const logPath = join(dataDir, "helper.log");
+	/** Whoever makes it opens the app: the helper, or a launch made meanwhile. It holds that process, then OPENED. */
+	const claimPath = `${statePath}.open`;
+	/** The helper's own process, written by it. */
+	const pidPath = `${statePath}.pid`;
 	// Apart from state.json, which the next update writes over, and which decides what check() skips.
 	const failurePath = join(dataDir, "failure.json");
+	const stagingRoot = join(dataDir, "staging");
+	/** What's downloaded and ready, for recall(). */
+	const stagedPath = join(dataDir, "staged.json");
 	/** What this run is downloading: confirm() leaves it alone. */
 	let staging: string | undefined;
 	/** One per update: a helper is only ever deleted by its own, or by itself. */
@@ -237,11 +284,15 @@ export function createUpdater(options: UpdaterOptions): Updater {
 		process.kill(process.pid, "SIGTERM");
 	}
 
-	function relaunchArgv(loc: InstallLocation, args: string[] = []): string[] {
+	/** `there`: macOS brings forward the one that's open, if there is one. */
+	function relaunchArgv(loc: InstallLocation, args: string[] = [], how?: Relaunch, { links = [] as string[], there = false } = {}): string[] {
 		if (options.relaunchCommand) return [...options.relaunchCommand, ...args];
-		if (loc.kind === "app-bundle") return ["/usr/bin/open", "-n", loc.target, ...(args.length ? ["--args", ...args] : [])];
+		if (loc.kind === "app-bundle") return ["/usr/bin/open", ...(there ? [] : ["-n"]), ...(how ? ["-g"] : []), ...(how?.hidden ? ["-j"] : []), ...(links.length ? ["-a"] : []), loc.target, ...links, ...(args.length ? ["--args", ...args] : [])];
 		return [loc.exe ?? loc.target, ...args];
 	}
+	/** What to run instead if nobody has touched the Mac since. */
+	const inFront = (loc: InstallLocation, args: string[] | undefined, how: Relaunch | undefined) =>
+		how?.frontSince && loc.kind === "app-bundle" ? { since: how.frontSince, argv: relaunchArgv(loc, args) } : undefined;
 
 	async function check(opts: { signal?: AbortSignal } = {}): Promise<UpdateInfo | null> {
 		const url = options.manifestUrl.replaceAll("{channel}", encodeURIComponent(channel));
@@ -261,6 +312,12 @@ export function createUpdater(options: UpdaterOptions): Updater {
 		}
 		if (text.length > MAX_MANIFEST_BYTES) throw new UpdateError("manifest_invalid", "update manifest is too large");
 
+		return offered({ url, text });
+	}
+
+	/** What a feed has for this install. Null: nothing newer. `late`: it was on time when it was downloaded. */
+	async function offered(feed: { url: string; text: string }, late = false): Promise<UpdateInfo | null> {
+		const { url, text } = feed;
 		// Nothing in the manifest is looked at before the signature is verified.
 		const manifest = await parseSignedManifest(text, keys);
 		if (manifest.name !== appName) {
@@ -270,7 +327,7 @@ export function createUpdater(options: UpdaterOptions): Updater {
 			throw new UpdateError("channel_mismatch", `manifest is for channel ${JSON.stringify(manifest.channel)}, expected ${JSON.stringify(channel)}`);
 		}
 		// A feed that stopped being published, or someone replaying an old one to hold updates back.
-		if (manifest.expiresAt && Date.parse(manifest.expiresAt) < Date.now()) {
+		if (!late && manifest.expiresAt && Date.parse(manifest.expiresAt) < Date.now()) {
 			throw new UpdateError("manifest_expired", `the update manifest expired on ${manifest.expiresAt}`);
 		}
 		// Strictly newer only: replaying an older signed manifest cannot downgrade.
@@ -301,6 +358,7 @@ export function createUpdater(options: UpdaterOptions): Updater {
 			artifact: { ...artifact, url: resolved.href },
 			...(p && patchUrl ? { patch: { ...p, url: patchUrl.href } } : {}),
 			manifest,
+			feed,
 		};
 	}
 
@@ -361,18 +419,49 @@ export function createUpdater(options: UpdaterOptions): Updater {
 		}
 	}
 
+	const readStaged = async (): Promise<{ version: string; url: string; text: string } | null> => {
+		const kept = await Bun.file(stagedPath).json().catch(() => null);
+		return isSemver(kept?.version) && typeof kept.url === "string" && typeof kept.text === "string" ? kept : null;
+	};
+	/** The folders of the other versions. */
+	async function dropStaged(...but: (string | undefined)[]): Promise<void> {
+		for (const name of await readdir(stagingRoot).catch(() => [])) if (!but.includes(name)) await rmQuiet(join(stagingRoot, name));
+	}
+
 	async function download(info: UpdateInfo, opts: DownloadOptions = {}): Promise<Staged> {
+		const staged = await stage(info, opts, doFetch);
+		if (info.feed) await writeJson(stagedPath, { version: info.version, ...info.feed });
+		await dropStaged(info.version);
+		return staged;
+	}
+
+	async function recall(): Promise<Staged | null> {
+		const kept = await readStaged();
+		if (!kept) return null;
+		const offline = (async () => {
+			throw new Error("offline");
+		}) as unknown as typeof fetch;
+		try {
+			const info = await offered({ url: kept.url, text: kept.text }, true);
+			if (info?.version === kept.version) return await stage(info, {}, offline);
+		} catch {
+			// Not whole any more, or not for this install.
+		}
+		await rmQuiet(stagedPath);
+		await rmQuiet(join(stagingRoot, kept.version));
+		return null;
+	}
+
+	async function stage(info: UpdateInfo, opts: DownloadOptions, doFetch: typeof fetch): Promise<Staged> {
 		// An install that can't be replaced fails now, not after the download.
 		if (installKind()) await assertWritable(install());
 		const stopIfAborted = () => {
 			if (opts.signal?.aborted) throw new UpdateError("aborted", "download aborted");
 		};
 		stopIfAborted();
-		const stagingRoot = join(dataDir, "staging");
 		const stagingDir = (staging = join(stagingRoot, info.version));
 		await mkdir(stagingDir, { recursive: true });
-		// Drop older staged versions.
-		for (const name of await readdir(stagingRoot)) if (name !== info.version) await rmQuiet(join(stagingRoot, name));
+		await dropStaged(info.version, (await readStaged())?.version); // the one that's ready stays until this one is
 
 		// Delta first (app bundles and folders): rebuild the new app from the installed one; any
 		// failure (installed copy modified, bad patch, I/O) falls back to the full archive.
@@ -450,7 +539,7 @@ export function createUpdater(options: UpdaterOptions): Updater {
 		return handle;
 	}
 
-	async function launchHelper(staged: Staged, opts: ApplyOptions): Promise<ApplyHandle> {
+	async function plan(staged: Staged) {
 		const loc = install();
 		await assertWritable(loc);
 		const moves = planMoves(staged, loc);
@@ -458,6 +547,11 @@ export function createUpdater(options: UpdaterOptions): Updater {
 			if (!(await exists(m.src))) throw new UpdateError("layout_invalid", `staged file missing: ${m.src}`);
 			m.existed = await exists(m.dest);
 		}
+		return { loc, moves };
+	}
+
+	async function launchHelper(staged: Staged, opts: ApplyOptions): Promise<ApplyHandle> {
+		const { loc, moves } = await plan(staged);
 		await mkdir(dataDir, { recursive: true });
 
 		const base = {
@@ -468,10 +562,13 @@ export function createUpdater(options: UpdaterOptions): Updater {
 			moves,
 			stagingDir: staged.stagingDir,
 			updatedAt: new Date().toISOString(),
+			...(opts.relaunch && { relaunches: true }),
+			waitsFor: opts.waitForPid ?? process.pid,
 		};
 		const json = (s: UpdateState) => JSON.stringify(s);
-		const plan: HelperPlan = {
-			waitPid: opts.waitForPid ?? process.pid,
+		const how = typeof opts.relaunch === "object" ? opts.relaunch : undefined;
+		const helper: HelperPlan = {
+			waitPid: base.waitsFor,
 			waitTimeoutSec,
 			moves,
 			statePath,
@@ -479,18 +576,21 @@ export function createUpdater(options: UpdaterOptions): Updater {
 			appliedJson: json({ ...base, phase: "applied" }),
 			failedTimeoutJson: json({ ...base, phase: "failed", code: "quit_timeout", error: "timed out waiting for the app to exit" }),
 			failedSwapJson: json({ ...base, phase: "failed", code: "swap_failed", error: "swap failed; previous version restored (see helper.log)" }),
-			relaunch: opts.relaunch ? relaunchArgv(loc, opts.relaunchArgs) : null,
+			relaunch: opts.relaunch ? relaunchArgv(loc, opts.relaunchArgs, how) : null,
+			inFront: inFront(loc, opts.relaunchArgs, how),
 			relaunchCwd: loc.dir,
+			claimPath,
 		};
 		const isWin = platform === "win32";
 		const scriptPath = helperPath(staged.info.version);
 		// A BOM: without one Windows PowerShell reads the script as ANSI, and a path like C:\Users\Éric breaks.
-		await Bun.write(scriptPath, isWin ? `\uFEFF${renderPs1Helper(plan)}` : renderShHelper(plan));
+		await Bun.write(scriptPath, isWin ? `\uFEFF${renderPs1Helper(helper)}` : renderShHelper(helper));
 		if (!isWin) await chmod(scriptPath, 0o700);
 		const command = helperCommand(platform, scriptPath);
 		if (opts.dryRun) return { scriptPath, command, moves };
 
 		await recordFailure(); // written over next
+		for (const path of [claimPath, pidPath, `${statePath}.next`]) await rm(path, { force: true }); // an earlier update's
 		// Must be written before spawning: the helper may finish before we get to run again.
 		await writeState(statePath, { ...base, phase: "applying" });
 		let started;
@@ -567,8 +667,47 @@ export function createUpdater(options: UpdaterOptions): Updater {
 		return true;
 	}
 
-	/** The helper gives up after a while, and doesn't outlive the machine. */
-	const helperMayRun = (startedAt: string) => !(Date.now() - Date.parse(startedAt) > (waitTimeoutSec + 60) * 1000) && !(Date.now() - os.uptime() * 1000 > Date.parse(startedAt));
+	/** Before the machine started: no process is from then. */
+	const beforeBoot = (at: string) => Date.now() - os.uptime() * 1000 > Date.parse(at);
+
+	/** The helper says which process it is. It gives up on an app that doesn't quit, but its own work can take long, on a
+	 *  slow disk or a machine that slept: past that time, that process has to be a helper still. */
+	async function helperMayRun({ updatedAt, to }: UpdateState): Promise<boolean> {
+		if (beforeBoot(updatedAt)) return false;
+		const pid = Number(await Bun.file(pidPath).text().catch(() => ""));
+		if (pid && !alive(pid)) return false;
+		return Date.now() - Date.parse(updatedAt) <= (waitTimeoutSec + 60) * 1000 || (!!pid && runs(pid, helperPath(to)));
+	}
+
+	/** state.json, and whether a helper is at it. */
+	async function current(): Promise<{ state: UpdateState | null; busy: boolean }> {
+		const state = await readState(statePath);
+		if (state?.phase !== "applying") return { state, busy: false };
+		const busy = await helperMayRun(state);
+		return { state: busy ? state : await readState(statePath), busy }; // gone: it can have finished meanwhile
+	}
+
+	function claim(): boolean {
+		let fd: number;
+		try {
+			fd = openSync(claimPath, "wx");
+		} catch {
+			return false;
+		}
+		try {
+			writeSync(fd, String(process.pid));
+		} catch {
+			// A full disk: claimed, without a name.
+		}
+		closeSync(fd);
+		return true;
+	}
+
+	/** Whoever has claimed it opens the app, or has: it didn't die in between. */
+	async function claimHolds(): Promise<boolean> {
+		const by = Number(await Bun.file(claimPath).text().catch(() => ""));
+		return !by || alive(by);
+	}
 
 	/** The renames a helper that stopped had left. False: it hadn't come to them, the new files may not be whole. */
 	async function finishSwap(moves: Move[], startedAt: string): Promise<boolean> {
@@ -586,8 +725,60 @@ export function createUpdater(options: UpdaterOptions): Updater {
 		return allInPlace(moves);
 	}
 
+	async function giveWay(launch: LaunchAsked = {}): Promise<boolean> {
+		let { state, busy } = await current();
+		if (!state || state.from === state.to || (state.from !== currentVersion && state.to !== currentVersion)) return false;
+		let mine = false;
+		const meanwhile = state.phase === "applying";
+		if (meanwhile) {
+			const until = Date.now() + (launch.atMostMs ?? 5000);
+			let stopped = 0;
+			for (let gone = 0; ; await Bun.sleep(50)) {
+				({ state, busy } = await current());
+				if (!state && gone++ < 20) continue; // on Windows, between two of its versions
+				if (state?.phase !== "applying") break;
+				mine ||= claim();
+				if (busy) {
+					// Until it comes to the renames. Its number can be another process's, once it has quit.
+					const open = !!state.waitsFor && alive(state.waitsFor) && !(await exists(`${statePath}.next`));
+					// Once the app has quit, its files are neither version's until the helper is done: however long, nothing opens.
+					if (!open || (!launch.single && Date.now() < until)) continue;
+					// The app is open, its files whole: this one opens too.
+					if (mine) await rm(claimPath, { force: true });
+					if ((await readState(statePath))?.phase === "applying") return false;
+					mine = claim(); // it finished right then, and left the app to this one
+				} else {
+					// The helper stopped. One launch puts that right, in rollbackIfNeeded(); the others wait for what comes of it.
+					if (mine || Date.now() > (stopped ||= Date.now() + 10_000)) return false;
+					if (!(await claimHolds())) await rm(claimPath, { force: true });
+				}
+			}
+			if (!state) return false;
+		} else if (state.phase === "applied" && state.to === currentVersion) {
+			// Right before the helper opened it: it doesn't any more.
+			if (state.relaunches && state.attempts === 0 && claim()) await rm(join(dataDir, SCENE_FILE), { force: true });
+			return false;
+		} else {
+			// Started from the old files, right before they were replaced. Later, it's that version put back by hand.
+			const written = statOf(statePath)?.mtimeMs ?? 0;
+			if (state.phase !== "applied" || Date.now() - written > JUST_REPLACED_MS) return false;
+			mine = claim();
+		}
+		await rm(join(dataDir, SCENE_FILE), { force: true }); // the user came for the app: it doesn't open behind
+		const there = !mine && !!state.relaunches && (await claimHolds()); // the helper is opening it, or has
+		const installed = state.phase === "applied" ? state.to : state.from;
+		if (installed === currentVersion && !there) return false;
+		const args = launch.args ?? [];
+		console.log(`[shell] opened while ${state.to} was being installed: ${installed} opens instead`);
+		// Already there, it comes forward and gets what this launch was for.
+		if (!there || launch.single || args.length || install().kind === "app-bundle") await reopen({ args, links: launch.links?.(), there, waitForPid: launch.waitForPid });
+		if (mine) await Bun.write(claimPath, OPENED).catch(() => {});
+		if (launch.waitForPid === undefined) await quitApp();
+		return true;
+	}
+
 	async function rollbackIfNeeded(): Promise<boolean> {
-		let state = await readState(statePath);
+		let { state, busy } = await current();
 		if (!state) return false;
 		if (state.phase === "applying") {
 			const { moves, from, to, updatedAt } = state;
@@ -595,7 +786,7 @@ export function createUpdater(options: UpdaterOptions): Updater {
 			// The machine stopped once this version was started on, before the helper could say so. With several
 			// files, some can still be the previous version's, or be missing: what the helper had left to do.
 			let done = isNew && (await allInPlace(moves));
-			if (!done && helperMayRun(updatedAt)) return false;
+			if (!done && busy) return false;
 			done ||= isNew && (await finishSwap(moves, updatedAt));
 			if (!done) {
 				// Then all of the previous version. The backups are this update's once a new file has moved.
@@ -614,9 +805,12 @@ export function createUpdater(options: UpdaterOptions): Updater {
 		}
 		// phase === "applied"
 		if (state.to !== currentVersion) return false;
+		// Opened twice: the start that was counted hasn't failed, it's still there.
+		const { launch } = state;
+		if (launch && launch !== process.pid && !beforeBoot(state.updatedAt) && alive(launch)) return false;
 		const attempts = state.attempts + 1;
 		if (attempts < maxAttempts) {
-			await writeState(statePath, { ...state, attempts, updatedAt: new Date().toISOString() });
+			await writeState(statePath, { ...state, attempts, launch: process.pid, updatedAt: new Date().toISOString() });
 			return false;
 		}
 		const restored = await restoreBackups(state.moves);
@@ -644,13 +838,14 @@ export function createUpdater(options: UpdaterOptions): Updater {
 		if (state?.phase === "applied" && state.to === currentVersion) {
 			await cleanupLeftovers(state.moves, true);
 			await rmQuiet(state.stagingDir);
-			await rmQuiet(helperPath(state.to));
+			for (const path of [helperPath(state.to), claimPath, pidPath]) await rmQuiet(path);
 			await clearOwn();
 		} else if (state?.phase === "rolled-back" || state?.phase === "failed") {
 			// Running the previous version healthily. Keep a rolled-back state so check() skips that version.
 			await cleanupLeftovers(state.moves, false);
-			if (state.stagingDir !== staging) await rmQuiet(state.stagingDir);
-			await rmQuiet(helperPath(state.to));
+			// The app didn't quit in time: nothing was touched, it's as ready as before.
+			if (state.stagingDir !== staging && state.code !== "quit_timeout") await rmQuiet(state.stagingDir);
+			for (const path of [helperPath(state.to), claimPath, pidPath]) await rmQuiet(path);
 			if (state.phase === "failed") {
 				await recordFailure();
 				await clearOwn();
@@ -692,9 +887,15 @@ export function createUpdater(options: UpdaterOptions): Updater {
 		await clearFailure(failurePath);
 	}
 
-	async function restart(opts: { quit?: boolean; args?: string[]; waitForPid?: number } = {}): Promise<void> {
+	async function restart(opts: { quit?: boolean; args?: string[]; waitForPid?: number; relaunch?: Relaunch } = {}): Promise<void> {
+		await reopen(opts);
+		if (opts.quit !== false) await quitApp();
+	}
+
+	/** Once this process is gone. */
+	async function reopen(opts: { args?: string[]; links?: string[]; there?: boolean; waitForPid?: number; relaunch?: Relaunch }): Promise<void> {
 		const loc = install();
-		const argv = relaunchArgv(loc, opts.args);
+		const argv = relaunchArgv(loc, opts.args, opts.relaunch, opts);
 		const pid = opts.waitForPid ?? process.pid;
 		const command =
 			platform === "win32"
@@ -707,9 +908,8 @@ export function createUpdater(options: UpdaterOptions): Updater {
 						"-Command",
 						`while (Get-Process -Id ${pid} -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 100 }; Start-Process -FilePath ${psQuote(argv[0]!)}${argv.length > 1 ? ` -ArgumentList @(${argv.slice(1).map(psQuote).join(", ")})` : ""}`,
 					]
-				: ["/bin/sh", "-c", `while kill -0 ${pid} 2>/dev/null; do sleep 0.1; done; ${argv.map(shQuote).join(" ")} >/dev/null 2>&1 &`];
+				: ["/bin/sh", "-c", `while kill -0 ${pid} 2>/dev/null; do sleep 0.1; done; ${shLaunch(argv, inFront(loc, opts.args, opts.relaunch))}`];
 		await startHelper(command, loc.dir);
-		if (opts.quit !== false) await quitApp();
 	}
 
 	return {
@@ -717,8 +917,11 @@ export function createUpdater(options: UpdaterOptions): Updater {
 		channel,
 		check,
 		download,
+		recall,
+		assertReady: async (staged) => void (await plan(staged)),
 		apply,
 		confirm,
+		giveWay,
 		rollbackIfNeeded,
 		status: () => readState(statePath),
 		failure,

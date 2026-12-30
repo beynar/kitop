@@ -13,11 +13,13 @@ import { redirectConsole } from "./logging.ts";
 import type { McpEndpoint, McpIdentity } from "./mcp/files.ts";
 import { mainStartPath } from "./start-path.ts";
 import "./platform/protocol.ts";
-import { callPlatform, initPlatform, deliverPlatformEvent } from "./platform/bus.ts";
+import { callPlatform, initPlatform, deliverPlatformEvent, onPlatform } from "./platform/bus.ts";
 import { appLifecycle } from "./platform/app-lifecycle.ts";
 import { UPDATE_CHANNEL } from "./updater/events.ts";
 import { HELPER_WAIT_SEC } from "./updater/helper.ts";
 import { createInstaller } from "./updater/install.ts";
+import { interrupts } from "./updater/interrupts.ts";
+import { leaveScene } from "./updater/scene.ts";
 import { isCompiledBinary } from "./updater/platform.ts";
 import { updateRoutes } from "./updater/routes.ts";
 import { confirmWhenHealthy, shellUpdater } from "./updater/startup.ts";
@@ -61,6 +63,7 @@ export function startWorker({ handler, routes = {}, websocket, mcp, testChannel 
 
 let native: Native;
 let server: Server<any>;
+let origin: string; // its address, as the pages have it
 let sink: JSCallback;
 let runtime: DesktopRuntime;
 
@@ -134,7 +137,7 @@ async function init(msg: InitMessage, handler: KitHandler, routes: Record<string
     extra: updates,
   }));
   server = gate.server;
-  const origin = gate.origin;
+  origin = gate.origin;
   native.shell_set_app_origin(cstr(origin));
 
   runtime = createDesktopRuntime({ appName: msg.appName, identifier: msg.identifier, origin, quit: () => void native.shell_quit(), trackCrashes: true });
@@ -150,7 +153,7 @@ async function init(msg: InitMessage, handler: KitHandler, routes: Record<string
   }
 
   if (debug) console.log(`[shell] serving ${origin}`);
-  native.shell_window_navigate(msg.windowId, cstr(gate.authUrl(await mainStartPath(msg.identifier))));
+  native.shell_window_navigate(msg.windowId, cstr(gate.authUrl(await mainStartPath(msg.identifier, msg.path))));
 }
 
 // ---------------------------------------------------------------------------
@@ -166,9 +169,15 @@ function setupUpdater(msg: InitMessage) {
   const installer = createInstaller({
     updater,
     publish: (event) => void callPlatform("events", "emit", { channel: UPDATE_CHANNEL, data: event }).catch(() => {}),
-    quit: () => native.shell_quit(),
+    // Refused while the app shows a dialog.
+    quit: (reason) => (reason === "update" ? callPlatform("app", "quit", { reason }) : native.shell_quit()),
+    interrupts,
+    leave: () => leaveScene(updater.dataDir, origin),
+    installOnQuit: cfg.installOnQuit,
     helperGoneMs: (HELPER_WAIT_SEC + 5) * 1000,
   });
+  appLifecycle.onBeforeQuit(({ reason }) => installer.quitting(reason));
+  onPlatform("quitCancelled", () => installer.stays());
   // Server code calls it here (platform/index.ts); pages go through updater/routes.ts.
   (globalThis as any)[Symbol.for("kitop.updater")] = installer;
   // Bundled builds only: a bare binary under `bun` has nothing to roll back/confirm.

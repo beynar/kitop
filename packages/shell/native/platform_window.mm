@@ -35,6 +35,7 @@ static BOOL creation_wants_focus() {
 #define SD_WINDOW_POLICY \
 - (BOOL)canBecomeKeyWindow { return self.sdFocusable; } \
 - (void)makeKeyAndOrderFront:(id)sender { \
+  if (platform_scene_order(self)) return; \
   if (!self.sdFocusable || !creation_wants_focus()) [self orderFront:sender]; \
   else [super makeKeyAndOrderFront:sender]; \
 } \
@@ -151,6 +152,7 @@ void platform_window_present(NSWindow *w) {
       for (dispatch_block_t done in waiters) done();
     }];
   }
+  else if (platform_scene_present(w)) {}
   else if ([objc_getAssociatedObject(w, &kShowFocus) boolValue]) [w makeKeyAndOrderFront:nil];
   else [w orderFront:nil];
   platform_window_visibility_changed(w);
@@ -247,6 +249,7 @@ void platform_window_observe(int nativeId, NSWindow *w) {
   w.collectionBehavior = (w.collectionBehavior & ~(NSWindowCollectionBehaviorFullScreenPrimary | NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorFullScreenNone)) | full;
   objc_setAssociatedObject(w, &kWindowId, @(nativeId), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   objc_setAssociatedObject(w, &kWindowVisible, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  platform_scene_observe(w);
   NSMutableArray *tokens = [NSMutableArray array];
   objc_setAssociatedObject(w, &kWindowObservers, tokens, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
@@ -716,7 +719,7 @@ static void set_mask(NSWindow *w, NSWindowStyleMask bit, BOOL on) {
 }
 
 static NSString *state_name(NSWindow *w) {
-  if (w.styleMask & NSWindowStyleMaskFullScreen) return @"fullscreen";
+  if ((w.styleMask & NSWindowStyleMaskFullScreen) || platform_scene_full_soon(w)) return @"fullscreen";
   if (w.isZoomed) return @"maximized";
   return @"normal";
 }
@@ -818,7 +821,7 @@ void platform_register_window(void) {
     if (id == -4) return [c fail:@"invalid_args" message:[NSString stringWithFormat:@"window.create: label `%@` is already used", [c string:@"label"]]];
     if (id <= 0) return [c fail:@"internal" message:@"window.create failed"];
     if ([c has:@"opacity"]) platform_window(id).alphaValue = [c number:@"opacity" or:1];
-    if ([c boolean:@"focus" or:YES] && [c boolean:@"focusable" or:YES] && [c boolean:@"visible" or:YES]) [NSApp activateIgnoringOtherApps:YES];
+    if ([c boolean:@"focus" or:YES] && [c boolean:@"focusable" or:YES] && [c boolean:@"visible" or:YES]) platform_activate();
     [c ok:@{@"windowId" : @(platform_public_window_id(id)), @"label" : platform_window_label(id) ?: @""}];
   });
   platform_register(@"window", @"list", ^(PlatformCall *c) {
@@ -1025,20 +1028,20 @@ void platform_register_window(void) {
     [c ok:@{@"maximized" : @(w.isZoomed)}];
   });
   reg(@"isMaximized", ^(PlatformCall *c, NSWindow *w, int) { [c ok:@(w.isZoomed)]; });
-  reg(@"isFullscreen", ^(PlatformCall *c, NSWindow *w, int) { [c ok:@((w.styleMask & NSWindowStyleMaskFullScreen) != 0)]; });
+  reg(@"isFullscreen", ^(PlatformCall *c, NSWindow *w, int) { [c ok:@((w.styleMask & NSWindowStyleMaskFullScreen) != 0 || platform_scene_full_soon(w))]; });
   reg(@"setFullscreen", ^(PlatformCall *c, NSWindow *w, int) {
     BOOL want = [c boolean:@"fullscreen" or:YES];
     BOOL is = (w.styleMask & NSWindowStyleMaskFullScreen) != 0;
     if (want != is && !(w.collectionBehavior & NSWindowCollectionBehaviorFullScreenPrimary))
       return [c fail:@"unsupported" message:@"panels and modal children do not own native fullscreen Spaces"];
-    if (want != is) [w toggleFullScreen:nil];
+    if (!platform_scene_full(w, want) && want != is) [w toggleFullScreen:nil];
     [c ok:@{@"fullscreen" : @(want)}]; // the transition animates; the state lands ~0.5–1 s later
   });
   reg(@"toggleFullscreen", ^(PlatformCall *c, NSWindow *w, int) {
     if (!(w.collectionBehavior & NSWindowCollectionBehaviorFullScreenPrimary))
       return [c fail:@"unsupported" message:@"panels and modal children do not own native fullscreen Spaces"];
-    BOOL is = (w.styleMask & NSWindowStyleMaskFullScreen) != 0;
-    [w toggleFullScreen:nil];
+    BOOL is = (w.styleMask & NSWindowStyleMaskFullScreen) != 0 || platform_scene_full_soon(w);
+    if (!platform_scene_full(w, !is)) [w toggleFullScreen:nil];
     [c ok:@{@"fullscreen" : @(!is)}];
   });
   reg(@"restore", ^(PlatformCall *c, NSWindow *w, int) {
@@ -1070,14 +1073,12 @@ void platform_register_window(void) {
   reg(@"isActive", ^(PlatformCall *c, NSWindow *w, int) { [c ok:@(w.isKeyWindow && NSApp.isActive)]; });
   reg(@"focus", ^(PlatformCall *c, NSWindow *w, int) {
     if (!w.canBecomeKeyWindow) return [c fail:@"unavailable" message:@"window.focus: this window is not focusable"];
+    if (platform_scene_quiet()) return [c ok:@{@"activated" : @NO}]; // it's where it was, hidden if it was
     [NSApp unhide:nil];
     [w makeKeyAndOrderFront:nil];
     // Best effort, like a browser's window.focus(): macOS may keep another app in front (it decides);
     // the answer says whether the app is active now, it doesn't fail.
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-    [NSApp activateIgnoringOtherApps:YES];
-#pragma clang diagnostic pop
+    platform_activate();
     [c ok:@{@"activated" : @(NSApp.isActive)}];
   });
   reg(@"blur", ^(PlatformCall *c, NSWindow *w, int) {

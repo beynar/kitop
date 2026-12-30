@@ -144,7 +144,7 @@ static void reveal(Window *w) {
   platform_window_anchor_will_show(w->id); // where it comes in
   NSDictionary *a = w->animation;
   double duration = a[@"duration"] ? [a[@"duration"] doubleValue] / 1000.0 : 0.18;
-  if (!a || duration <= 0) {
+  if (!a || duration <= 0 || platform_scene_quiet()) {
     [win setAlphaValue:1.0];
     platform_window_present(win);
     return;
@@ -440,6 +440,7 @@ static int create_window(NSDictionary *o) {
   // while hidden (Electrobun #566).
   bool hidden = o[@"hiddenUntilReady"] ? [o[@"hiddenUntilReady"] boolValue] : true;
   bool visible = o[@"visible"] ? [o[@"visible"] boolValue] : (o[@"show"] ? [o[@"show"] boolValue] : true);
+  if (visible && platform_scene_hides(w->label, g_order.size() == 1)) visible = false;
   if (hidden || !visible) [win setAlphaValue:0.0];
   else w->shown = true;
   if (!visible) {
@@ -522,11 +523,12 @@ static int create_window(NSDictionary *o) {
     }
   platform_window_observe(w->id, win);
   observe_window(w);
+  platform_scene_place(w->id);
 
   int wid = w->id;
   if (hidden && visible) {
     double timeout = o[@"readyTimeoutMs"] ? [o[@"readyTimeoutMs"] doubleValue] / 1000.0 : 3.0;
-    NSDictionary *splash = wid == 1 && [o[@"splash"] isKindOfClass:NSDictionary.class] ? o[@"splash"] : nil;
+    NSDictionary *splash = wid == 1 && !o[@"scene"] && [o[@"splash"] isKindOfClass:NSDictionary.class] ? o[@"splash"] : nil;
     double delay = [splash[@"delay"] doubleValue] / 1000.0;
     if (splash && delay < timeout) {
       w->launching = true;
@@ -576,6 +578,7 @@ int shell_window_create(const char *opts_json) {
   if (!g_app_name) g_app_name = o[@"appName"];
   if ([o[@"usageDescriptions"] isKindOfClass:NSDictionary.class]) platform_set_usage_descriptions(o[@"usageDescriptions"]);
   if (!g_app_identifier) g_app_identifier = o[@"identifier"];
+  platform_scene_begin(o[@"scene"]);
   int id = create_window(o);
   if (id > 0) {
     install_title_bar_scroll_monitor();
@@ -629,6 +632,7 @@ BOOL platform_windowless(void) {
   return [[NSBundle.mainBundle objectForInfoDictionaryKey:@"LSUIElement"] boolValue] && g_main_opts[@"visible"] && ![g_main_opts[@"visible"] boolValue];
 }
 int platform_show_main_window(void) {
+  platform_scene_over(); // the user asks for it
   // Hidden (the usual case): show it again, page and state intact.
   for (int id : g_order) {
     Window *w = find(id);
@@ -642,7 +646,7 @@ int platform_show_main_window(void) {
   // Closed by other means: a new main window.
   if (!g_main_opts) return 0;
   NSMutableDictionary *o = [g_main_opts mutableCopy];
-  for (NSString *k in @[ @"args", @"cwd", @"singleInstance", @"url" ]) [o removeObjectForKey:k];
+  for (NSString *k in @[ @"args", @"cwd", @"singleInstance", @"url", @"scene" ]) [o removeObjectForKey:k];
   o[@"label"] = @"main";
   return platform_create_window(o);
 }
@@ -757,7 +761,8 @@ int shell_window_show(int id) { WITH_WINDOW(id, { w->shown = false; reveal(w); }
 int shell_window_hide(int id) { WITH_WINDOW(id, { NSWindow *win = w->window; platform_window_leave_fullscreen(id, ^{ [win orderOut:nil]; }); }); }
 int shell_window_focus(int id) {
   WITH_WINDOW(id, {
-    [NSApp activateIgnoringOtherApps:YES];
+    if (platform_scene_quiet()) return;
+    platform_activate();
     [w->window makeKeyAndOrderFront:nil];
   });
 }

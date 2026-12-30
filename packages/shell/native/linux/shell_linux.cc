@@ -224,6 +224,7 @@ void pointer_position(int *x, int *y) {
 void reveal(Window *w) {
   if (w->shown) return;
   w->shown = true;
+  if (scene_present(w)) return;
   gtk_widget_show(w->window);
   if (w->focusOnShow) gtk_window_present(GTK_WINDOW(w->window));
 }
@@ -366,6 +367,7 @@ static gboolean on_focus(GtkWidget *, GdkEventFocus *ev, gpointer data) {
   bool in = ev->in != 0;
   if (w->focused == in) return FALSE;
   w->focused = in;
+  if (in) scene_came();
   emit_raw(json{{"type", in ? "focus" : "blur"}, {"window", w->id}});
   emit("focusChanged", json{{"focused", in}, {"windowId", public_id(w->id)}});
   return FALSE;
@@ -546,6 +548,7 @@ static int create_window(const json &o) {
     if (saved.value("maximized", false)) gtk_window_maximize(win);
   } else if (o.contains("x") && o.contains("y")) gtk_window_move(win, (int)num("x", 0), (int)num("y", 0));
   else gtk_window_set_position(win, GTK_WIN_POS_CENTER);
+  scene_place(w);
 
   w->webview = make_webview(w->id, flag("debug", false), "", context);
   if (!str("titleBarStyle").empty()) set_title_bar_style(w->id, str("titleBarStyle"));
@@ -560,7 +563,7 @@ static int create_window(const json &o) {
   }
   // Keep the entire box under the launch layer. Adding the menu or a pane during
   // startup must neither displace the logo nor draw a child above it.
-  bool splash = w->id == 1 && o.contains("splash") && o["splash"].is_object();
+  bool splash = w->id == 1 && !o.contains("scene") && o.contains("splash") && o["splash"].is_object();
   w->accel = gtk_accel_group_new();
   gtk_window_add_accel_group(win, w->accel);
   w->box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -593,6 +596,7 @@ static int create_window(const json &o) {
   // window is simply not mapped yet: WebKitGTK loads and runs the page anyway.
   bool hidden = flag("hiddenUntilReady", true);
   bool visible = o.contains("visible") ? flag("visible", true) : flag("show", true);
+  visible = visible && !scene_hides(w->label, g_order.size() == 1);
   w->visible = visible;
   if (!visible) w->shown = true; // never auto-reveal; window.show() does
   else if (!hidden) reveal(w);
@@ -918,6 +922,7 @@ void backend_window_drag(int native_id, bool double_click) {
 void backend_init_services() {
   lx::register_app();
   lx::register_window();
+  lx::register_scene();
   lx::register_extra();
   lx::register_view();
   lx::register_misc();
@@ -973,6 +978,7 @@ SHELL_API int shell_window_create(const char *opts_json) {
   take("version", lx::g_app_version);
   if (lx::g_app_version.empty())
     if (const char *v = getenv("KITOP_APP_VERSION")) lx::g_app_version = v;
+  if (lx::g_order.empty() && o.contains("scene")) lx::scene_begin(o["scene"]);
   return lx::create_window(o);
 }
 
@@ -1022,6 +1028,7 @@ SHELL_API int shell_window_show(int id) {
 SHELL_API int shell_window_hide(int id) { ON_WINDOW(id, hide_window(w)); }
 SHELL_API int shell_window_focus(int id) {
   ON_WINDOW(id, {
+    if (lx::scene_quiet()) return;
     lx::reveal(w);
     gtk_window_present(GTK_WINDOW(w->window));
   });

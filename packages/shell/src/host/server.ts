@@ -49,6 +49,7 @@ onDesktopReady(() => {
   if ((globalThis as Globals).__kitopRestoresWindows) return;
   (globalThis as Globals).__kitopRestoresWindows = true;
   const mainReady = Promise.race([new Promise<unknown>((resolve) => desktop.on("ready", resolve)), Bun.sleep(5000)]);
+  void import("../platform/unsaved.ts").then(({ askBeforeQuit }) => askBeforeQuit(desktop.appName));
   void import("./restore-windows.ts").then(({ restoreWindows }) => restoreWindows({ origin: desktop.origin, dir: desktop.paths.data, mainReady })).catch((err) => console.error("[shell] the windows of the last launch could not be opened again:", err));
 });
 

@@ -16,6 +16,7 @@
 // replies. Snapshot participants per phase so late registrations cannot hang it.
 static NSMutableDictionary<NSString *, NSDictionary *> *g_quit_handlers;
 static NSMutableDictionary<NSString *, NSNumber *> *g_quit_pending;
+static NSMutableSet<NSString *> *g_quit_held; // asking the user in a page: no deadline
 static NSUInteger g_quit_id = 0, g_quit_stage = 0;
 static BOOL g_quit_active = NO, g_quit_scheduled = NO, g_quit_cancelled = NO, g_quit_in_native_call = NO;
 static NSString *g_quit_reason, *g_next_quit_reason;
@@ -53,9 +54,34 @@ static void quit_advance() {
   else quit_phase();
 }
 
+/// A question of the app's is on screen: an alert, a file panel, a page's confirm().
+static BOOL asking(void) {
+  if (NSApp.modalWindow) return YES;
+  for (NSWindow *w in NSApp.windows)
+    if (w.visible && (w.attachedSheet || [w isKindOfClass:NSSavePanel.class])) return YES;
+  return NO;
+}
+
+static void quit_deadline(NSUInteger request, NSUInteger stage) {
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    if (!g_quit_active || g_quit_id != request || g_quit_stage != stage) return;
+    BOOL update = [g_quit_reason isEqual:@"update"];
+    if (stage == 0 && !update) {
+      BOOL held = asking();
+      for (NSString *token in g_quit_pending) held |= [g_quit_held containsObject:token];
+      if (held) return quit_deadline(request, stage); // the user is thinking
+    }
+    platform_emit(@"quitTimedOut", @{@"requestId":@(request), @"phase":quit_phases()[stage], @"reason":g_quit_reason});
+    if (stage == 0 && update) return quit_finish(NO); // nobody was there to answer
+    [g_quit_pending removeAllObjects];
+    quit_advance();
+  });
+}
+
 static void quit_phase() {
   NSString *phase = quit_phases()[g_quit_stage];
   g_quit_pending = [NSMutableDictionary dictionary];
+  g_quit_held = [NSMutableSet set];
   for (NSString *token in g_quit_handlers) {
     NSDictionary *h = g_quit_handlers[token];
     if ([h[@"phase"] isEqual:phase]) g_quit_pending[token] = h[@"owner"];
@@ -64,12 +90,7 @@ static void quit_phase() {
                          @"deadline":@((NSDate.date.timeIntervalSince1970 + 10) * 1000),
                          @"tokens":g_quit_pending.allKeys});
   NSUInteger request = g_quit_id, stage = g_quit_stage;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-    if (!g_quit_active || g_quit_id != request || g_quit_stage != stage) return;
-    platform_emit(@"quitTimedOut", @{@"requestId":@(request), @"phase":phase, @"reason":g_quit_reason});
-    [g_quit_pending removeAllObjects];
-    quit_advance();
-  });
+  quit_deadline(request, stage);
   // Let the initiating platform call's result and AppKit's NSTerminateLater land first.
   dispatch_async(dispatch_get_main_queue(), ^{
     if (g_quit_active && g_quit_id == request && g_quit_stage == stage) quit_advance();
@@ -163,12 +184,16 @@ static void register_quit_handlers() {
   });
   platform_register(@"app", @"replyQuit", ^(PlatformCall *c) {
     NSString *token = [c string:@"token"], *decision = [c string:@"decision"];
-    if (!token.length || ![@[ @"quit", @"cancel" ] containsObject:decision])
-      return [c fail:@"invalid_args" message:@"app.replyQuit: token and quit|cancel decision required"];
+    if (!token.length || ![@[ @"quit", @"cancel", @"hold" ] containsObject:decision])
+      return [c fail:@"invalid_args" message:@"app.replyQuit: token and quit|cancel|hold decision required"];
     if (!g_quit_active || [c number:@"requestId" or:-1] != g_quit_id || ![[c string:@"phase"] isEqual:quit_phases()[g_quit_stage]] || !g_quit_pending[token])
       return [c ok:nil]; // late/duplicate reply, including a completed timeout
     if ([g_quit_pending[token] intValue] != c.callerWindow)
       return [c fail:@"denied" message:@"quit reply belongs to another context"];
+    if ([decision isEqual:@"hold"]) {
+      [g_quit_held addObject:token];
+      return [c ok:nil];
+    }
     [g_quit_pending removeObjectForKey:token];
     [c ok:nil];
     if (g_quit_stage == 0 && [decision isEqual:@"cancel"]) quit_finish(NO);
@@ -343,8 +368,11 @@ void platform_register_app(void) {
     [c ok:nil];
   });
   platform_register(@"app", @"quit", ^(PlatformCall *c) {
+    // An update nobody is watching: not over a question the user hasn't answered.
+    BOOL update = [[c string:@"reason"] isEqual:@"update"];
+    if (update && asking()) return [c fail:@"busy" message:@"app.quit: a dialog is open"];
     [c ok:nil];
-    platform_app_request_quit(@"api");
+    platform_app_request_quit(update ? @"update" : @"api");
   });
   platform_register(@"app", @"relaunch", ^(PlatformCall *c) {
     platform_emit(@"willRestart", @{});
@@ -368,8 +396,8 @@ void platform_register_app(void) {
     [c ok:nil];
   });
   platform_register_many(@"app", @[ @"show", @"activate" ], ^(PlatformCall *c) {
-    [NSApp unhide:nil];
-    [NSApp activateIgnoringOtherApps:YES];
+    if (!platform_scene_quiet()) [NSApp unhide:nil];
+    platform_activate();
     [c ok:nil];
   });
   platform_register(@"app", @"hideOthers", ^(PlatformCall *c) {

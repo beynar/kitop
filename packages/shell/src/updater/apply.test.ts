@@ -5,11 +5,12 @@
  * short-lived `sleep`.
  */
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { chmod, cp, mkdir, readdir, rename, rm, symlink } from "node:fs/promises";
+import { chmod, cp, mkdir, readdir, rename, rm, symlink, utimes } from "node:fs/promises";
 import os from "node:os";
 import { join } from "node:path";
 import { createUpdater, type Staged, type UpdaterOptions } from "./index.ts";
-import { renderPs1Helper, renderShHelper, windowsLauncher, type HelperPlan } from "./helper.ts";
+import { renderPs1Helper, renderShHelper, shLaunch, windowsLauncher, type HelperPlan } from "./helper.ts";
+import { writeState } from "./state.ts";
 import { buildArtifact, makeKeys, serveStatic, signedManifest, tempDir, waitFor, writeFakeApp, writeFakeExe } from "./test-utils.ts";
 
 setDefaultTimeout(30_000); // several real helpers in a row, on a slow machine
@@ -428,6 +429,254 @@ describe.if(sh)("confirm() while the next update is applied", () => {
 });
 
 // The machine can stop at any point. A fake `mv` ends the helper right after one of its calls.
+describe.if(sh)("opened while the helper is at its files", () => {
+	/** The app quits after `ms`; meanwhile the user opens it again, which is its previous version. */
+	async function reopened(relaunch: boolean, { ms = 300, layout = "exe" as Layout, beforeExit = async (_: Staged) => {}, mv = "" } = {}) {
+		const s = await scenario(layout);
+		const staged = await s.v1.download((await s.v1.check())!);
+		const quits = Bun.spawn(["sleep", String(ms / 1000)]);
+		const handle = await s.v1.apply(staged, { relaunch, quit: false, waitForPid: quits.pid, dryRun: !!mv });
+		if (mv) {
+			// The same helper, with this in front of each `mv`.
+			await Bun.write(join(s.dir, "bin/mv"), `#!/bin/sh\n${mv}\nexec /bin/mv "$@"\n`);
+			await chmod(join(s.dir, "bin/mv"), 0o755);
+			const state = JSON.parse(/^printf '%s\\n' '(.*)' > "\$STATE\.next"/m.exec(await read(handle.scriptPath))![1]!);
+			await writeState(join(s.dir, "data/state.json"), { ...state, phase: "applying" });
+			handle.exited = Bun.spawn(handle.command, { env: { ...process.env, PATH: `${join(s.dir, "bin")}:${process.env.PATH}` } }).exited;
+		}
+		await beforeExit(staged);
+		const second = Bun.spawn(["sleep", "30"]); // the process that gives way
+		cleanups.push(() => second.kill());
+		const log = spyOn(console, "log").mockImplementation(() => {});
+		cleanups.push(() => log.mockRestore());
+		const giveWay = (more = {}, version: "v1" | "v2" = "v1") => s[version].giveWay({ args: ["--from", "the user's"], waitForPid: second.pid, ...more });
+		const launches = async () => ((await exists(`${s.marker}.all`)) ? (await read(`${s.marker}.all`)).trim().split("\n") : []);
+		return { ...s, handle, second, giveWay, launches };
+	}
+
+	for (const layout of ["exe", "app"] as const)
+		for (const relaunch of [false, true])
+			test(`${layout}: it waits, then the new version opens in its place, once, with its arguments${relaunch ? ", though the helper was to open it" : ""}`, async () => {
+				const s = await reopened(relaunch, { layout });
+				await Bun.write(join(s.dir, "data", "relaunch.json"), "{}");
+				expect(await s.giveWay()).toBe(true);
+				expect(await read(s.installPath)).toContain("2.0.0");
+				expect(await exists(join(s.dir, "data", "relaunch.json"))).toBe(false); // not where it was, behind the others: the user came for it
+				await s.handle.exited;
+				await Bun.sleep(300);
+				expect(await s.launches()).toEqual([]); // not before the process it replaces is gone
+				s.second.kill();
+				await waitFor(async () => (await s.launches()).length);
+				await Bun.sleep(300);
+				expect(await s.launches()).toEqual(["2.0.0 --from the user's"]);
+				// Its launch is an ordinary one.
+				expect(await s.v2.giveWay()).toBe(false);
+				expect(await s.v2.rollbackIfNeeded()).toBe(false);
+				await s.v2.confirm();
+				expect((await readdir(join(s.dir, "data"))).filter((name) => name.startsWith("state"))).toEqual([]);
+			});
+
+	test("the swap fails: it goes on, as the previous version, and the helper doesn't open another", async () => {
+		const s = await reopened(true, { beforeExit: (staged) => rm(join(staged.payloadDir, "resources.dat")) });
+		expect(await s.giveWay()).toBe(false);
+		expect(await s.handle.exited).toBe(1);
+		expect(await read(s.installPath)).toContain("1.0.0");
+		await Bun.sleep(300);
+		expect(await s.launches()).toEqual([]);
+	});
+
+	test("started from the old files right before they're replaced: the new version opens too. Later, it's a version put back by hand", async () => {
+		const s = await reopened(false, { ms: 50 });
+		await s.handle.exited;
+		expect(await s.giveWay()).toBe(true);
+		s.second.kill();
+		await waitFor(async () => (await s.launches()).length);
+		const before = new Date(Date.now() - 60_000);
+		await utimes(join(s.dir, "data", "state.json"), before, before);
+		expect(await s.giveWay()).toBe(false);
+	});
+
+	test("… and leaves it to the helper that has just opened it, unless it has something to say to it", async () => {
+		const s = await reopened(true, { ms: 50 });
+		await s.handle.exited;
+		expect(await launchedVersion(s.marker)).toBe("2.0.0");
+		expect(await s.giveWay({ args: [] })).toBe(true);
+		expect(await s.giveWay()).toBe(true);
+		expect(await s.giveWay({ args: [], single: true })).toBe(true); // it brings forward the one that's open
+		s.second.kill();
+		await waitFor(async () => (await s.launches()).length === 3);
+		await Bun.sleep(300);
+		expect((await s.launches()).sort()).toEqual(["2.0.0", "2.0.0", "2.0.0 --from the user's"]);
+	});
+
+	test("whichever comes first, the helper or that launch, one of them opens the app, and only one", async () => {
+		const opened = await Promise.all(
+			Array.from({ length: 24 }, async (_, i) => {
+				const s = await reopened(true, { ms: 200 });
+				s.second.kill();
+				await Bun.sleep(150 + i * 12);
+				const left = await s.giveWay({ args: [] });
+				await s.handle.exited;
+				await waitFor(async () => (await s.launches()).length);
+				await Bun.sleep(200);
+				return [left, await s.launches()];
+			}),
+		);
+		expect(opened).toEqual(opened.map(() => [true, ["2.0.0"]]));
+	}, 20_000);
+
+	/** The helper takes its time before the last file, once the new executable is in place. */
+	const slow = `case "$2" in *resources.dat.kitop-new) sleep 0.8;; esac`;
+	const executableIn = (s: { installPath: string; installDir: string }) => waitFor(async () => (await read(s.installPath)).includes("2.0.0") && (await exists(join(s.installDir, "resources.dat.kitop-new"))));
+
+	test("the new version, started before all of its files are there: it waits for them, and it's the one that stays", async () => {
+		const s = await reopened(true, { ms: 50, mv: slow });
+		await executableIn(s);
+		expect(await s.giveWay({ atMostMs: 100 }, "v2")).toBe(false);
+		expect(await exists(join(s.installDir, "resources.dat"))).toBe(true);
+		await s.handle.exited;
+		await Bun.sleep(300);
+		expect(await s.launches()).toEqual([]);
+		expect(await s.v2.rollbackIfNeeded()).toBe(false);
+		expect(await s.v2.status()).toMatchObject({ phase: "applied", attempts: 1 });
+	});
+
+	test("… and gives way to the previous one when they can't all be", async () => {
+		const s = await reopened(true, { ms: 50, mv: `${slow}\ncase "$2" in *resources.dat.kitop-new) exit 1;; esac` });
+		await executableIn(s);
+		expect(await s.giveWay({}, "v2")).toBe(true);
+		s.second.kill();
+		await waitFor(async () => (await s.launches()).length);
+		await Bun.sleep(300);
+		expect(await s.launches()).toEqual(["1.0.0 --from the user's"]);
+		expect(await read(join(s.installDir, "libnative.so"))).toBe("native-1");
+	});
+
+	test("the previous version waits as long as its files are being replaced", async () => {
+		const s = await reopened(false, { ms: 50, mv: `case "$2" in *myapp.kitop-new) sleep 0.8;; esac` });
+		await Bun.sleep(300);
+		expect(await s.giveWay({ atMostMs: 100 })).toBe(true);
+		expect(await read(s.installPath)).toContain("2.0.0");
+	});
+
+	test("the helper is gone: nothing to wait for, and the version that opens does the rest", async () => {
+		const s = await reopened(true, { ms: 50, mv: `case "$2" in *resources.dat.kitop-new) kill -9 $PPID; exit 1;; esac` });
+		await s.handle.exited;
+		const at = Date.now();
+		expect(await s.giveWay({}, "v2")).toBe(false);
+		expect(Date.now() - at).toBeLessThan(1000);
+		expect(await s.v2.rollbackIfNeeded()).toBe(false);
+		expect(await exists(join(s.installDir, "resources.dat"))).toBe(true);
+	});
+
+	test("the one that quits is still there: it opens all the same, and the helper opens the new version as it was asked to", async () => {
+		const s = await reopened(true, { ms: 1500 });
+		expect(await s.giveWay({ atMostMs: 300 })).toBe(false);
+		await s.handle.exited;
+		expect(await launchedVersion(s.marker)).toBe("2.0.0");
+	});
+
+	test("one app at a time: it's the system that waits for the one that's still there, then it looks again", async () => {
+		const s = await reopened(false, { ms: 600 });
+		const at = Date.now();
+		expect(await s.giveWay({ single: true })).toBe(false);
+		expect(Date.now() - at).toBeLessThan(200);
+		await Bun.sleep(700);
+		expect(await s.giveWay({ single: true })).toBe(true);
+		s.second.kill();
+		await waitFor(async () => (await s.launches()).length);
+		expect(await s.launches()).toEqual(["2.0.0 --from the user's"]);
+	});
+
+	test("the new version, opened by the user right before the helper opens it: the helper doesn't, and it isn't taken for a start that failed", async () => {
+		const s = await scenario("exe");
+		await runUpdate(s, { relaunch: false });
+		const path = join(s.dir, "data/state.json");
+		await writeState(path, { ...(await s.v2.status())!, relaunches: true }); // as if the helper were at that point
+		await Bun.write(join(s.dir, "data", "relaunch.json"), "{}");
+		expect(await s.v2.giveWay()).toBe(false);
+		expect(await read(`${path}.open`)).toBe(String(process.pid));
+		expect(await exists(join(s.dir, "data", "relaunch.json"))).toBe(false);
+		expect(await s.v2.rollbackIfNeeded()).toBe(false);
+		// Another copy, with the first still there: a running process that isn't this one.
+		const first = Bun.spawn(["sleep", "30"]);
+		cleanups.push(() => first.kill());
+		await writeState(path, { ...(await s.v2.status())!, launch: first.pid });
+		for (let i = 0; i < 3; i++) expect(await s.v2.rollbackIfNeeded()).toBe(false);
+		expect(await s.v2.status()).toMatchObject({ phase: "applied", attempts: 1 });
+		first.kill();
+		await first.exited;
+		expect(await s.v2.rollbackIfNeeded()).toBe(true);
+		expect(await read(s.installPath)).toContain("1.0.0");
+	});
+
+	test("whoever had claimed it is gone without opening anything: the other one does, the helper or a launch", async () => {
+		const gone = Bun.spawn(["true"]);
+		await gone.exited;
+		// The helper, after a launch that was killed.
+		const s = await reopened(true, { ms: 300 });
+		await Bun.write(join(s.dir, "data/state.json.open"), String(gone.pid));
+		await s.handle.exited;
+		expect(await launchedVersion(s.marker)).toBe("2.0.0");
+		expect((await read(join(s.dir, "data/state.json.open"))).trim()).toBe("opened");
+		// A launch, after a helper that was killed.
+		await Bun.write(join(s.dir, "data/state.json.open"), String(gone.pid));
+		expect(await s.giveWay({ args: [] })).toBe(true);
+		s.second.kill();
+		await waitFor(async () => (await s.launches()).length === 2);
+	});
+
+	test("a helper that takes longer than it waits for the app: it's still waited for. Its number, taken by another process, isn't", async () => {
+		const s = await reopened(false, { ms: 50, mv: `case "$2" in *myapp.kitop-new) sleep 0.8;; esac` });
+		await Bun.sleep(300);
+		const path = join(s.dir, "data/state.json");
+		const late = s.make("1.0.0", { waitTimeoutSec: -60 }); // its time is already over
+		const other = Bun.spawn(["sleep", "30"]);
+		cleanups.push(() => other.kill());
+		const pid = await read(`${path}.pid`);
+		await Bun.write(`${path}.pid`, String(other.pid));
+		expect(await late.giveWay({ args: [], waitForPid: s.second.pid })).toBe(false);
+		await rm(`${path}.open`);
+		await Bun.write(`${path}.pid`, pid);
+		expect(await late.giveWay({ args: [], waitForPid: s.second.pid })).toBe(true);
+		expect(await read(s.installPath)).toContain("2.0.0");
+	});
+
+	test("the number of the app that has quit is another process's: its files aren't whole for that", async () => {
+		const s = await reopened(true, { ms: 50, mv: slow });
+		await executableIn(s);
+		const path = join(s.dir, "data/state.json");
+		await writeState(path, { ...(await s.v2.status())!, waitsFor: s.second.pid });
+		expect(await s.giveWay({ single: true }, "v2")).toBe(false);
+		expect(await exists(join(s.installDir, "resources.dat"))).toBe(true);
+	});
+
+	test("the helper stopped half way and the app is opened twice: one launch does the rest, the other waits for it", async () => {
+		const s = await reopened(true, { ms: 50, mv: `case "$2" in *resources.dat.kitop-new) kill -9 $PPID; exit 1;; esac` });
+		await s.handle.exited;
+		const first = Bun.spawn(["sleep", "30"]); // the one at it
+		cleanups.push(() => first.kill());
+		const claim = join(s.dir, "data/state.json.open");
+		await Bun.write(claim, String(first.pid));
+		const second = s.giveWay({ args: [] }, "v2");
+		await Bun.sleep(300);
+		expect(await exists(join(s.installDir, "resources.dat"))).toBe(false);
+		// It dies too: the second one takes over.
+		first.kill();
+		expect(await second).toBe(false);
+		expect(await read(claim)).toBe(String(process.pid));
+		expect(await s.v2.rollbackIfNeeded()).toBe(false);
+		expect(await exists(join(s.installDir, "resources.dat"))).toBe(true);
+	});
+
+	test("no update, or another version's: nothing to wait for", async () => {
+		const s = await scenario("exe");
+		expect(await s.v1.giveWay()).toBe(false);
+		await runUpdate(s, { relaunch: false });
+		expect(await s.v2.giveWay()).toBe(false);
+	});
+});
+
 describe.if(sh)("a helper that stops half way", () => {
 	/** What a script that dies after its nth `mv` leaves, for each n until one gets to its end. */
 	async function* stops(layout: Layout) {
@@ -508,8 +757,9 @@ describe.if(sh)("a helper that stops half way", () => {
 				if (left !== LEFT[0]) await rename(at("libnative.so"), at("libnative.so.kitop-new"));
 				if (left === LEFT[2]) await rename(at("libnative.so.kitop-old"), at("libnative.so"));
 				const next = join(s.dir, "data/state.json.next");
-				/** As before the helper. */
+				/** As before the helper, or while it's at it: it hasn't stopped. */
 				const started = async (updatedAt: string) => {
+					await Bun.write(join(s.dir, "data/state.json.pid"), String(process.pid));
 					const state = JSON.stringify({ ...JSON.parse(await read(next)), updatedAt });
 					await Bun.write(next, state);
 					await Bun.write(join(s.dir, "data/state.json"), JSON.stringify({ ...JSON.parse(state), phase: "applying" }));
@@ -722,6 +972,7 @@ describe("helper scripts", () => {
 		failedSwapJson: "{}",
 		relaunch: ["C:\\Users\\O'Brien\\Programs\\My App\\myapp.exe"],
 		relaunchCwd: "C:\\Users\\O'Brien\\Programs\\My App",
+		claimPath: "C:\\Users\\O'Brien\\AppData\\Local\\My App\\updates\\state.json.open",
 	};
 
 	test("PowerShell helper (Windows) renders with escaped literals (not executed on this host)", () => {
@@ -746,6 +997,22 @@ describe("helper scripts", () => {
 		expect(order).toEqual([...order].sort((a, b) => a - b));
 	});
 
+	test.if(sh)("the app comes back in front if nobody has touched the Mac since, and behind otherwise", async () => {
+		const { dir, cleanup } = await tempDir("updater-front-");
+		cleanups.push(cleanup);
+		const opened = async (since: number) => {
+			const out = join(dir, String(since));
+			const to = (how: string) => ["/bin/sh", "-c", `echo ${how} > '${out}.tmp' && mv '${out}.tmp' '${out}'`];
+			// As in the helper: under `cd … &&`, in a group of its own.
+			expect(await Bun.spawn(["/bin/sh", "-c", `(cd / && { ${shLaunch(to("behind"), { since, argv: to("in front") })}; })`]).exited).toBe(0);
+			for (let i = 0; i < 200 && !(await exists(out)); i++) await Bun.sleep(20);
+			return (await read(out)).trim();
+		};
+		// Since 1970, someone has. Since a moment that's to come, nobody.
+		expect(await opened(1000)).toBe("behind");
+		expect(await opened(Date.now() + 3_600_000)).toBe(process.platform === "darwin" ? "in front" : "behind");
+	});
+
 	test.if(sh)("sh helper quotes hostile paths safely", async () => {
 		const { dir, cleanup } = await tempDir("updater-quote-");
 		cleanups.push(cleanup);
@@ -759,6 +1026,7 @@ describe("helper scripts", () => {
 			moves: [{ src: join(weird, "new"), dest: join(weird, "cur"), backup: join(weird, "cur.kitop-old"), existed: true, via: join(weird, "cur.kitop-new") }],
 			statePath: join(weird, "state.json"),
 			logPath: join(weird, "log"),
+			claimPath: join(weird, "state.json.open"),
 			relaunch: null,
 			relaunchCwd: weird,
 		});

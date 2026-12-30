@@ -12,4 +12,12 @@ export async function startPath(file: string, fallback: string): Promise<string>
   }
 }
 
-export const mainStartPath = (identifier: string) => startPath(join(appDirs(identifier).data, "tabs-app.json"), "/");
+export const mainStartPath = (identifier: string, fallback = "/") => startPath(join(appDirs(identifier).data, "tabs-app.json"), fallback);
+
+/** What to open so as to be back on `url`. */
+export function pageAt(url: string | null, origin: string): { path?: string; url?: string } {
+  if (!url || !URL.canParse(url)) return {};
+  const u = new URL(url);
+  if (u.origin === origin) return u.pathname.startsWith("/__desktop/") ? {} : { path: u.pathname + u.search + u.hash, url: undefined };
+  return u.protocol === "https:" || u.protocol === "http:" ? { url } : {};
+}

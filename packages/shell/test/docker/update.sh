@@ -26,7 +26,7 @@ bun install >/dev/null 2>&1
 CLI="bun /work/packages/shell/scripts/updater-cli.ts"
 $CLI keygen --out "$W/updater.key" >"$W/updater.pub" 2>/dev/null
 PUB=$(cat "$W/updater.pub")
-sed -i "s|defineConfig({|defineConfig({ update: { manifestUrl: 'http://127.0.0.1:$PORT/update.json', publicKey: '$PUB' },|" desktop.config.ts
+sed -i "s|defineConfig({|defineConfig({ update: { manifestUrl: 'http://127.0.0.1:$PORT/update.json', publicKey: '$PUB', installOnQuit: true },|" desktop.config.ts
 
 # build <version> <dir>: the build, and what a user would have got from it.
 build() {

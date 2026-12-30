@@ -17,5 +17,5 @@ test("vite dev opens the native window with SSR, remote functions and the platfo
   expect(app.origin).toMatch(/^http:\/\/localhost:\d+/);
   // No updater here: the calls say so, and there's nothing to report.
   expect(await app.eval<string>("host.update.check().catch((e) => e.code)")).toBe("unavailable");
-  expect(await app.eval("host.update.status()")).toEqual({ progress: null, failure: null });
+  expect(await app.eval("host.update.status()")).toEqual({ progress: null, staged: null, failure: null });
 });

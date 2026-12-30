@@ -85,6 +85,7 @@ async function stopApp() {
 	if (WINDOWS) {
 		Bun.spawnSync(['taskkill', '/F', '/IM', 'SvelteNotes.exe']);
 		Bun.spawnSync(['taskkill', '/F', '/IM', 'msedgewebview2.exe']);
+		Bun.spawnSync(['taskkill', '/F', '/IM', 'notepad.exe']);
 	} else {
 		Bun.spawnSync(['pkill', '-9', '-x', 'SvelteNotes']);
 	}
@@ -96,11 +97,55 @@ async function stopApp() {
 function install() {
 	rmSync(join(W, 'installed'), { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 	rmSync(dataDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
-	rmSync(probeFile, { force: true });
+	for (const file of [probeFile, `${probeFile}.go`]) rmSync(file, { force: true });
 	for (const file of ['.crash-restarts', '.last-error', '.running']) rmSync(join(appDirs('dev.kitop.notes').data, file), { force: true });
 	rmSync(appLogPath, { force: true });
 	mkdirSync(join(W, 'installed'), { recursive: true });
 	cpSync(built('a'), target, { recursive: true, verbatimSymlinks: true });
+}
+
+/** The window the user is in: another app's. */
+const inFront = () =>
+	WINDOWS
+		? Bun.spawnSync(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', `Add-Type -Name U -Namespace Sd -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);'; $p = 0; [void][Sd.U]::GetWindowThreadProcessId([Sd.U]::GetForegroundWindow(), [ref]$p); (Get-Process -Id $p).ProcessName`]).stdout.toString().trim()
+		: Bun.spawnSync(['osascript', '-e', 'tell application "System Events" to get name of first process whose frontmost is true']).stdout.toString().trim();
+
+/** Windows: every window that comes to the front, however briefly, until stopped. A line each: the process, then its title. */
+function watchFront() {
+	const file = join(W, 'front.txt');
+	for (const path of [file, `${file}.stop`]) rmSync(path, { force: true });
+	const script = `Add-Type -Name W -Namespace Sd -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);'
+$last = [IntPtr]::Zero
+while (-not (Test-Path '${file}.stop')) {
+  $h = [Sd.W]::GetForegroundWindow()
+  if ($h -ne $last -and $h -ne [IntPtr]::Zero) {
+    $p = 0; $s = New-Object System.Text.StringBuilder 300
+    [void][Sd.W]::GetWindowThreadProcessId($h, [ref]$p); [void][Sd.W]::GetWindowText($h, $s, 300)
+    [IO.File]::AppendAllText('${file}', "$((Get-Process -Id $p -ErrorAction SilentlyContinue).ProcessName) $s\`n")
+    $last = $h
+  }
+  Start-Sleep -Milliseconds 5
+}`;
+	const watcher = Bun.spawn(['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { stdout: 'inherit', stderr: 'inherit' });
+	const seen = () => (existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : []);
+	return {
+		seen,
+		async stop() {
+			writeFileSync(`${file}.stop`, '');
+			await watcher.exited;
+			return seen();
+		},
+	};
+}
+
+/** 0.1.0 has 0.2.0 ready, and the user is in another app. */
+async function staged(mode: 'background' | 'on-quit') {
+	install();
+	serve('feed-b');
+	start({ NOTES_UPDATE_PROBE: mode });
+	await until('0.2.0 to be ready', () => probe().includes('staged 0.2.0'));
+	expect(running()).toBe(true); // the app goes on
+	expect(contents(target)).toEqual(contents(built('a')));
 }
 
 let feed: ReturnType<typeof Bun.serve> | undefined;
@@ -168,6 +213,64 @@ describe.skipIf(!W)('a real update', () => {
 		// Whole, byte for byte: nothing left of 0.1.0.
 		expect(contents(target)).toEqual(contents(built('b')));
 		expect(statSync(executable(target)).size).toBeGreaterThan(0);
+	}, 180_000);
+
+	test('0.2.0 is downloaded, then installs in the background: the app the user is in stays in front, and 0.2.0 is confirmed', async () => {
+		const watch = WINDOWS ? watchFront() : null;
+		if (watch) await until('the first window in front', () => watch.seen().length);
+		await staged('background');
+		if (WINDOWS) Bun.spawn(['notepad.exe']);
+		else Bun.spawnSync(['open', '-a', 'TextEdit']);
+		await until('another app to be in front', () => /notepad|textedit/i.test(inFront()), 20_000);
+		const front = inFront();
+		await Bun.sleep(1000);
+		const before = watch?.seen().length ?? 0;
+		writeFileSync(`${probeFile}.go`, '');
+		await until('0.1.0 to have gone', () => state());
+		// Nobody looks: on macOS, the screen is off by the time it opens. Its page has to load all the same.
+		if (!WINDOWS) Bun.spawnSync(['pmset', 'displaysleepnow']);
+		await until('0.2.0 to run', () => probe().includes('started 0.2.0'));
+		await until('the update to be confirmed', () => !state());
+		if (!WINDOWS) Bun.spawnSync(['caffeinate', '-u', '-t', '2']);
+		expect(inFront()).toBe(front);
+		if (watch) {
+			const seen = await watch.stop();
+			console.log('[update] in front, then once it installs', seen.slice(0, before), seen.slice(before));
+			expect(seen.slice(before)).toEqual([]);
+			// Nor a console, for what kitop runs at its start and while it downloads.
+			expect(seen.filter((one) => /\\(reg|tar|powershell|tasklist)\.exe/i.test(one))).toEqual([]);
+		}
+		expect(running()).toBe(true);
+		expect(existsSync(join(dataDir, 'relaunch.json'))).toBe(false); // where it was: read
+		expect(contents(target)).toEqual(contents(built('b')));
+	}, 180_000);
+
+	test('ready, and the user quits: 0.2.0 takes its place, and the app stays closed', async () => {
+		await staged('on-quit');
+		writeFileSync(`${probeFile}.go`, '');
+		await until('0.2.0 to be in place', () => state()?.phase === 'applied');
+		await Bun.sleep(3000);
+		expect(running()).toBe(false);
+		expect(probe()).toContain('started 0.1.0'); // the last one to have run
+		expect(active()).toEqual(contents(built('b')));
+		start();
+		await until('0.2.0 to find itself current', () => probe().includes('started 0.2.0\ncheck none'));
+		await until('the update to be confirmed', () => !state());
+		expect(contents(target)).toEqual(contents(built('b')));
+	}, 180_000);
+
+	test('… and opens it again at once, while it is being replaced: 0.2.0 opens', async () => {
+		await staged('on-quit');
+		writeFileSync(`${probeFile}.go`, '');
+		await until('the helper to be there', () => state());
+		// 0.1.0 is on its way out: as soon as it has gone, and then again.
+		for (let i = 0; i < 400 && running(); i++) await Bun.sleep(10);
+		start();
+		await until('0.2.0 to run', () => probe().includes('started 0.2.0'));
+		await until('the update to be confirmed', () => !state());
+		expect(running()).toBe(true);
+		expect(contents(target)).toEqual(contents(built('b')));
+		console.log('[update] app log', appLog());
 	}, 180_000);
 
 	test('a 0.3.0 that crashes at once: 0.1.0 comes back at the next launch', async () => {

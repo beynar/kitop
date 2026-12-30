@@ -18,9 +18,9 @@ export async function makeKeys() {
 	return { privateKey: kp.privateKey, publicKey: toBase64(kp.publicKey) };
 }
 
-/** A fake "executable": a shell script that records its version into `marker` when run. */
+/** A fake "executable": a shell script that records its version into `marker` when run, and each run with its arguments in `<marker>.all`. */
 export async function writeFakeExe(path: string, version: string, marker: string): Promise<void> {
-	await Bun.write(path, `#!/bin/sh\necho ${version} > '${marker}'\n`);
+	await Bun.write(path, `#!/bin/sh\necho ${version} "$@" >> '${marker}.all'\necho ${version} > '${marker}'\n`);
 	await chmod(path, 0o755);
 }
 

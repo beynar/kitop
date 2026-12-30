@@ -93,6 +93,8 @@ Restart Vite after changing the mapping. The framework does not build or hot-rel
 
 There is no sidecar-specific environment or working directory. Bun defaults `cwd` to `process.cwd()`; it does not change to the executable's directory. Its default environment is the environment captured when Bun launched. Pass `env: { ...process.env, KEY: 'value' }` to include current environment changes and your own values. Set `cwd` explicitly when the tool needs one, for example `host.paths.data` for writable app data after `host.ready`.
 
+On Windows, a built app has no console, so a command-line tool opens one of its own, in front of the user. Pass `windowsHide: true` to keep it away. The same goes for `Bun.spawn` in server code.
+
 Choose the protocol your executable already supports:
 
 - For a CLI, pass arguments and read stdout/stderr. Set `stdin: 'pipe'` for a writable input stream, or pass input supported by `Bun.spawn`, such as a `Blob`. The framework adds no framing or JSON protocol.

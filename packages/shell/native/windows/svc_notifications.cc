@@ -62,6 +62,7 @@ void bring_to_front(int native_id) {
   int owner = win::view_owner(native_id);
   win::Window *w = win::find_window(owner ? owner : native_id);
   if (!w) return;
+  win::scene_over();
   if (owner) win::view_reveal(native_id); // its tab comes on screen
   if (IsIconic(w->hwnd)) ShowWindow(w->hwnd, SW_RESTORE);
   else ShowWindow(w->hwnd, SW_SHOW);

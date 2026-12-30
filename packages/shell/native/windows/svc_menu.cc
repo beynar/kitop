@@ -350,7 +350,7 @@ bool handle_menu_command(UINT cmd, int nativeWindow) {
   MenuItem item = it->second; // copy: handlers may rebuild menus
   if (!item.role.empty()) perform_role(item.role, nativeWindow, item.legacy);
   else if (item.legacy) emit_raw(json{{"type", "menu"}, {"id", item.id}});
-  else emit("menuAction", json{{"id", item.id}});
+  else scene_over(), emit("menuAction", json{{"id", item.id}});
   return true;
 }
 
@@ -704,7 +704,7 @@ bool jump_task_args(const std::vector<std::wstring> &args) {
   std::string value;
   if (!base64_decode(utf8(args[0].substr(wcslen(kJumpTask))), value)) return true;
   if (value.rfind("role:", 0) == 0) perform_role(value.substr(5), 0, false);
-  else emit("menuAction", json{{"id", value}});
+  else scene_over(), emit("menuAction", json{{"id", value}});
   return true;
 }
 

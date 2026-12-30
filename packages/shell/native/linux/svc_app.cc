@@ -11,6 +11,7 @@
 
 #include <fstream>
 #include <map>
+#include <set>
 #include <sstream>
 
 #include "linux.hpp"
@@ -163,6 +164,7 @@ static bool closing();
 /// The app was launched again. A sign-in's link goes to the page that waits for it, and nowhere else: it has the
 /// code that signs in.
 static void relaunched(const Launch &launch) {
+  scene_over();
   json args = json::array(); // argv[0] is the executable; the rest may be URLs (scheme handler) or documents
   for (size_t i = 1; i < launch.argv.size(); i++) args.push_back(launch.argv[i]);
   json others = links::take_expected(args, [](int page) { page ? sd::notif::bring_to_front(page) : show_main(); });
@@ -405,6 +407,7 @@ struct QuitHandler {
 };
 static std::map<std::string, QuitHandler> g_quit_handlers;
 static std::map<std::string, int> g_quit_pending; // token → owner, in this phase
+static std::set<std::string> g_quit_held; // asking the user in a page: no deadline
 static unsigned g_quit_id = 0, g_quit_stage = 0;
 static guint g_quit_timer = 0;
 static bool g_quit_active = false, g_quit_done = false;
@@ -433,8 +436,27 @@ static void quit_advance() {
   else quit_phase();
 }
 
+/// A question of the app's is on screen: a message, a file chooser, a page's confirm().
+static bool asking() {
+  if (chooser_open()) return true;
+  GList *all = gtk_window_list_toplevels();
+  bool found = false;
+  for (GList *l = all; l; l = l->next) found = found || (GTK_IS_DIALOG(l->data) && gtk_widget_get_mapped(GTK_WIDGET(l->data)));
+  g_list_free(all);
+  return found;
+}
+
+/// The first phase waits for the user as long as it takes, unless it's for an update: nobody may be there.
+static bool quit_waits() {
+  if (g_quit_stage != 0 || g_quit_reason == "update") return false;
+  for (auto &[token, owner] : g_quit_pending)
+    if (g_quit_held.count(token)) return true;
+  return asking();
+}
+
 static void quit_phase() {
   std::string phase = kQuitPhases[g_quit_stage];
+  g_quit_held.clear();
   json tokens = json::array();
   for (auto &[token, h] : g_quit_handlers)
     if (h.phase == phase) {
@@ -445,10 +467,14 @@ static void quit_phase() {
   emit(phase, json{{"requestId", g_quit_id}, {"reason", g_quit_reason}, {"deadline", deadline}, {"tokens", tokens}});
   if (g_quit_timer) g_source_remove(g_quit_timer);
   g_quit_timer = g_timeout_add_seconds(kQuitTimeout, [](gpointer) -> gboolean {
+    if (quit_waits()) return G_SOURCE_CONTINUE;
     g_quit_timer = 0;
     emit("quitTimedOut", json{{"requestId", g_quit_id}, {"phase", kQuitPhases[g_quit_stage]}, {"reason", g_quit_reason}});
-    g_quit_pending.clear();
-    quit_advance();
+    if (g_quit_stage == 0 && g_quit_reason == "update") quit_finish(false);
+    else {
+      g_quit_pending.clear();
+      quit_advance();
+    }
     return G_SOURCE_REMOVE;
   }, nullptr);
   // Let the initiating call's result land first. Nobody to wait for: on to the next phase.
@@ -511,11 +537,15 @@ static void register_quit() {
   });
   reg("app", "replyQuit", [](CallPtr c) {
     std::string token = c->str("token"), decision = c->str("decision");
-    if (token.empty() || (decision != "quit" && decision != "cancel")) return c->fail("invalid_args", "app.replyQuit: token and quit|cancel decision required");
+    if (token.empty() || (decision != "quit" && decision != "cancel" && decision != "hold")) return c->fail("invalid_args", "app.replyQuit: token and quit|cancel|hold decision required");
     auto it = g_quit_pending.find(token);
     if (!g_quit_active || c->num("requestId", -1) != g_quit_id || c->str("phase") != kQuitPhases[g_quit_stage] || it == g_quit_pending.end())
       return c->ok(); // late or duplicate, including a phase that timed out
     if (it->second != c->caller) return c->fail("denied", "quit reply belongs to another context");
+    if (decision == "hold") {
+      g_quit_held.insert(token);
+      return c->ok();
+    }
     g_quit_pending.erase(it);
     c->ok();
     if (g_quit_stage == 0 && decision == "cancel") quit_finish(false);
@@ -587,8 +617,11 @@ void register_app() {
     c->ok();
   });
   reg("app", "quit", [](CallPtr c) {
+    // An update nobody is watching: not over a question the user hasn't answered.
+    bool update = c->str("reason") == "update";
+    if (update && asking()) return c->fail("busy", "app.quit: a dialog is open");
     c->ok();
-    quit_request("api");
+    quit_request(update ? "update" : "api");
   });
   reg("app", "relaunch", [](CallPtr c) {
     emit("willRestart");
@@ -613,6 +646,7 @@ void register_app() {
     c->ok();
   });
   reg_many("app", {"show", "activate"}, [](CallPtr c) {
+    if (scene_quiet()) return c->ok();
     for (int id : window_ids()) {
       Window *w = find_window(id);
       if (!w->visible && !gtk_widget_get_visible(w->window)) continue; // never-shown hidden windows stay hidden

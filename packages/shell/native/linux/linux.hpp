@@ -77,6 +77,19 @@ Window *find_window(int native_id);
 std::vector<int> window_ids();              // native ids, creation order
 extern bool g_windowless;                  // `window: false`: the main window is never for the user
 int primary_window();                       // native id of the primary window, 0 if none
+
+// ---- a launch nobody asked for, after an update in the background (svc_scene.cc) ----
+void scene_begin(const json &scene); // before the first window; not an object: an ordinary launch
+bool scene_quiet();                  // nobody has come to the app yet: no keyboard, no full screen
+void scene_over();                   // the user did something the app answers to
+void scene_came();                   // the user is in one of its windows
+bool scene_hides(const std::string &label, bool main); // it wasn't on the screen; `main`: there's one at every launch
+void scene_place(Window *w);         // it was made: where it was
+bool scene_present(Window *w);       // it shows; false: as in any launch
+bool scene_show(Window *w);          // the app asks for it to show; false: as in any launch
+bool scene_full(Window *w, bool on); // true: it will be once the app is in use
+bool scene_full_soon(Window *w);
+double idle_seconds(std::string &why); // since the last key or mouse event; `why` it isn't known (svc_misc.cc)
 int public_id(int native_id);               // 0 = primary
 /// Resolves args.windowId (public id) → native id; else the caller window, the
 /// active window, the primary window. 0 if none / unknown windowId.
@@ -229,8 +242,10 @@ bool packaged(); // <exeDir>/lib/libshell.so exists (an app directory / AppImage
 // ---- service registration ---------------------------------------------------
 void register_app();
 void register_window();
+void register_scene();
 void register_misc();   // screen, clipboard, shell, theme, diagnostics, capabilities, power
 void register_dialog();
+bool chooser_open(); // a file dialog is up
 void register_webview(); // webview, popover, events
 void register_optional(); // notifications, tray, secureStorage
 void register_notifications(); // svc_notifications.cc (called by register_optional)

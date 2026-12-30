@@ -123,6 +123,9 @@ export interface UpdateConfig {
    *  a folder this user can't change) copies itself to /Applications, else ~/Applications, and opens
    *  again from there. Before any window. Default false. */
   moveToApplications?: boolean;
+  /** A version that's ready (`host.update.staged`) is installed when the user quits the app, which doesn't open again by
+   *  itself. Not when the session ends: the next quit does it. Default false. */
+  installOnQuit?: boolean;
 }
 
 /** UI thread -> Worker. */
@@ -137,6 +140,8 @@ export type InitMessage = {
   update?: UpdateConfig;
   /** Dev mode: the page lives at this URL (Vite) instead of the Worker's server. */
   url?: string;
+  /** Where the main window opens, unless its tabs say so: an update in the background reopens the app there. */
+  path?: string;
   /** Console of both threads goes here (apps launched from Finder). */
   logFile?: string;
 };

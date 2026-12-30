@@ -14,7 +14,11 @@ export type UpdateErrorCode =
 	| "layout_invalid"
 	| "install_not_found"
 	| "not_writable"
-	| "helper_failed";
+	| "helper_failed"
+	/** Nothing is downloaded and ready to install. */
+	| "not_staged"
+	/** Not now: a quit guard said no, or a page has something that isn't saved. The update stays ready. */
+	| "busy";
 
 export class UpdateError extends Error {
 	readonly code: UpdateErrorCode;

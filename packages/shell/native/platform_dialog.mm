@@ -343,6 +343,18 @@ void platform_register_dialog(void) {
     finish_sheet(s, [result isKindOfClass:NSNull.class] ? nil : result);
     [c ok:nil];
   });
+  // Tests answer an alert with it: `respond {response}` presses that button, null when there's none.
+  platform_register(@"dialog", @"_test", ^(PlatformCall *c) {
+    if (!platform_test_channel()) return [c fail:@"unknown" message:@"dialog._test"];
+    for (NSWindow *w in NSApp.windows) {
+      NSButton *button = [(w.attachedSheet ?: (NSApp.modalWindow == w ? w : nil)).contentView viewWithTag:NSAlertFirstButtonReturn + (NSInteger)[c number:@"response" or:0]];
+      if (![button isKindOfClass:NSButton.class]) continue;
+      NSString *title = button.title;
+      if ([[c string:@"action"] isEqual:@"respond"]) [button performClick:nil];
+      return [c ok:@{@"button" : title, @"on" : @(platform_public_window_id(platform_window_of(w)))}];
+    }
+    [c ok:nil];
+  });
   platform_register(@"dialog", @"showMessageBox", ^(PlatformCall *c) { message_box(c, NO); });
   platform_register(@"dialog", @"showConfirm", ^(PlatformCall *c) { message_box(c, YES); });
   platform_register_files();

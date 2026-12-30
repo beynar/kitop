@@ -42,7 +42,7 @@ Rejects with `unavailable` when no zone has trip points, as on many desktops, vi
 
 ### `getSystemIdleTime()`
 
-Resolves `number`, seconds since the last global input event. Does not update `idleSeconds`. macOS, Windows and Linux on X11, through the XScreenSaver extension (`libXss.so.1`, loaded if it's there). Linux rejects with `unavailable` without it, and on Wayland, which doesn't tell applications.
+Resolves `number`, seconds since the last global input event. Does not update `idleSeconds`. macOS, Windows and Linux on X11, through the XScreenSaver extension (`libXss.so.1`, loaded if it's there). Linux rejects with `unavailable` without it, and on Wayland, which doesn't tell applications. It's how an app picks its moment to [update itself](/shipping/self-update#without-interrupting).
 
 ### `getBattery()`
 

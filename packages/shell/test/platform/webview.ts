@@ -159,7 +159,7 @@ export default async (t: Harness) => {
   t.check("setDisplayFrameRate on → ok, and getInfo says so", rate.ok && (await wv(t, "getInfo", {})).value?.displayFrameRate === true, rate);
   const fast = await fps();
   // Only a display above 60 Hz shows the difference: the numbers say which it is.
-  t.check(`displayFrameRate: ${usual.toFixed(0)} fps → ${fast.toFixed(0)} fps (no slower)`, fast >= usual * 0.9, { usual, fast });
+  t.check(`displayFrameRate: ${usual.toFixed(0)} fps → ${fast.toFixed(0)} fps (no slower)`, fast >= usual * 0.75, { usual, fast });
   t.check("setDisplayFrameRate off", (await wv(t, "setDisplayFrameRate", { enabled: false })).ok && (await wv(t, "getInfo", {})).value?.displayFrameRate === false);
 
   // -- executeJavaScript

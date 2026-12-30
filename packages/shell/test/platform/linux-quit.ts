@@ -24,7 +24,7 @@ export default async (t: Harness) => {
   t.check("subscribeQuit: a phase is required", (await app("subscribeQuit", { token: "x" })).error?.code === "invalid_args");
   t.check("subscribeQuit: an unknown phase", (await app("subscribeQuit", { token: "x", phase: "afterQuit" })).error?.code === "invalid_args");
   t.check("unsubscribeQuit: a token is required", (await app("unsubscribeQuit")).error?.code === "invalid_args");
-  t.check("replyQuit: quit or cancel", (await app("replyQuit", { token: "x", decision: "maybe" })).error?.code === "invalid_args");
+  t.check("replyQuit: quit, cancel or hold", (await app("replyQuit", { token: "x", decision: "maybe" })).error?.code === "invalid_args");
   t.check("replyQuit with nothing going on: nothing happens", (await app("replyQuit", { token: "x", decision: "cancel", requestId: 99, phase: "quitRequested" })).ok && (await alive()));
 
   // ---- a veto, from each source -------------------------------------------------------

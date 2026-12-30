@@ -20,7 +20,7 @@ PUB=$(cat "$W/updater.pub")
 bun -e "
   const f = 'desktop.config.ts';
   const s = await Bun.file(f).text();
-  await Bun.write(f, s.replace('defineConfig({', \"defineConfig({ update: { manifestUrl: 'http://127.0.0.1:$PORT/update.json', publicKey: '$PUB', moveToApplications: true },\"));
+  await Bun.write(f, s.replace('defineConfig({', \"defineConfig({ update: { manifestUrl: 'http://127.0.0.1:$PORT/update.json', publicKey: '$PUB', moveToApplications: true, installOnQuit: true },\"));
 "
 grep -q "$PORT/update.json" desktop.config.ts
 

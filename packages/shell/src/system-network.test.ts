@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test";
-import { parseScutil, parseWindowsInternetSettings } from "./system-network.ts";
+import { expect, spyOn, test } from "bun:test";
+import { parseScutil, parseWindowsInternetSettings, systemProxy } from "./system-network.ts";
 
 test("macOS: scutil --proxy", () => {
   const out = `<dictionary> {
@@ -32,4 +32,17 @@ HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settin
   expect(parseWindowsInternetSettings(out)).toEqual({ http: "http://proxy.corp:8080", https: "http://proxy.corp:8443", noProxy: ".corp.local" });
   expect(parseWindowsInternetSettings("    ProxyEnable    REG_DWORD    0x1\n    ProxyServer    REG_SZ    proxy:3128\n")).toEqual({ http: "http://proxy:3128", https: "http://proxy:3128" });
   expect(parseWindowsInternetSettings("    ProxyEnable    REG_DWORD    0x0\n    ProxyServer    REG_SZ    proxy:3128\n")).toEqual({});
+});
+
+test("Windows: read without a console, which would come in front of what the user does at every start", () => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  const spawn = spyOn(Bun, "spawnSync").mockImplementation((() => ({ exitCode: 1 })) as never);
+  Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+  try {
+    systemProxy();
+    expect(spawn.mock.calls).toEqual([[expect.arrayContaining(["reg"]), expect.objectContaining({ windowsHide: true })]] as never);
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+    spawn.mockRestore();
+  }
 });

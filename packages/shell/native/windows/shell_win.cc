@@ -1404,6 +1404,7 @@ void reveal_window(Window *w) {
   if (w->shown) return;
   w->shown = true;
   if (!w->splash) KillTimer(w->hwnd, kRevealTimer);
+  if (scene_present(w)) return;
   bool focusable = w->focusOnShow && !(GetWindowLongPtrW(w->hwnd, GWL_EXSTYLE) & WS_EX_NOACTIVATE);
   ShowWindow(w->hwnd, w->startMaximized ? SW_SHOWMAXIMIZED : focusable ? SW_SHOWNORMAL : SW_SHOWNOACTIVATE);
   w->startMaximized = false;
@@ -1640,6 +1641,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         View *page = view_with_focus(w->id) ? view_with_focus(w->id) : &w->view;
         if (page->controller) page->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
       }
+      if (active) scene_came();
       emit_raw(json{{"type", active ? "focus" : "blur"}, {"window", w->id}});
       emit("focusChanged", json{{"focused", active}, {"windowId", window_event_id(w->id)}});
       return 0;
@@ -1895,6 +1897,7 @@ static int create_window(const json &o) {
   g_windows[w->id] = w;
   g_order.push_back(w->id);
   restore_placement(w);
+  scene_place(w);
 
   w->view.id = w->id;
   w->view.host = hwnd;
@@ -1913,13 +1916,13 @@ static int create_window(const json &o) {
   if (!jstr(o, "titleBarStyle", "").empty()) set_title_bar_style(w->id, jstr(o, "titleBarStyle", ""));
 
   bool hidden = jbool(o, "hiddenUntilReady", true);
-  bool visible = jbool(o, "visible", jbool(o, "show", true));
+  bool visible = jbool(o, "visible", jbool(o, "show", true)) && !scene_hides(w->label, g_order.size() == 1);
   if (!visible) w->shown = true; // never auto-reveal; window.show() does
   else if (!hidden) reveal_window(w);
   else {
     UINT timeout = (UINT)jnum(o, "readyTimeoutMs", 3000);
     SetTimer(hwnd, kRevealTimer, timeout, nullptr);
-    if (w->id == 1 && jhas(o, "splash") && o["splash"].is_object()) {
+    if (w->id == 1 && !jhas(o, "scene") && jhas(o, "splash") && o["splash"].is_object()) {
       UINT delay = (UINT)jnum(o["splash"], "delay", 100);
       if (delay < timeout) {
         w->launching = true;
@@ -1938,7 +1941,7 @@ static int create_window(const json &o) {
 static int recreate_main_window() {
   if (!g_order.empty() || !g_main_opts.is_object()) return 0;
   json o = g_main_opts;
-  for (const char *k : {"args", "cwd", "singleInstance", "testChannel", "url", "html"}) o.erase(k);
+  for (const char *k : {"args", "cwd", "singleInstance", "testChannel", "url", "html", "scene"}) o.erase(k);
   o["label"] = "main";
   return create_app_window(o);
 }
@@ -1946,6 +1949,7 @@ static int recreate_main_window() {
 // quitOnLastWindowClosed: false: with no visible window, a toast click or a second launch shows
 // the hidden main window again (page and state kept), or recreates it if it was destroyed.
 int show_main_window() {
+  scene_over(); // the user asks for it
   for (int id : g_order)
     if (Window *w = find_window(id); w && IsWindowVisible(w->hwnd)) return 0;
   if (g_order.empty()) return recreate_main_window();
@@ -2128,6 +2132,7 @@ void backend_init_services() {
   register_desktop();
   register_winrt();
   register_window();
+  register_scene();
   register_embed();
   register_screen();
   register_clipboard();
@@ -2166,7 +2171,10 @@ SHELL_API int shell_window_create(const char *opts_json) {
   if (!o.is_object()) o = json::object();
   if (g_main_tid.load() == 0) init_main_thread(o);
   else if (GetCurrentThreadId() != g_main_tid.load()) return -2;
-  if (g_main_opts.is_null()) g_main_opts = o;
+  if (g_main_opts.is_null()) {
+    g_main_opts = o;
+    if (jhas(o, "scene")) scene_begin(o["scene"]);
+  }
   return create_window(o);
 }
 
@@ -2216,6 +2224,7 @@ SHELL_API int shell_window_hide(int id) {
 
 SHELL_API int shell_window_focus(int id) {
   return with_window(id, [](Window *w) {
+    if (scene_quiet()) return;
     if (IsIconic(w->hwnd)) ShowWindow(w->hwnd, SW_RESTORE);
     else if (!IsWindowVisible(w->hwnd)) ShowWindow(w->hwnd, SW_SHOW);
     SetForegroundWindow(w->hwnd);

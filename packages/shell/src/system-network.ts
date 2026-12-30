@@ -30,7 +30,7 @@ const LOCAL = ["localhost", "127.0.0.1", "::1"];
 
 const run = (cmd: string[]): string => {
   try {
-    const r = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "ignore", stdin: "ignore" });
+    const r = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "ignore", stdin: "ignore", windowsHide: true });
     return r.exitCode === 0 ? r.stdout.toString() : "";
   } catch {
     return "";

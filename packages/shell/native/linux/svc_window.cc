@@ -68,7 +68,7 @@ static void settle(CallPtr c, int id, std::function<bool(Window *)> done, std::f
 static bool has_state(Window *w, int bit) { return (w->state & bit) != 0; }
 
 static std::string state_name(Window *w) {
-  if (has_state(w, GDK_WINDOW_STATE_FULLSCREEN)) return "fullscreen";
+  if (has_state(w, GDK_WINDOW_STATE_FULLSCREEN) || scene_full_soon(w)) return "fullscreen";
   if (has_state(w, GDK_WINDOW_STATE_MAXIMIZED)) return "maximized";
   return "normal";
 }
@@ -380,17 +380,19 @@ void register_window() {
   op("isMaximized", [](CallPtr c, Window *w) { c->ok(has_state(w, GDK_WINDOW_STATE_MAXIMIZED)); });
   op("setFullscreen", [](CallPtr c, Window *w) {
     bool on = c->flag("fullscreen", true);
+    if (scene_full(w, on)) return c->ok(json{{"fullscreen", on}});
     set_state_flag(c, w, on, GDK_WINDOW_STATE_FULLSCREEN, [w, on] {
       on ? gtk_window_fullscreen(GTK_WINDOW(w->window)) : gtk_window_unfullscreen(GTK_WINDOW(w->window));
     }, "fullscreen");
   });
   op("toggleFullscreen", [](CallPtr c, Window *w) {
-    bool on = !has_state(w, GDK_WINDOW_STATE_FULLSCREEN);
+    bool on = !has_state(w, GDK_WINDOW_STATE_FULLSCREEN) && !scene_full_soon(w);
+    if (scene_full(w, on)) return c->ok(json{{"fullscreen", on}});
     set_state_flag(c, w, on, GDK_WINDOW_STATE_FULLSCREEN, [w, on] {
       on ? gtk_window_fullscreen(GTK_WINDOW(w->window)) : gtk_window_unfullscreen(GTK_WINDOW(w->window));
     }, "fullscreen");
   });
-  op("isFullscreen", [](CallPtr c, Window *w) { c->ok(has_state(w, GDK_WINDOW_STATE_FULLSCREEN)); });
+  op("isFullscreen", [](CallPtr c, Window *w) { c->ok(has_state(w, GDK_WINDOW_STATE_FULLSCREEN) || scene_full_soon(w)); });
   // Not the window manager's full screen, which isFullscreen reports: borderless over the monitor, as on macOS.
   op("setSimpleFullscreen", [](CallPtr c, Window *w) {
     bool on = c->flag("enabled", true);
@@ -438,6 +440,7 @@ void register_window() {
   op("isActive", [](CallPtr c, Window *w) { c->ok((bool)gtk_window_is_active(GTK_WINDOW(w->window))); });
   op("focus", [](CallPtr c, Window *w) {
     if (!gtk_window_get_accept_focus(GTK_WINDOW(w->window))) return c->fail("unavailable", "window.focus: this window is not focusable");
+    if (scene_quiet()) return c->ok(); // it's where it was, hidden if it was
     reveal(w);
     gtk_window_present(GTK_WINDOW(w->window));
     c->ok();
@@ -460,9 +463,11 @@ void register_window() {
   });
   op("show", [](CallPtr c, Window *w) {
     if (gtk_widget_get_opacity(w->window) == 0) gtk_widget_set_opacity(w->window, 1);
-    w->shown = true;
-    gtk_widget_show(w->window);
-    gtk_window_present(GTK_WINDOW(w->window));
+    if (!scene_show(w)) {
+      w->shown = true;
+      gtk_widget_show(w->window);
+      gtk_window_present(GTK_WINDOW(w->window));
+    }
     settle(c, w->id, [](Window *x) { return (bool)gtk_widget_get_mapped(x->window); }, [](Window *) { return json(nullptr); });
   });
   op("hide", [](CallPtr c, Window *w) {

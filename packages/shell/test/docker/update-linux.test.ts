@@ -99,7 +99,7 @@ const kinds = {
 function install(kind: (typeof kinds)[keyof typeof kinds]) {
 	rmSync(APPS, { recursive: true, force: true });
 	rmSync(dataDir, { recursive: true, force: true });
-	rmSync(PROBE, { force: true });
+	for (const file of [PROBE, `${PROBE}.go`]) rmSync(file, { force: true });
 	mkdirSync(APPS, { recursive: true });
 	cpSync(kind.built('a'), kind.target, { recursive: true, verbatimSymlinks: true });
 }
@@ -164,6 +164,61 @@ for (const [name, kind] of Object.entries(kinds)) {
 			expect(readFileSync(other, 'utf8')).toBe('not ours');
 			if (name === 'appimage' && !appImageEnv.APPIMAGE_EXTRACT_AND_RUN) expect(Bun.spawnSync(['sh', '-c', 'grep -c "^[^ ]* /tmp/.mount_" /proc/mounts']).stdout.toString().trim()).not.toBe('0');
 			expect(helperLog()).toContain('applied');
+		});
+
+		/** 0.1.0 runs, and has 0.2.0 ready. */
+		async function staged(mode: 'background' | 'on-quit') {
+			install(kind);
+			feed?.stop();
+			feed = serve('feed-b');
+			start(kind.exe, { NOTES_UPDATE_PROBE: mode });
+			await until('0.2.0 to be ready', () => probe().includes('staged 0.2.0'));
+			expect(running()).toBe(true);
+			expect(digest(kind.target)).toBe(digest(kind.built('a')));
+		}
+		const active = () => Bun.spawnSync(['xdotool', 'getactivewindow']).stdout.toString().trim();
+
+		test('0.2.0 is downloaded, then installs in the background: the app the user is in keeps the keyboard', async () => {
+			await staged('background');
+			const other = Bun.spawn(['xmessage', 'another app'], { stdout: 'ignore', stderr: 'ignore' });
+			try {
+				await until('another app to be in front', () => Bun.spawnSync(['xdotool', 'getactivewindow', 'getwindowname']).stdout.toString().trim() === 'xmessage');
+				const front = active();
+				writeFileSync(`${PROBE}.go`, '');
+				const seen = new Set<string>();
+				await until('0.2.0 to run', () => (seen.add(active()), probe().includes('started 0.2.0')));
+				await until('the update to be confirmed', () => (seen.add(active()), !state()));
+				expect([...seen]).toEqual([front]);
+				expect(running()).toBe(true);
+				expect(existsSync(join(dataDir, 'relaunch.json'))).toBe(false); // where it was: read
+				expect(digest(kind.target)).toBe(digest(kind.built('b')));
+			} finally {
+				other.kill();
+			}
+		});
+
+		test('ready, and the user quits: 0.2.0 takes its place and the app stays closed, unless they open it at once', async () => {
+			await staged('on-quit');
+			writeFileSync(`${PROBE}.go`, '');
+			await until('0.2.0 to be in place', () => state()?.phase === 'applied');
+			await Bun.sleep(2000);
+			expect(running()).toBe(false);
+			expect(probe()).toContain('started 0.1.0'); // the last one to have run
+			expect(digest(kind.target)).toBe(digest(kind.built('b')));
+			start(kind.exe);
+			await until('0.2.0 to find itself current', () => probe().includes('started 0.2.0\ncheck none'));
+			await until('the update to be confirmed', () => !state());
+			await killApp();
+
+			await staged('on-quit');
+			writeFileSync(`${PROBE}.go`, '');
+			await until('the helper to be there', () => state());
+			for (let i = 0; i < 400 && running(); i++) await Bun.sleep(10);
+			start(kind.exe);
+			await until('0.2.0 to run', () => probe().includes('started 0.2.0'));
+			await until('the update to be confirmed', () => !state());
+			expect(running()).toBe(true);
+			expect(digest(kind.target)).toBe(digest(kind.built('b')));
 		});
 
 		test('a 0.3.0 that crashes: 0.1.0 comes back at the next launch, and 0.3.0 is not offered again', async () => {
@@ -308,7 +363,7 @@ for (const [name, kind] of Object.entries(kinds)) {
 				await app.eval('leave = true, host.update.available.downloadAndInstall(), 0');
 				await until('0.2.0 to run', () => Promise.race([app.eval<string>('host.app.getVersion()').catch(() => ''), Bun.sleep(1000)]).then((v) => v === '0.2.0'));
 				expect(feed.hits).toHaveLength(downloads);
-				expect(await app.eval('host.update.status()')).toEqual({ progress: null, failure: null });
+				expect(await app.eval('host.update.status()')).toEqual({ progress: null, staged: null, failure: null });
 				expect(digest(kind.target)).toBe(digest(kind.built('b')));
 			} finally {
 				await app.close();

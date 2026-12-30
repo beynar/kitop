@@ -53,9 +53,81 @@ The updater fetches a signed `update.json` from any static host (S3, R2, GitHub 
     channel: { type: "string", default: '"stable"', description: "A signed manifest for another channel is refused." },
     privateKey: { type: "string", default: "$KITOP_UPDATE_KEY", description: "Path to the private key file used by vite build to sign release/update.json. If unset or the file is missing, release/update.unsigned.json is written instead." },
     baseUrl: { type: "string", description: "Public base URL where release/ is uploaded (absolute artifact URLs in update.json). Without it, URLs are relative to update.json, which works for every channel." },
+    installOnQuit: { type: "boolean", default: "false", description: "A version that's ready is installed when the user quits. See [When the user quits](#when-the-user-quits)." },
     moveToApplications: { type: "boolean", default: "false", description: "macOS: an app opened from its .dmg, or anywhere else it can't be updated, moves to Applications first. See [Opened from its .dmg](#opened-from-its-dmg)." },
   }}
 />
+
+## Without interrupting
+
+`downloadAndInstall()` is for a user who asked: the app closes and opens again in front of them. To keep the app up to date without anyone noticing, take the two halves apart. [`download()`](/host/app/update#availableupdatedownloadoptions) prepares the new version while the app goes on. It's then installed when nobody is using the computer, or when the user quits.
+
+```ts desktop.config.ts
+update: {
+  manifestUrl: 'https://updates.example.com/notes/{channel}/update.json',
+  publicKey: 'q1r…base64…=',
+  installOnQuit: true,
+},
+```
+
+```ts src/hooks.server.ts
+import { onDesktopReady } from 'kitop/server';
+
+const MINUTE = 60_000;
+
+onDesktopReady(() => {
+  const { update, power } = host;
+  async function prepare() {
+    const { staged, failure } = await update.status();
+    const found = await update.check();
+    // One that couldn't be installed waits for the user, or for the next version.
+    if (found && found.version !== staged && found.version !== failure?.version) await found.download();
+  }
+  async function installIfAway() {
+    const { staged, failure } = await update.status();
+    if (!staged || staged === failure?.version) return;
+    if ((await power.getSystemIdleTime()) < 10 * 60) return; // in seconds
+    await update.install({ relaunch: 'background' });
+  }
+  // `busy` is not an error: the next try can be the good one.
+  const quietly = (work: () => Promise<void>) => () => void work().catch((error) => console.log('[update]', error.code, error.message));
+  quietly(prepare)();
+  setInterval(quietly(prepare), 6 * 60 * MINUTE);
+  setInterval(quietly(installIfAway), MINUTE);
+});
+```
+
+`install({ relaunch: 'background' })` refuses by itself, with `busy`, when something would be lost or cut short: [the list](/host/app/update#installoptions). On Linux under Wayland, no one can say how long the computer has been idle, and `getSystemIdleTime()` rejects: the update waits for the user to quit.
+
+Keep a button too, for a user who doesn't want to wait: `host.update.staged` says a version is ready, and `host.update.install()` installs it at once.
+
+### What comes back
+
+The app opens on the page it had left. The main window comes back, and so does every window made with [`restore: true`](/ui/windows#windows-that-open-again). `<WindowTabs restore>` brings back its tabs. What a page only had in memory is gone, as after any restart.
+
+On the screen, nothing should look different:
+
+| What was there | What comes back |
+| --- | --- |
+| Another app was in use | It keeps the keyboard. The windows go back to their place and size, each under the window that was right above it, with no animation and no splash. |
+| The app was in front | It's in front again, if nobody has touched the computer meanwhile. Otherwise it stays behind. |
+| A minimized window, a window that was closed to the tray | The same. |
+| A window on another desktop (Space) | It's on that desktop, and yours doesn't change. |
+| A hidden app (⌘H) | It's still hidden. |
+| A window in full screen | It's a window until the user comes back to the app, then it goes to full screen. The system has no way to do it without taking the screen. |
+
+The first thing the user does with the app ends all this: a click on a window, on the Dock or the taskbar, on the tray icon or a notification. So do 30 seconds. Until then, `host.window.focus()` does nothing, and `host.window.show()` shows the window behind the others.
+
+- **Linux:** on X11, a window goes back under the one it was under if the window manager allows it, and behind all of them otherwise. On Wayland an app can't know where its windows are, nor say where they go: the desktop decides, and it may show them in front.
+- **Windows** has no way to maximize a window without giving it the keyboard. kitop gives it back at once, to the app that had it.
+
+### When the user quits
+
+With `installOnQuit: true`, a version that's ready is installed when the user quits, from the menu, a shortcut or your own button, or by closing the last window. The app doesn't open again. The next launch is the new version.
+
+- It isn't done when the session ends, when the computer shuts down, nor when the process is ended by a signal: the system wouldn't leave it the time. The next quit does it.
+- The user can open the app again at once. If the files are still being replaced, that launch waits for them, a second or so, and the new version opens in its place, once, with the link or the document it was opened with.
+- If the files can't be replaced, the previous version is put back, and `host.update.failure` says it at the next launch.
 
 ## Platform support
 

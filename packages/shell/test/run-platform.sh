@@ -10,7 +10,9 @@ for suite in test/platform/*.ts; do
   esac
   # KITOP_DEV: pages come from the harness's server, not through a packaged app's gate, as under Vite.
   # No suite is worth a stuck runner, and macOS has no timeout(1).
-  out=$(KITOP_DEV=1 perl -e 'alarm shift; exec @ARGV' 180 bun test/harness.ts "$suite" 2>&1)
+  # The suite answers the system's alerts.
+  channel=; case $suite in */quit.ts) channel='KITOP_TEST=harness HARNESS_WINDOW={"testChannel":true}' ;; esac
+  out=$(env KITOP_DEV=1 $channel perl -e 'alarm shift; exec @ARGV' 180 bun test/harness.ts "$suite" 2>&1)
   sum=$(echo "$out" | grep '"summary"' | tail -1)
   p=$(echo "$sum" | sed -E 's/.*"passed":([0-9]+).*/\1/'); f=$(echo "$sum" | sed -E 's/.*"failed":([0-9]+).*/\1/'); s=$(echo "$sum" | sed -E 's/.*"skipped":([0-9]+).*/\1/')
   [ -z "$sum" ] && { f=1; p=0; s=0; echo "$out" | tail -5; }

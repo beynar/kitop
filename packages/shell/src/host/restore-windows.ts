@@ -9,7 +9,7 @@ import { onForgetTabs, replaceFile, tabsFile } from "../platform/app-files.ts";
 import { callPlatform, onPlatform } from "../platform/bus.ts";
 import { webview, windows, type WindowBounds, type WindowCreateOptions, type WindowInfo, type WindowStateName } from "../platform/index.ts";
 import { putBack } from "../platform/windowState.ts";
-import { startPath } from "../start-path.ts";
+import { pageAt, startPath } from "../start-path.ts";
 
 const FILE = "restore-windows.json";
 const SETTLE_MS = 400; // a window being moved says so many times a second
@@ -30,14 +30,6 @@ export interface RestoreDeps {
   dir: string;
   /** Once a page is ready, or it took too long. */
   mainReady: Promise<unknown>;
-}
-
-/** What to open so as to be back on `url`. */
-function pageAt(url: string | null, origin: string): WindowCreateOptions {
-  if (!url || !URL.canParse(url)) return {};
-  const u = new URL(url);
-  if (u.origin === origin) return u.pathname.startsWith("/__desktop/") ? {} : { path: u.pathname + u.search + u.hash, url: undefined };
-  return u.protocol === "https:" || u.protocol === "http:" ? { url } : {};
 }
 
 export async function restoreWindows({ origin, dir, mainReady }: RestoreDeps): Promise<void> {

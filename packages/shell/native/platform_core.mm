@@ -125,6 +125,8 @@ static void deliver_to_page(WKWebView *wv, NSString *name, id data) {
 
 void platform_emit(NSString *name, NSDictionary *data) {
   void (^send)(void) = ^{
+    // The user came to the app without its windows: what it does now can take the screen.
+    if (platform_scene_quiet() && [@[ @"trayClick", @"menuAction", @"shortcutPressed", @"reopened" ] containsObject:name]) platform_scene_over();
     shell_emit(@{@"type" : @"platform", @"name" : name, @"data" : data ?: @{}});
     for (auto &[id, wv] : g_webviews)
       if (WKWebView *strong = wv) deliver_to_page(strong, name, data ?: @{});
@@ -452,6 +454,7 @@ void platform_init(void) {
   platform_register_app();
   platform_register_metrics();
   platform_register_window();
+  platform_register_scene();
   platform_register_screen();
   platform_register_clipboard();
   platform_register_shell();

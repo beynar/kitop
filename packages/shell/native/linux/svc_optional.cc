@@ -171,7 +171,7 @@ static void on_item_activate(GtkMenuItem *item, gpointer) {
     else if (role == "zoomOut") webkit_web_view_set_zoom_level(page, webkit_web_view_get_zoom_level(page) / 1.1);
     return;
   }
-  if (id) emit("menuAction", json{{"id", id}});
+  if (id) scene_over(), emit("menuAction", json{{"id", id}});
 }
 
 /// "CmdOrCtrl+Shift+K" → a GTK keyval + modifiers (Cmd/Super → Super, Option → Alt).
@@ -282,6 +282,7 @@ GtkWidget *build_gtk_menu(const json &items, std::string *error, GtkAccelGroup *
 
 static void tray_click() {
   popover_tray_click();
+  scene_over();
   emit("trayClick", json::object()); // no icon rect: SNI hosts don't report it
 }
 

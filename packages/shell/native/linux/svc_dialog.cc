@@ -22,6 +22,7 @@ namespace lx {
 static GtkWidget *g_message = nullptr;               // open message box
 static GtkFileChooserNative *g_chooser = nullptr;    // open file chooser
 static CallPtr g_chooser_call;
+bool chooser_open() { return g_chooser; }
 
 static GtkWindow *parent_for(const Call &c) {
   Window *w = find_window(resolve_window(c));

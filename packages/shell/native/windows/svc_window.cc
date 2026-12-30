@@ -40,7 +40,7 @@ static void set_ex_bit(Window *w, LONG_PTR bit, bool on) {
 }
 
 static std::string state_name(Window *w) {
-  if (w->fullscreen) return "fullscreen";
+  if (w->fullscreen || scene_full_soon(w)) return "fullscreen";
   if (IsZoomed(w->hwnd)) return "maximized";
   if (IsIconic(w->hwnd)) return "minimized";
   return "normal";
@@ -111,6 +111,7 @@ static void set_simple_fullscreen(Window *w, bool on) {
 }
 
 void set_fullscreen(Window *w, bool on) {
+  if (scene_full(w, on)) return;
   if (on == w->fullscreen) return;
   if (on && w->simpleFullscreen) set_simple_fullscreen(w, false);
   cover_monitor(w, on);
@@ -157,6 +158,12 @@ void hide_window(Window *w) {
 // A window that can't take the keyboard comes up without it.
 static void focus_window(Window *w) {
   bool can = focusable(w);
+  if (scene_quiet()) {
+    w->shown = true;
+    if (!IsWindowVisible(w->hwnd)) scene_present(w);
+    else scene_order(w);
+    return;
+  }
   if (IsIconic(w->hwnd)) ShowWindow(w->hwnd, can ? SW_RESTORE : SW_SHOWNOACTIVATE);
   else if (!IsWindowVisible(w->hwnd)) ShowWindow(w->hwnd, can ? SW_SHOW : SW_SHOWNOACTIVATE);
   w->shown = true;
@@ -432,7 +439,7 @@ void register_window() {
   });
   wreg("isMinimized", [](CallPtr c, Window *w) { c->ok(json{{"minimized", IsIconic(w->hwnd) != 0}}); });
   wreg("maximize", [](CallPtr c, Window *w) {
-    ShowWindow(w->hwnd, SW_MAXIMIZE);
+    if (!scene_maximize(w)) ShowWindow(w->hwnd, SW_MAXIMIZE);
     c->ok(json{{"maximized", IsZoomed(w->hwnd) != 0}});
   });
   wreg("unmaximize", [](CallPtr c, Window *w) {
@@ -444,15 +451,16 @@ void register_window() {
     c->ok(json{{"maximized", IsZoomed(w->hwnd) != 0}});
   });
   wreg("isMaximized", [](CallPtr c, Window *w) { c->ok(IsZoomed(w->hwnd) != 0); });
-  wreg("isFullscreen", [](CallPtr c, Window *w) { c->ok(w->fullscreen); });
+  wreg("isFullscreen", [](CallPtr c, Window *w) { c->ok(w->fullscreen || scene_full_soon(w)); });
   wreg("setFullscreen", [](CallPtr c, Window *w) {
     bool on = c->flag("fullscreen", true);
     set_fullscreen(w, on);
     c->ok(json{{"fullscreen", on}});
   });
   wreg("toggleFullscreen", [](CallPtr c, Window *w) {
-    set_fullscreen(w, !w->fullscreen);
-    c->ok(json{{"fullscreen", w->fullscreen}});
+    bool on = !w->fullscreen && !scene_full_soon(w);
+    set_fullscreen(w, on);
+    c->ok(json{{"fullscreen", on}});
   });
   wreg("setSimpleFullscreen", [](CallPtr c, Window *w) {
     set_simple_fullscreen(w, c->flag("enabled", true));
@@ -468,7 +476,7 @@ void register_window() {
   wreg("isActive", [](CallPtr c, Window *w) { c->ok(GetForegroundWindow() == w->hwnd); });
   wreg("focus", [](CallPtr c, Window *w) {
     if (!focusable(w)) return c->fail("unavailable", "window.focus: this window is not focusable");
-    focus_window(w);
+    if (!scene_quiet()) focus_window(w); // it's where it was, hidden if it was
     c->ok();
   });
   wreg("blur", [](CallPtr c, Window *w) {

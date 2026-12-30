@@ -51,9 +51,9 @@ export async function extractArchive(
 	const env = { ...process.env, COPYFILE_DISABLE: "1" };
 	let proc;
 	if (format === "tar.gz") {
-		proc = Bun.spawn([tar, "-xzf", archivePath, "-C", destDir], { stdout: "ignore", stderr: "pipe", env });
+		proc = Bun.spawn([tar, "-xzf", archivePath, "-C", destDir], { stdout: "ignore", stderr: "pipe", env, windowsHide: true });
 	} else {
-		proc = Bun.spawn([tar, "-xf", "-", "-C", destDir], { stdin: "pipe", stdout: "ignore", stderr: "pipe", env });
+		proc = Bun.spawn([tar, "-xf", "-", "-C", destDir], { stdin: "pipe", stdout: "ignore", stderr: "pipe", env, windowsHide: true });
 		try {
 			const decompressed = createReadStream(archivePath).pipe(zstdDecompressStream());
 			for await (const chunk of decompressed as AsyncIterable<Uint8Array>) {

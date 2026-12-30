@@ -2,10 +2,12 @@
 //
 //   POST /__desktop/update/check                → the update, or null
 //   POST /__desktop/update/install  { call }    → null once the app is quitting, or { pending: true },
-//                                                 with `progress` when it joins an install under way
-//   POST /__desktop/update/wait     { call }    → the same, for an install still pending
+//                                                 with `progress` when it joins one under way: downloadAndInstall()
+//   POST /__desktop/update/download { call }    → the same, null once it's ready
+//   POST /__desktop/update/leave    { call, relaunch } → the same, for the version that's ready: install()
+//   POST /__desktop/update/wait     { call }    → the same, for a call still pending
 //   POST /__desktop/update/cancel   { call }    → null
-//   POST /__desktop/update/status               → { progress, failure }
+//   POST /__desktop/update/status               → { progress, staged, failure }
 //   POST /__desktop/update/dismiss              → null
 //
 // `call` is the page's own id for its call: a page can't send an AbortSignal. `pending` because
@@ -55,13 +57,13 @@ export function updateRoutes(installer: Installer | null, holdMs = HOLD_MS) {
 				await installer.dismissFailure();
 				return Response.json(null);
 			}
-			const body = (await req.json().catch(() => null)) as { call?: unknown } | null;
+			const body = (await req.json().catch(() => null)) as { call?: unknown; relaunch?: unknown } | null;
 			const id = typeof body?.call === "string" && /^[\w-]{1,64}$/.test(body.call) ? body.call : null;
 			if (op === "install" && !id) {
-				await installer.install();
+				await installer.downloadAndInstall();
 				return Response.json(null);
 			}
-			if (op !== "install" && op !== "wait" && op !== "cancel") return failed("unknown", `unknown update op ${op}`, 404);
+			if (op !== "install" && op !== "download" && op !== "leave" && op !== "wait" && op !== "cancel") return failed("unknown", `unknown update op ${op}`, 404);
 			if (!id) return failed("invalid_args", `update ${op}: \`call\` is required`, 400);
 			if (op === "wait" && !calls.get(id)?.outcome) return failed("internal", "the app's server lost this install");
 			// A cancel can get here before the install it's for: that one then ends at once.
@@ -72,8 +74,12 @@ export function updateRoutes(installer: Installer | null, holdMs = HOLD_MS) {
 				return Response.json(null);
 			}
 			let joined: UpdateProgress | undefined;
-			call.outcome ??= installer
-				.install({ signal: call.stop.signal, onProgress: (progress) => (joined ??= progress) })
+			const options = { signal: call.stop.signal, onProgress: (progress: UpdateProgress) => (joined ??= progress) };
+			const start = () => {
+				if (op === "leave") return installer.install({ relaunch: body?.relaunch === "background" ? "background" : undefined });
+				return op === "download" ? installer.download(options) : installer.downloadAndInstall(options);
+			};
+			call.outcome ??= start()
 				.then((): Outcome => ({ ok: true }), (error): Outcome => ({ ok: false, error }))
 				.finally(() => forget(id));
 			// Told during the call itself: only this page has to know, and it isn't broadcast again.

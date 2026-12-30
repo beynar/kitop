@@ -29,10 +29,15 @@ export interface UpdateState {
 	to: string;
 	/** Number of unconfirmed starts of `to` (incremented by rollbackIfNeeded()). */
 	attempts: number;
+	/** The process of the last one. */
+	launch?: number;
 	platform: string;
 	moves: Move[];
 	stagingDir: string;
-	helperPid?: number;
+	/** The helper opens the app once it's done. */
+	relaunches?: boolean;
+	/** The process of the app that quits: until it's gone, the helper touches nothing. */
+	waitsFor?: number;
 	error?: string;
 	/** With "failed" and "rolled-back". */
 	code?: UpdateFailureCode;
@@ -55,6 +60,9 @@ export async function readState(path: string): Promise<UpdateState | null> {
 	}
 }
 
+/** Where the app's windows were when it quit for an update in the background (scene.ts). */
+export const SCENE_FILE = "relaunch.json";
+
 /** A full disk can take part of it and say so only in the count. */
 export function writeAll(fd: number, text: string, write: typeof writeSync = writeSync): void {
 	const bytes = new TextEncoder().encode(text);
@@ -62,7 +70,7 @@ export function writeAll(fd: number, text: string, write: typeof writeSync = wri
 }
 
 // Durable: a power cut must not lose how many times a new version has failed to start.
-async function writeJson(path: string, value: unknown): Promise<void> {
+export async function writeJson(path: string, value: unknown): Promise<void> {
 	const tmp = `${path}.tmp`;
 	const fd = openSync(tmp, "w");
 	try {

@@ -252,13 +252,36 @@ On macOS, WebKit's networking and GPU processes are shared with the system and n
 
 ## Cancellable quit
 
-Register a guard in a page or server module. Return `'cancel'` to keep the app and all its windows alive, or `'quit'` to allow the attempt (see the [example](#example)). Each phase has a 10-second timeout, so a stuck guard can't block quitting.
+Register a guard in a page or server module. Return `'cancel'` to keep the app and all its windows alive, or `'quit'` to allow the attempt (see the [example](#example)). Each phase has a 10-second timeout, so a stuck guard can't block quitting. It doesn't run while the user is being asked: see [`hold()`](#onquitrequestedcallback).
+
+**An app without a guard asks for its pages.** When one of them has something that isn't saved, in any window, tab or popover, quitting shows the question a browser asks, "Quit Notes?", with **Cancel**. A page says so the way it does on the web: a `beforeunload` listener that calls `preventDefault()`, or SvelteKit's `beforeNavigate` when it cancels a `leave`. A page that doesn't answer within two seconds is asked about too, since nobody knows what it holds. Register a guard to ask in your own words: kitop's question is then gone, and [`hasUnsavedChanges()`](#hasunsavedchanges) says what it would have looked at. Nothing is asked when the process is ended by a signal, or by the end of a [Windows session](#windows-sessions).
 
 Cmd+Q, Quit in the app or Dock menu, `host.app.quit()`, a termination signal, the last window closing when `quitOnLastWindowClosed` is enabled, and macOS logout/shutdown all enter the same native coordinator. On Linux, logging out reaches it as whatever signal the session sends: the reasons `'logout'`, `'shutdown'` and `'system'` don't occur. Repeated requests during an attempt join the active attempt rather than starting another vote.
 
 ### `onQuitRequested(callback)`
 
-Register `(request: QuitRequest) => QuitDecision | Promise<QuitDecision>`. Every registered page and server guard participates. Any `'cancel'`, invalid decision or thrown guard error cancels the attempt. With no guards it proceeds.
+Register `(request: QuitQuestion) => QuitDecision | Promise<QuitDecision>`. Every registered page and server guard participates. Any `'cancel'`, invalid decision or thrown guard error cancels the attempt.
+
+The user can take their time to answer a question. While one of the system's dialogs is open (`host.dialog`, `confirm()`), there is no deadline. For a question you draw in a page, call `request.hold()` when you show it:
+
+```ts
+host.app.onQuitRequested(async (request) => {
+  if (request.reason === 'update') return draft === saved ? 'quit' : 'cancel'; // nobody may be there
+  if (draft === saved) return 'quit';
+  request.hold();
+  return (await askInThePage()) ? 'quit' : 'cancel';
+});
+```
+
+`QuitQuestion` is `QuitRequest` with `hold(): void`. It does nothing when the reason is `'update'`: an update in the background never waits for an answer.
+
+### `hasUnsavedChanges()`
+
+Resolves `boolean`: whether a page of the app has something that isn't saved, in any window, tab or popover. It asks each page what a browser asks before leaving it, its `beforeunload` listeners and SvelteKit's `beforeNavigate`. No dialog shows, not even one a page opens by itself. A page that doesn't answer within two seconds counts as having something. Pages of other sites aren't asked.
+
+```ts
+if (await host.app.hasUnsavedChanges()) return;
+```
 
 ### `onBeforeQuit(callback)`
 
@@ -289,8 +312,9 @@ All three methods synchronously return an unsubscribe function. Explicit unsubsc
 | `'shutdown'` | macOS shutdown or restart. On Windows, `WM_QUERYENDSESSION` without a flag. |
 | `'system'` | Another external application-termination request. On Windows, the Restart Manager (`ENDSESSION_CLOSEAPP`), which installers use. |
 | `'signal'` | Termination signal handled by the native shell. On Windows, a console's Ctrl+C, Ctrl+Break or close. |
+| `'update'` | [`host.update.install({ relaunch: 'background' })`](/host/app/update#installoptions). Decide without asking the user. A guard that doesn't answer in time keeps the app open. |
 
-The phases run in order: `quitRequested` → `beforeQuit` → `willQuit` → affirmative AppKit termination reply, or the end of the run loop on Linux and Windows. When a phase's 10-second deadline expires, unanswered participants are allowed to continue and `quitTimedOut` reports the phase. A stuck page or server cannot block quitting indefinitely. Force quit and `host.app.exit(code)` bypass these hooks.
+The phases run in order: `quitRequested` → `beforeQuit` → `willQuit` → affirmative AppKit termination reply, or the end of the run loop on Linux and Windows. When a phase's 10-second deadline expires, unanswered participants are allowed to continue and `quitTimedOut` reports the phase; with the reason `'update'`, a guard that hasn't answered cancels instead. A stuck page or server cannot block quitting indefinitely. Force quit and `host.app.exit(code)` bypass these hooks.
 
 Modal windows created with [`host.windows.create()`](/host/windows/windows) are hidden while the decision is made and restored if it is cancelled.
 
@@ -300,7 +324,7 @@ Subscription registration errors are logged by these helpers rather than returne
 
 ### Windows sessions
 
-`WM_QUERYENDSESSION` wants an answer at once, and a guard can take its time. With a guard registered, the app answers no and gives Windows a reason to show the user (`ShutdownBlockReasonCreate`) while the vote goes on. If the guards allow it, the app quits, and Windows carries on with the session's end. If they cancel, the session stays. With no guard the app answers yes. `WM_ENDSESSION` then says what happened. If the session isn't ending after all, the vote ends as a cancel. If it is ending, nothing can refuse any more, even a guard: the phases run for at most 4 seconds and the app leaves. `ENDSESSION_CRITICAL` is always answered yes.
+`WM_QUERYENDSESSION` wants an answer at once, and a guard can take its time. With a guard registered, the app answers no and gives Windows a reason to show the user (`ShutdownBlockReasonCreate`) while the vote goes on. If the guards allow it, the app quits, and Windows carries on with the session's end. If they cancel, the session stays. With no guard the app answers yes at once, and kitop's own question about unsaved work isn't asked: an installer takes one no for a refusal, even when the app quits a moment later. An app whose pages can hold unsaved work through a Windows shutdown needs a guard. `WM_ENDSESSION` then says what happened. If the session isn't ending after all, the vote ends as a cancel. If it is ending, nothing can refuse any more, even a guard: the phases run for at most 4 seconds and the app leaves. `ENDSESSION_CRITICAL` is always answered yes.
 
 The session's messages have been sent to the app by another process, and the Restart Manager has closed it and been refused for real. No real logoff or shutdown has been run: it would end the machine running the tests.
 
@@ -343,7 +367,7 @@ Helpers on `host.app` return unsubscribe functions. `host.app.on(event, fn)` and
 | `on`, `once` | ✓ | partial | partial |
 | `onReopen`, `onActivated`, `onDeactivated` | ✓ | — | — |
 | `onOpenUrls`, `onWillRestart`, `onSecondInstance` | ✓ | ✓ | ✓ |
-| `onQuitRequested`, `onBeforeQuit`, `onWillQuit` | ✓ | ✓ | ✓ |
+| `onQuitRequested`, `onBeforeQuit`, `onWillQuit`, `hasUnsavedChanges` | ✓ | ✓ | ✓ |
 
 Listeners can be registered on every platform; partial event support follows the event table. macOS and Windows share the progress API but draw it in the Dock and taskbar respectively.
 
@@ -356,8 +380,9 @@ Listeners can be registered on every platform; partial event support follows the
 
   $effect(() => {
     if (host.app.platform !== 'darwin') return;
-    return host.app.onQuitRequested(async () => {
+    return host.app.onQuitRequested(async ({ reason }) => {
       if (draft === saved) return 'quit';
+      if (reason === 'update') return 'cancel'; // it can wait
       const { response } = await host.dialog.showMessageBox({
         message: 'Discard unsaved changes?', buttons: ['Discard', 'Keep editing'],
       });

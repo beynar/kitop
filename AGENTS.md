@@ -29,9 +29,10 @@ packages/shell/test/docker/run.sh platform         # Linux native suites, in Doc
 packages/shell/test/docker/run.sh e2e              # Linux end to end, in Docker
 packages/shell/test/docker/run.sh init             # kitop init on an existing app, its website on Node
 packages/shell/test/run-platform.sh                # macOS native suites: real windows
+cd packages/shell && bun test/scene/mac.ts         # macOS: the windows after an update in the background (pc.ts: Windows, X11)
 ```
 
-`bun test` in `examples/*` and `run-platform.sh` open real windows and take the keyboard.
+`bun test` in `examples/*`, `run-platform.sh` and `test/scene` open real windows and take the keyboard.
 
 ## Conventions
 

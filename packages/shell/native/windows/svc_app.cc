@@ -169,9 +169,11 @@ static const ULONGLONG kSessionEndBudget = 4000; // Windows starts calling an ap
 struct QuitHandler {
   std::string phase;
   int owner = 0; // native id of the page, 0 = server code
+  bool built_in = false; // kitop's own question, not a guard of the app
 };
 static std::map<std::string, QuitHandler> g_quit_handlers;
 static std::map<std::string, int> g_quit_pending; // token → owner, in this phase
+static std::set<std::string> g_quit_held; // asking the user in a page: no deadline
 static unsigned g_quit_id = 0, g_quit_stage = 0;
 static bool g_quit_active = false, g_quit_done = false;
 static bool g_session_vote = false, g_session_ending = false;
@@ -200,8 +202,41 @@ static void quit_advance() {
   else quit_phase();
 }
 
+/// A question of the app's is on screen: a message, a file dialog, a page's confirm(). All are the system's dialog class.
+static bool asking() {
+  bool found = false;
+  EnumThreadWindows(GetCurrentThreadId(), [](HWND w, LPARAM out) -> BOOL {
+    wchar_t cls[16] = L"";
+    GetClassNameW(w, cls, 16);
+    if (!IsWindowVisible(w) || wcscmp(cls, L"#32770")) return TRUE;
+    *reinterpret_cast<bool *>(out) = true;
+    return FALSE;
+  }, reinterpret_cast<LPARAM>(&found));
+  return found;
+}
+
+/// The first phase waits for the user as long as it takes, unless it's for an update: nobody may be there.
+static bool quit_waits() {
+  if (g_quit_stage != 0 || g_quit_reason == "update") return false;
+  for (auto &[token, owner] : g_quit_pending)
+    if (g_quit_held.count(token)) return true;
+  return asking();
+}
+
+static void quit_deadline(unsigned request, unsigned stage) {
+  run_after(kQuitTimeout, [request, stage] {
+    if (!g_quit_active || g_quit_id != request || g_quit_stage != stage) return;
+    if (!g_session_ending && quit_waits()) return quit_deadline(request, stage);
+    emit("quitTimedOut", json{{"requestId", request}, {"phase", kQuitPhases[stage]}, {"reason", g_quit_reason}});
+    if (stage == 0 && g_quit_reason == "update") return quit_finish(false);
+    g_quit_pending.clear();
+    quit_advance();
+  });
+}
+
 static void quit_phase() {
   std::string phase = kQuitPhases[g_quit_stage];
+  g_quit_held.clear();
   json tokens = json::array();
   for (auto &[token, h] : g_quit_handlers)
     if (h.phase == phase) {
@@ -214,12 +249,7 @@ static void quit_phase() {
   double deadline = (double)((now.QuadPart - 116444736000000000ULL) / 10000 + kQuitTimeout);
   emit(phase, json{{"requestId", g_quit_id}, {"reason", g_quit_reason}, {"deadline", deadline}, {"tokens", tokens}});
   unsigned request = g_quit_id, stage = g_quit_stage;
-  run_after(kQuitTimeout, [request, stage, phase] {
-    if (!g_quit_active || g_quit_id != request || g_quit_stage != stage) return;
-    emit("quitTimedOut", json{{"requestId", request}, {"phase", phase}, {"reason", g_quit_reason}});
-    g_quit_pending.clear();
-    quit_advance();
-  });
+  quit_deadline(request, stage);
   // Let the initiating call's result land first. Nobody to wait for: on to the next phase.
   backend_run_on_main([request, stage] {
     if (g_quit_active && g_quit_id == request && g_quit_stage == stage) quit_advance();
@@ -258,13 +288,14 @@ static std::string session_reason(LPARAM lp) {
 }
 
 static LRESULT query_end_session(LPARAM lp) {
-  // ENDSESSION_CRITICAL: going down whatever anyone answers. With no guard there's nothing to ask.
+  // ENDSESSION_CRITICAL: going down whatever anyone answers. With no guard there's nothing to ask: an installer takes one
+  // no for a refusal, whatever the vote says after, so kitop's own question isn't one.
   if ((lp & ENDSESSION_CRITICAL) || g_quit_done) return TRUE;
   if (g_quit_active) { // past the vote: on its way out
     if (g_quit_stage > 0) return TRUE;
   } else {
     bool guarded = false;
-    for (auto &[token, h] : g_quit_handlers) guarded = guarded || h.phase == kQuitPhases[0];
+    for (auto &[token, h] : g_quit_handlers) guarded = guarded || (h.phase == kQuitPhases[0] && !h.built_in);
     if (!guarded) return TRUE;
     quit_request(session_reason(lp));
   }
@@ -315,7 +346,7 @@ static void register_quit() {
     if (token.empty() || token.size() > 128 || !known) return c->fail("invalid_args", "app.subscribeQuit: token and lifecycle phase required");
     auto it = g_quit_handlers.find(token);
     if (it != g_quit_handlers.end() && it->second.owner != c->caller) return c->fail("denied", "quit handler belongs to another context");
-    g_quit_handlers[token] = QuitHandler{phase, c->caller};
+    g_quit_handlers[token] = QuitHandler{phase, c->caller, c->flag("builtIn")};
     c->ok();
   });
   reg("app", "unsubscribeQuit", [](CallPtr c) {
@@ -330,11 +361,15 @@ static void register_quit() {
   });
   reg("app", "replyQuit", [](CallPtr c) {
     std::string token = c->str("token"), decision = c->str("decision");
-    if (token.empty() || (decision != "quit" && decision != "cancel")) return c->fail("invalid_args", "app.replyQuit: token and quit|cancel decision required");
+    if (token.empty() || (decision != "quit" && decision != "cancel" && decision != "hold")) return c->fail("invalid_args", "app.replyQuit: token and quit|cancel|hold decision required");
     auto it = g_quit_pending.find(token);
     if (!g_quit_active || c->num("requestId", -1) != g_quit_id || c->str("phase") != kQuitPhases[g_quit_stage] || it == g_quit_pending.end())
       return c->ok(); // late or duplicate, including a phase that timed out
     if (it->second != c->caller) return c->fail("denied", "quit reply belongs to another context");
+    if (decision == "hold") {
+      g_quit_held.insert(token);
+      return c->ok();
+    }
     g_quit_pending.erase(it);
     c->ok();
     if (g_quit_stage == 0 && decision == "cancel" && !g_session_ending) quit_finish(false);
@@ -389,6 +424,7 @@ static void relaunched(const json &launch) {
     args.push_back(wide(a.get<std::string>()));
   }
   if (jump_task_args(args)) return; // a click in the jump list, not a second launch
+  scene_over();
   emit("secondInstance", json{{"argv", argv}, {"cwd", jstr(launch, "cwd")}});
   std::wstring cwd = wide(jstr(launch, "cwd")), prev = current_dir();
   if (!cwd.empty()) SetCurrentDirectoryW(cwd.c_str()); // resolve relative paths against the sender's cwd
@@ -592,8 +628,11 @@ void register_app() {
     c->ok();
   });
   reg("app", "quit", [](CallPtr c) {
+    // An update nobody is watching: not over a question the user hasn't answered.
+    bool update = c->str("reason") == "update";
+    if (update && asking()) return c->fail("busy", "app.quit: a dialog is open");
     c->ok();
-    quit_request("api");
+    quit_request(update ? "update" : "api");
   });
   reg("app", "relaunch", [](CallPtr c) {
     emit("willRestart", json::object());
@@ -628,6 +667,7 @@ void register_app() {
     c->ok();
   });
   reg_many("app", {"show", "activate"}, [](CallPtr c) {
+    if (scene_quiet()) return c->ok();
     for (int id : window_order())
       if (Window *w = find_window(id))
         if (w->shown) ShowWindow(w->hwnd, IsIconic(w->hwnd) ? SW_RESTORE : SW_SHOW);

@@ -343,7 +343,7 @@ static GdkFilterReturn hotkey_filter(GdkXEvent *xev, GdkEvent *, gpointer) {
       if (h.code == e->xkey.keycode && h.mods == state) {
         bool repeat = g_pressed.count(e->xkey.keycode) > 0; // X11 auto-repeat
         g_pressed[e->xkey.keycode] = id;
-        if (!repeat) emit("shortcutPressed", json{{"id", id}, {"accelerator", h.accel}});
+        if (!repeat) scene_over(), emit("shortcutPressed", json{{"id", id}, {"accelerator", h.accel}});
         return GDK_FILTER_REMOVE;
       }
   } else if (e->type == KeyRelease) {

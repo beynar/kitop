@@ -14,6 +14,8 @@ src/updater/
   helper.ts     generated swap helper (sh on macOS/Linux, PowerShell on Windows)
   platform.ts   platform keys, data dirs, install location
   state.ts      state.json, failure.json
+  scene.ts      where the app's windows were, for an install in the background
+  interrupts.ts what an install in the background would cut short
   install.ts    the app's one install, shared by its server code and its pages: progress, cancel
   routes.ts     the same for pages, over the app's server
   events.ts     what the app is told: progress, failures
@@ -114,7 +116,8 @@ const updater = createUpdater({
   quit: () => postMessage({ type: "quit" }), // see "Quitting from the Worker"
 });
 
-// 1. Early at startup.
+// 1. First thing at startup.
+if (await updater.giveWay({ args: process.argv.slice(2) })) await new Promise(() => {}); // another version opens, this process leaves
 if (await updater.rollbackIfNeeded()) {
   await updater.restart();               // the previous version is back on disk; relaunch into it
 }
@@ -155,8 +158,10 @@ What happens:
    - relaunches if asked, deletes itself, and exits.
 
    If any of it fails, the state included, it restores what it already moved, records `failed`, and relaunches the old version. Output goes to `<dataDir>/helper.log`.
-4. **`rollbackIfNeeded()`**, at each start of the new version, increments `attempts`. When `attempts` reaches `maxAttempts` (default 2) without a `confirm()`, it restores the `.kitop-old` copies, marks the state `rolled-back`, and returns `true`. On Windows it renames the running exe aside instead of deleting it; the leftover `.kitop-bad` copy is removed on a later start. It also recovers from a helper that died mid-swap, when the state is still `applying`. If this is the new version with everything in place, that's an applied update. Past the wait timeout plus 60 s, or once the machine has restarted, the helper isn't at it any more: the new version does the renames that were left if `state.json.next` says the staged files are whole. Otherwise the previous version's files come back, whole when their backups are there, and the update has failed: `true` then too, if it was the new version that ran. A built app reads the path of its native library after that (`adapter.js`): on Windows it's one of these files.
-5. **`confirm()`** on the new version deletes the `.kitop-old` copies, the staging directory, the helper script, `state.json` and `failure.json`. On the previous version, after a failed swap, it deletes the leftovers and `state.json`. It waits for an `apply()` under way, and the other way round, and only deletes what belongs to its own update: the next one keeps its helper, its state and its `failure.json`.
+   With `relaunch: { hidden, frontSince }`, the app comes back in the background: on macOS `open -g`, `-j` if it was hidden, and without `-g` if it was in front since `frontSince` and nobody has touched the Mac meanwhile. Only the helper can settle that one: macOS doesn't let an app opened with `-g` come to the front by its own asking.
+4. **`giveWay()`**: the app can be opened while the helper is at its files. Whoever creates `state.json.open`, the helper or that launch, is the one that opens the app: never both, never neither. The file holds its pid, then `opened`: if it's killed in between, the other one opens it. A launch then waits for the state to change. As long as the app that quits is there (`waitsFor` in the state) and `state.json.next` isn't, its files are whole: after 5 s it returns `false`, or at once with `single`, where the system's lock sees to it. Call it again once that lock is taken. After that, nothing opens until the helper is done, whichever version's executable is already in place. Then the installed version opens once this process has left, or this launch goes on if it's that version: `false`. `false` too when the helper has stopped: its pid is in `state.json.pid`, and `rollbackIfNeeded()` sees to what it left, in one launch at a time. A launch of the new version right before the helper opens it takes that file too, and the helper doesn't.
+5. **`rollbackIfNeeded()`**, at each start of the new version, increments `attempts`, unless the start counted before it is still running (`launch`, its pid): the app was opened twice. When `attempts` reaches `maxAttempts` (default 2) without a `confirm()`, it restores the `.kitop-old` copies, marks the state `rolled-back`, and returns `true`. On Windows it renames the running exe aside instead of deleting it; the leftover `.kitop-bad` copy is removed on a later start. It also recovers from a helper that died mid-swap, when the state is still `applying`. If this is the new version with everything in place, that's an applied update. Once its process is gone, or once the machine has restarted, the helper isn't at it any more. Past the wait timeout plus 60 s, that pid also has to be a helper's still, and not another process's since: the new version does the renames that were left if `state.json.next` says the staged files are whole. Otherwise the previous version's files come back, whole when their backups are there, and the update has failed: `true` then too, if it was the new version that ran. A built app reads the path of its native library after that (`adapter.js`): on Windows it's one of these files.
+6. **`confirm()`** on the new version deletes the `.kitop-old` copies, the staging directory, the helper script, `state.json` and `failure.json`. On the previous version, after a failed swap, it deletes the leftovers and `state.json`. It waits for an `apply()` under way, and the other way round, and only deletes what belongs to its own update: the next one keeps its helper, its state and its `failure.json`.
 
 `failure()` returns the last update that failed or was rolled back: `{ version, code, message, date }`. `confirm()` doesn't forget it. It's in its own file, `failure.json`, so the app can show it at any time, until `dismissFailure()` or until that version or a newer one runs. After a `rollback_failed` that version is the one running, so it's told until its next `confirm()`. A dismissed failure doesn't come back, and a rolled-back version is still skipped by `check()`.
 

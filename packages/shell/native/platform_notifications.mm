@@ -4,6 +4,7 @@
 // each op checks NSBundle.mainBundle.bundleIdentifier first and fails `unavailable`.
 // Events: notificationResponse, notificationShown, pushToken, pushMessage.
 #include "platform_internal.h"
+#include "platform_app_windows.h"
 
 #import <Security/Security.h>
 #import <UserNotifications/UserNotifications.h>
@@ -80,6 +81,7 @@ void platform_bring_to_front(int wid) {
   NSWindow *w = platform_window(owner ?: wid);
   if (!w) return;
   if (owner) platform_view_reveal(wid); // its tab comes on screen
+  platform_scene_over();
   if (w.miniaturized) [w deminiaturize:nil];
   [NSApp activateIgnoringOtherApps:YES];
   [w makeKeyAndOrderFront:nil];

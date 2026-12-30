@@ -35,6 +35,7 @@ void bring_to_front(int native_id) {
   int owner = lx::view_owner(native_id);
   lx::Window *w = lx::find_window(owner ? owner : native_id);
   if (!w) return;
+  lx::scene_over();
   if (owner) lx::view_reveal(native_id); // its tab comes on screen
   GtkWindow *gw = GTK_WINDOW(w->window);
   if (!g_activation_token.empty()) gtk_window_set_startup_id(gw, g_activation_token.c_str()); // Wayland focus

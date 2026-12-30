@@ -44,6 +44,10 @@ const makeInstaller = () =>
 					options.signal?.addEventListener("abort", () => reject(new UpdateError("aborted", "download aborted")));
 					download = { ...options, finish: () => resolve({ info } as Staged), fail: reject };
 				}),
+			recall: async () => null,
+			assertReady: async () => {},
+			restart: async () => {},
+			confirm: async () => {},
 			apply: async () => (applied++, {}) as never,
 			status: async () => ({ phase: "applying" }) as never,
 			failure: async () => failure,
@@ -103,7 +107,7 @@ test("a page that joins an install is told where it is at once, and the others h
 	await openPage(installer);
 	const update = (await updater.check())!;
 	const first: number[] = [];
-	const done = installer.install({ onProgress: (p) => first.push(p.received) });
+	const done = installer.downloadAndInstall({ onProgress: (p) => first.push(p.received) });
 	await until(() => download);
 	download!.onStep!({ phase: "downloading", patch: false, total: 100 });
 	download!.onProgress!({ received: 40, total: 100, fraction: 0.4 });
@@ -191,10 +195,10 @@ test("another origin gets nothing, whatever the operation", async () => {
 test("no update feed, or no updater at all (`vite dev`): unavailable, and a status with nothing in it", async () => {
 	await openPage(null);
 	expect(await updater.check().catch((e) => e)).toMatchObject({ code: "unavailable" });
-	expect(await updater.status()).toEqual({ progress: null, failure: null });
+	expect(await updater.status()).toEqual({ progress: null, staged: null, failure: null });
 	globalThis.fetch = (async () => new Response("<h1>Not found</h1>", { status: 404 })) as unknown as typeof fetch;
 	expect(await updater.check().catch((e) => e)).toMatchObject({ code: "unavailable" });
-	expect(await updater.status()).toEqual({ progress: null, failure: null });
+	expect(await updater.status()).toEqual({ progress: null, staged: null, failure: null });
 });
 
 test("an answer that isn't the updater's is an error, not \"no update\" nor \"installed\"", async () => {

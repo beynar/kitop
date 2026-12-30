@@ -206,6 +206,7 @@ static json tray_rect_json() {
 static void tray_click() {
   popover_tray_click(); // a bound popover toggles natively, no JS round trip
   json r = tray_rect_json();
+  scene_over();
   emit("trayClick", r.is_null() ? json::object() : r);
 }
 

@@ -6,7 +6,8 @@ declare var self: Worker;
 export type Reply = { ok: boolean; value?: any; error?: { code: string; message: string } };
 export interface Harness {
   /** Call through the Worker transport (FFI). */
-  call(service: string, op: string, args?: Record<string, unknown>): Promise<Reply>;
+  /** `ms`: how long it waits for the reply, 8 s by default. */
+  call(service: string, op: string, args?: Record<string, unknown>, ms?: number): Promise<Reply>;
   /** Call from inside the page through window.__shell (origin-checked bridge). */
   pageCall(service: string, op: string, args?: Record<string, unknown>): Promise<Reply>;
   /** Evaluate JS in the page and get its JSON result back. */
@@ -108,12 +109,12 @@ self.onmessage = async (e: MessageEvent) => {
     native,
     windowId,
     events,
-    call(service, op, args = {}) {
+    call(service, op, args = {}, ms = 8000) {
       const id = callId++;
       return new Promise((resolve) => {
         pending.set(id, resolve);
         native.shell_platform_call(cstr(JSON.stringify({ id, service, op, args })));
-        setTimeout(() => pending.has(id) && (pending.delete(id), resolve({ ok: false, error: { code: "timeout", message: "no reply in 8s" } })), 8000);
+        setTimeout(() => pending.has(id) && (pending.delete(id), resolve({ ok: false, error: { code: "timeout", message: `no reply in ${ms / 1000}s` } })), ms);
       });
     },
     page(js) {

@@ -280,7 +280,7 @@ void register_shortcuts() {
   add_hidden_hook([](HWND, UINT msg, WPARAM wp, LPARAM, LRESULT *) {
     if (msg != WM_HOTKEY) return false;
     for (auto &[id, h] : g_keys)
-      if (h.numeric == (int)wp) emit("shortcutPressed", json{{"id", id}});
+      if (h.numeric == (int)wp) scene_over(), emit("shortcutPressed", json{{"id", id}});
     return true;
   });
   add_quit_hook([] {

@@ -365,8 +365,11 @@ describe.skipIf(!process.env.WINDOWS_E2E)('windows: the app on the desktop', () 
 		await op('app', 'quit');
 		const r = await requested;
 		expect(r.tokens).toContain('server');
-		const page = r.tokens.find((t) => t !== 'server')!;
-		expect(await code('app', 'replyQuit', { token: page, phase: 'quitRequested', requestId: r.requestId, decision: 'quit' })).toBe('denied');
+		// The page's, and kitop's own question, which is server code's.
+		const others = r.tokens.filter((t) => t !== 'server');
+		const answers = await Promise.all(others.map((token) => code('app', 'replyQuit', { token, phase: 'quitRequested', requestId: r.requestId, decision: 'quit' })));
+		expect(answers.toSorted()).toEqual(['denied', 'ok']);
+		const page = others[answers.indexOf('denied')]!;
 		expect(await code('app', 'subscribeQuit', { token: page, phase: 'beforeQuit' })).toBe('denied');
 		await op('app', 'quit'); // joins this one
 		await op('app', 'replyQuit', { token: 'server', phase: 'quitRequested', requestId: r.requestId, decision: 'quit' });

@@ -13,6 +13,7 @@ Desktop only: macOS, Windows, Linux. iOS can't run Bun, so mobile isn't a target
 - **No screen reader has been run.** axe-core and real key presses check what the framework draws, on Linux only. See [Accessibility](/ui/accessibility).
 - **The question about [a page that stops answering](/ui/web-view#a-page-that-stops-answering) is in English on Linux and Windows**, whatever the user's language. Ask it yourself with `setRecovery('manual')`.
 - **Self-update has platform and recovery gaps**: no delta patches on Windows or for AppImages, no recovery from an executable the OS can't launch at all. See [Self-update](/shipping/self-update#platform-support).
+- **An update in the background can't put a window in full screen again** until the user comes back to the app: the system would take the screen. See [What comes back](/shipping/self-update#what-comes-back).
 
 | Feature | macOS | Linux | Windows |
 | --- | --- | --- | --- |
@@ -105,6 +106,7 @@ These are shell API limits. The page still has the web APIs its installed web en
 - `shell.previewFile` needs GNOME's previewer (`org.gnome.NautilusPreviewer`), and has only run against a stand-in. `shell.startDrag` and the sheet's placement have only run on X11, under openbox. See [shell](/host/os/shell).
 - The quit reasons `logout`, `shutdown` and `system` don't occur: a session ending arrives as a signal, or not at all. A dock's badge is a number, its progress has no colors, and the icon set by `setDockIcon` is the windows', not the dock's own. The launcher's signal has been read on the bus; no real dock has shown it. See [host.app](/host/app/app).
 - A bookmark follows a rename within its folder, not a move to another one. See [files](/host/os/files#linux).
+- After an update in the background, the windows go back under the others on X11 when the window manager allows it, behind all of them otherwise. On Wayland the desktop places them, and may show them in front.
 - `app.metrics` can't say which window a web process draws: WebKitGTK doesn't expose it, so there's no `windowId`.
 - `power.getThermalState` rejects with `unavailable` on machines without thermal trip points, and it has run on files laid out like sysfs, in a container. `power.getSystemIdleTime` needs X11 and `libXss.so.1`. See [power](/host/app/power).
 - `host.system.getAccessibility` reports `differentiateWithoutColor` and `reduceTransparency` as `false`: Linux has no such settings.

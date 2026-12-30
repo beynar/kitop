@@ -238,6 +238,19 @@ int create_app_window(const json &opts);
 /// No window left (quitOnLastWindowClosed: false): reopen the first window's options. 0 when
 /// windows exist (or none was ever created), else the new native id.
 int show_main_window(); // 0 when a window is visible already
+
+// A launch nobody asked for, after an update in the background (svc_scene.cc).
+void scene_begin(const json &scene); // before the first window; not an object: an ordinary launch
+bool scene_quiet();                  // nobody has come to the app yet: no keyboard, no full screen
+void scene_over();                   // the user did something the app answers to
+void scene_came();                   // the user is in one of its windows
+bool scene_hides(const std::string &label, bool main); // it wasn't on the screen; `main`: there's one at every launch
+void scene_place(Window *w);         // it was made: where it was
+bool scene_present(Window *w);       // it shows; false: as in any launch
+bool scene_order(Window *w);         // back among the others; false: as in any launch
+bool scene_maximize(Window *w);      // without the keyboard; false: as in any launch
+bool scene_full(Window *w, bool on); // true: it will be once the app is in use
+bool scene_full_soon(Window *w);
 void reveal_window(Window *w);
 /// `parent` owns `w` (nullptr: nothing does). false, and no change, for a cycle. (svc_window.cc)
 bool set_window_parent(Window *w, Window *parent);
@@ -381,6 +394,7 @@ void theme_apply_view(View *v);
 // Module registration
 void register_app();
 void register_window();
+void register_scene();
 void register_screen();
 void register_clipboard();
 void register_shell();

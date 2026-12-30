@@ -75,7 +75,7 @@ export type {
 	WindowBounds, WindowStateName, WindowPositionPreset, WindowTheme, WindowAnchor, AnchorPosition, AnchorDisplay,
 	DockProgress, DockProgressStatus, AboutPanelOptions,
 	CapturedImage, Position, Size,
-	UpdateInstallOptions, UpdateFailure, UpdateFailureCode, UpdatePhase, UpdateProgress, UpdateStatus,
+	UpdateInstallOptions, UpdateInstallStagedOptions, UpdateFailure, UpdateFailureCode, UpdatePhase, UpdateProgress, UpdateStatus,
 } from './index';
 export { LogicalPosition, PhysicalPosition, LogicalSize, PhysicalSize } from './index';
 export {
@@ -274,6 +274,7 @@ class AppNamespace extends PlatformNamespace {
 	setName = appSvc.setName;
 	setIdentity = appSvc.setIdentity;
 	quit = appSvc.quit;
+	hasUnsavedChanges = appSvc.hasUnsavedChanges;
 	relaunch = appSvc.relaunch;
 	exit = appSvc.exit;
 	hide = appSvc.hide;
@@ -1252,12 +1253,15 @@ class UpdateNamespace extends PlatformNamespace {
 	// The app's one install, wherever it was started, and the last update that didn't go through:
 	// asked for at the first read, so a page that shows neither costs nothing, then followed.
 	#progress = $state<UpdateProgress | null>(null);
+	#staged = $state<string | null>(null);
 	#installError = $state<(Error & { code: string }) | null>(null);
 	#failure = $state<UpdateFailure | null>(null);
 	#following = false;
-	/** How far the install under way is; null when there is none. */
+	/** How far the download or the install under way is; null when there is none. */
 	get progress() { this.#follow(); return this.#progress; }
-	/** Why the last install seen by this page stopped; null once another starts, and when it was canceled. */
+	/** The version that's downloaded, checked and ready: `install()` installs it. */
+	get staged() { this.#follow(); return this.#staged; }
+	/** Why the last install seen by this page stopped; null once another starts, and when it was canceled. A download asked for by itself says it to its caller alone. */
 	get installError() { this.#follow(); return this.#installError; }
 	/** The last update that failed or was rolled back, until dismissFailure() or a newer version runs. With `rollback_failed`, until that version has started well. */
 	get failure() { this.#follow(); return this.#failure; }
@@ -1268,11 +1272,16 @@ class UpdateNamespace extends PlatformNamespace {
 		// What an event says is newer than the answer to what was asked before it.
 		let progressTold = false;
 		let failureTold = false;
-		onBroadcast<UpdateEvent>(UPDATE_CHANNEL, ({ progress, error, failure }) => {
+		let stagedTold = false;
+		onBroadcast<UpdateEvent>(UPDATE_CHANNEL, ({ progress, error, quiet, staged, failure }) => {
 			if (progress !== undefined) {
 				progressTold = true;
 				this.#progress = progress;
-				this.#installError = error && error.code !== 'aborted' ? new NativeApiError(error.code, error.message) : null;
+				this.#installError = error && !quiet && error.code !== 'aborted' ? new NativeApiError(error.code, error.message) : null;
+			}
+			if (staged !== undefined) {
+				stagedTold = true;
+				this.#staged = staged;
 			}
 			if (failure !== undefined) {
 				failureTold = true;
@@ -1281,6 +1290,7 @@ class UpdateNamespace extends PlatformNamespace {
 		});
 		void updaterSvc.status().then((now) => {
 			if (!progressTold) this.#progress = now.progress;
+			if (!stagedTold) this.#staged = now.staged;
 			if (!failureTold) this.#failure = now.failure;
 		}, () => {});
 	}

@@ -885,7 +885,8 @@ struct XssInfo {
   unsigned long til_or_since, idle, event_mask;
 };
 
-static void get_idle_time(CallPtr c) {
+double idle_seconds(std::string &why) {
+  auto none = [&](const char *text) { return why = text, 0.0; };
   static XssInfo *(*alloc)();
   static int (*query)(Display *, Drawable, XssInfo *);
   static int (*has_extension)(Display *, int *, int *);
@@ -899,17 +900,22 @@ static void get_idle_time(CallPtr c) {
     }
   }
   GdkDisplay *display = gdk_display_get_default();
-  if (!GDK_IS_X11_DISPLAY(display)) return c->fail("unavailable", "power.getSystemIdleTime: Wayland doesn't tell applications");
-  if (!alloc || !query || !has_extension) return c->fail("unavailable", "power.getSystemIdleTime: libXss (libXss.so.1) is not installed");
+  if (!GDK_IS_X11_DISPLAY(display)) return none("Wayland doesn't tell applications");
+  if (!alloc || !query || !has_extension) return none("libXss (libXss.so.1) is not installed");
   Display *dpy = GDK_DISPLAY_XDISPLAY(display);
   int event, error;
-  if (!has_extension(dpy, &event, &error)) return c->fail("unavailable", "power.getSystemIdleTime: the X server has no XScreenSaver extension");
+  if (!has_extension(dpy, &event, &error)) return none("the X server has no XScreenSaver extension");
   XssInfo *info = alloc();
   bool ok = info && query(dpy, DefaultRootWindow(dpy), info);
   double seconds = ok ? (double)info->idle / 1000 : 0;
   if (info) XFree(info);
-  if (!ok) return c->fail("unavailable", "power.getSystemIdleTime: the X server didn't answer");
-  c->ok(seconds);
+  return ok ? seconds : none("the X server didn't answer");
+}
+
+static void get_idle_time(CallPtr c) {
+  std::string why;
+  double seconds = idle_seconds(why);
+  why.empty() ? c->ok(seconds) : c->fail("unavailable", "power.getSystemIdleTime: " + why);
 }
 
 // Thermal state from the kernel's trip points, the temperatures a zone's firmware or driver names

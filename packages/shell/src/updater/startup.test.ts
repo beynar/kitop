@@ -11,18 +11,28 @@ const quiet = async <T>(fn: () => Promise<T>) => {
   }
 };
 
+const giveWay = async () => false;
+
 test("a launch: nothing to restore, nothing else happens; restored, the previous version starts", async () => {
   let restarts = 0;
   const restart = async () => void restarts++;
-  expect(await countUpdateLaunch({ rollbackIfNeeded: async () => false, restart })).toBe(false);
+  expect(await countUpdateLaunch({ giveWay, rollbackIfNeeded: async () => false, restart })).toBe(false);
   expect(restarts).toBe(0);
-  expect(await quiet(() => countUpdateLaunch({ rollbackIfNeeded: async () => true, restart }))).toBe(true);
+  expect(await quiet(() => countUpdateLaunch({ giveWay, rollbackIfNeeded: async () => true, restart }))).toBe(true);
   expect(restarts).toBe(1);
+});
+
+test("opened while an update installs: this process leaves, and its launch doesn't count", async () => {
+  const asked = { args: ["--hidden"] };
+  let heard: unknown;
+  const left = await countUpdateLaunch({ giveWay: async (launch) => ((heard = launch), true), rollbackIfNeeded: () => Promise.reject(new Error("counted")), restart: async () => {} }, asked);
+  expect(left).toBe(true);
+  expect(heard).toBe(asked);
 });
 
 test("the updater failing doesn't stop the app", async () => {
   const restart = async () => {};
-  expect(await quiet(() => countUpdateLaunch({ rollbackIfNeeded: async () => { throw new Error("disk"); }, restart }))).toBe(false);
+  expect(await quiet(() => countUpdateLaunch({ giveWay, rollbackIfNeeded: async () => { throw new Error("disk"); }, restart }))).toBe(false);
 });
 
 test("confirmed only after a page, and once", async () => {
