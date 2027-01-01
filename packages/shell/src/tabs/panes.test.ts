@@ -282,6 +282,17 @@ test("adding beside: the pane left keeps what it shows; in the background, the f
   expect(l.paneOf("e")).toBeDefined();
 });
 
+test("adding beside everything: across the whole window, whatever the panes", () => {
+  const l = layout("a", "b");
+  l.addBeside("c", "p0", "right");
+  l.addBeside("d", null, "bottom");
+  expect(shape(l.root)).toBe("col(row([a b] [c]) [d])");
+  expect(l.focused.tabs).toEqual(["d"]);
+  l.addBeside("e", null, "left", false);
+  expect(shape(l.root)).toBe("row([e] col(row([a b] [c]) [d]))");
+  expect(l.focused.tabs).toEqual(["d"]);
+});
+
 test("split with nothing there: the empty pane takes it", () => {
   const l = new PaneLayout();
   l.addBeside("a", undefined, "right");

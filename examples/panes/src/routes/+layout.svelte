@@ -15,7 +15,7 @@
 	import { beforeNavigate, invalidate, invalidateAll, refreshAll } from '$app/navigation';
 	import { navigating, page as current } from '$app/state';
 	import * as inModule from '#lib/kept.svelte';
-	import { WindowTabs, type SwipeRender, type TabGroup, type TabLike } from 'kitop/tabs';
+	import { WindowTabs, type DragLinks, type SwipeRender, type TabGroup, type TabLike } from 'kitop/tabs';
 
 	let { children, data } = $props();
 	setContext('greeting', () => `Hello from the layout, load ${data.layoutLoads}`);
@@ -44,10 +44,15 @@
 	// What isn't saved in a page: the tests answer (tests/retain.test.ts), or the system asks.
 	let answers = $state<() => boolean | Promise<boolean>>();
 	$effect(() => void Object.assign(globalThis, { __setAnswers: (fn?: typeof answers) => (answers = fn) }));
+	// Which links open where they're dropped: a rule of the app's (tests/link-drag.test.ts).
+	let dragLinks = $state.raw<DragLinks>(true);
+	$effect(() => void Object.assign(globalThis, { __setDragLinks: (rule: DragLinks = true) => (dragLinks = rule) }));
 	beforeNavigate((navigation) => (globalThis as any).__guard?.(navigation));
 	onMount(() => void ((globalThis as any).__layouts = ((globalThis as any).__layouts ?? 0) + 1));
 
 	const threads = ['Voice models', 'Usage limits', 'Release notes', 'Native menus'];
+	// VITE_PANES_SPLIT=0: one bar for the window.
+	const split = import.meta.env.VITE_PANES_SPLIT !== '0';
 	const pathOf = (i: number) => `/threads/${i + 1}`;
 </script>
 
@@ -57,14 +62,15 @@
 
 <!-- Every tab in its own web view. Drag one to a side of a pane to split it, or use ⌘\ and ⇧⌘\. -->
 {#key account}
-	<WindowTabs page={children} newTab="/" split={import.meta.env.VITE_PANES_SPLIT !== '0'} restore={signedIn ? { key: account, windows: true } : true} {retain} keepAlive={['/live', '/live/[id]', '/numbers/[n=int]']} prewarm={import.meta.env.VITE_PANES_PREWARM === '1'} swipe={ownSwipe ? mySwipe : undefined} confirmReload={answers} bind:api={tabs} bind:value={active}>
-		{#snippet layout({ content, api })}
+	<WindowTabs page={children} newTab="/" {split} restore={signedIn ? { key: account, windows: true } : true} {retain} keepAlive={['/live', '/live/[id]', '/numbers/[n=int]']} prewarm={import.meta.env.VITE_PANES_PREWARM === '1'} swipe={ownSwipe ? mySwipe : undefined} confirmReload={answers} {dragLinks} bind:api={tabs} bind:value={active}>
+		{#snippet layout({ bar, content, api })}
 			<div class="shell">
 				<nav class="sidebar">
 					<a href="/" aria-current={current.url.pathname === '/' ? 'page' : undefined}>Overview</a>
 					<h2>Threads</h2>
 					{#each threads as title, i}
-						<!-- A link moves the active tab of the pane in focus; ⌘-click opens a tab. -->
+						<!-- A link moves the active tab of the pane in focus; ⌘-click opens a tab, and so does dragging
+						     it onto a bar, a side of a pane or, with `retain`, its middle. -->
 						<a href={pathOf(i)} aria-current={current.url.pathname === pathOf(i) ? 'page' : undefined}>{title}</a>
 					{/each}
 					<!-- keepAlive: its one tab, wherever it is. -->
@@ -75,7 +81,11 @@
 					<button onclick={() => api.split('bottom')}>Split down</button>
 					<button onclick={() => api.open('https://svelte.dev/docs/svelte/overview', { split: 'right', reuse: false })}>Svelte docs, beside</button>
 				</nav>
-				{@render content({ class: 'panes', bar: { class: 'pane-bar', label: 'Open pages' } })}
+				{#if split}
+					{@render content({ class: 'panes', bar: { class: 'pane-bar', label: 'Open pages' } })}
+				{:else}
+					<div class="one">{@render bar({ class: 'pane-bar', label: 'Open pages' })} {@render content({ class: 'panes' })}</div>
+				{/if}
 			</div>
 		{/snippet}
 

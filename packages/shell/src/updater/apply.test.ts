@@ -581,8 +581,7 @@ describe.if(sh)("opened while the helper is at its files", () => {
 		const at = Date.now();
 		expect(await s.giveWay({ single: true })).toBe(false);
 		expect(Date.now() - at).toBeLessThan(200);
-		await Bun.sleep(700);
-		expect(await s.giveWay({ single: true })).toBe(true);
+		await waitFor(() => s.giveWay({ single: true }));
 		s.second.kill();
 		await waitFor(async () => (await s.launches()).length);
 		expect(await s.launches()).toEqual(["2.0.0 --from the user's"]);

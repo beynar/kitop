@@ -14,8 +14,9 @@ import { callPlatform, onPlatform, platformReady, reducesMotion, STATE_CHANNEL, 
 import { onSaveBeforeQuit, savedTabs, tabsFile, type SavedTabs } from '../platform/app-files';
 import type { WindowAnimation } from '../platform/index';
 import { whenStopped } from './panes-drag.ts';
+import { linkDrag, type DragLinks } from './link-drag.ts';
 import { contentBox, deliverState, dropView, forgetMissed, navigateView, prepareView, navigationTaken, retargetView, viewComing, viewHistories, whenSettled, type GotoOptions } from './isolated.ts';
-import { PaneLayout, type PaneZone } from './panes.svelte.ts';
+import { PaneLayout, type PaneDrop, type PaneZone } from './panes.svelte.ts';
 import { viewSkeletons } from '../navigation/pending.svelte.ts';
 import { RetainedTabs, canRetain } from './retained/group.svelte.ts';
 import { watchGestures, type Swipe } from './swipe.svelte.ts';
@@ -72,6 +73,9 @@ export interface TabsOptions<T extends TabLike = TabLike> {
 	retain?: boolean | { max?: number; history?: 'window' | 'tab' };
 	/** Tabs can be dragged to another place in the bar. Default true. */
 	reorderable?: boolean;
+	/** A link dragged onto a bar, a side of a pane or its middle opens in a tab there: `true` (the default)
+	 *  for the links ⌘-click opens in a tab, or your own rule: what `open()` takes, or null. */
+	dragLinks?: DragLinks;
 	/** A new tab (⌘T, the + button) — without it, no new-tab affordance. */
 	newTab?: () => TabInit<T>;
 	/** Drag a tab out of the window: into a new window, or onto another window's bar. A function
@@ -281,6 +285,8 @@ export class TabGroup<T extends TabLike = TabLike> {
 	#store: TabStore<T>;
 	/** Where the tabs are on screen (`split`), else null. */
 	readonly panes: PaneLayout | null;
+	/** Where a link dragged over the window's one bar would land (in panes: `panes.drop`). */
+	barDrop = $state.raw<{ index: number; x: number } | null>(null);
 	/** Its tabs keep their page in the window (`retain`). */
 	readonly retains: boolean;
 	/** Those pages, in the browser. */
@@ -632,8 +638,9 @@ export class TabGroup<T extends TabLike = TabLike> {
 
 	/** Open a tab — a path or a URL, or a tab — right after the active one by default. An existing
 	 *  id is activated instead, and so is a kept-alive route already open unless `reuse: false`
-	 *  (another one: ⌘-click, a middle click, target="_blank"). */
-	open(target: string | TabInit<T>, opts: { activate?: boolean; background?: boolean; index?: number; reuse?: boolean; pane?: string; split?: PaneZone } = {}): T {
+	 *  (another one: ⌘-click, a middle click, target="_blank"). In panes, `at` is where a drop lands, as
+	 *  `place()` takes it: a place in a bar, the middle of a pane, a side of it or of them all. */
+	open(target: string | TabInit<T>, opts: { activate?: boolean; background?: boolean; index?: number; reuse?: boolean; pane?: string; split?: PaneZone; at?: PaneDrop } = {}): T {
 		const init = (typeof target === 'string' ? (/^[a-z][a-z0-9+.-]*:/i.test(target) ? { url: target } : { path: target }) : target) as TabInit<T>;
 		if (opts.background) opts = { ...opts, activate: false };
 		const kept = opts.reuse !== false && init.path !== undefined && this.keepsAlive(init.path);
@@ -648,10 +655,13 @@ export class TabGroup<T extends TabLike = TabLike> {
 		if (this.panes) {
 			const activate = opts.activate !== false;
 			this.#syncDirection();
-			if (opts.split) this.panes.addBeside(tab.id, opts.pane, opts.split, activate);
+			const drop = opts.at;
+			const zone = drop ? ('zone' in drop ? drop.zone : undefined) : opts.split;
+			const target = drop ? (drop.kind === 'root' ? null : drop.pane) : opts.pane;
+			if (zone) this.panes.addBeside(tab.id, target, zone, activate);
 			else {
-				const into = (opts.pane && this.panes.pane(opts.pane)) || this.panes.focused;
-				const at = opts.index ?? (into.active ? into.tabs.indexOf(into.active) + 1 : into.tabs.length);
+				const into = (target && this.panes.pane(target)) || this.panes.focused;
+				const at = (drop?.kind === 'bar' ? drop.index : opts.index) ?? (into.active ? into.tabs.indexOf(into.active) + 1 : into.tabs.length);
 				const pinned = into.tabs.filter((id) => this.get(id)?.pinned).length;
 				this.panes.add(tab.id, { pane: into.id, index: Math.max(pinned, at), activate });
 			}
@@ -1310,10 +1320,11 @@ export class TabGroup<T extends TabLike = TabLike> {
 		return this.#detachable();
 	}
 
-	/** Wire the group to the page and the window (<WindowTabs> does); returns the cleanup. */
+	/** Wire the group to the page and the window (<WindowTabs> does, in an effect); returns the cleanup. */
 	connect(): () => void {
 		if (!isPage || this.embedded) return () => {};
-		if (this.#connections++ === 0) this.#disconnect = this.#wire();
+		// Once: an option that changes later isn't the saved tabs to bring back again.
+		if (this.#connections++ === 0) this.#disconnect = untrack(() => this.#wire());
 		return () => {
 			if (--this.#connections === 0) this.#disconnect?.();
 		};
@@ -1404,6 +1415,12 @@ export class TabGroup<T extends TabLike = TabLike> {
 					if (title && platformReady()) void callPlatform('window', 'setTitle', { title }).catch(() => {});
 					// In panes no route of the window's page gives it a <title>: it names the document too.
 					if (title && this.#viewPanes && isPage) document.title = title;
+				});
+				// `prewarm` turned on or off since the start.
+				const prewarm = $derived(!!this.options.prewarm);
+				$effect(() => {
+					if (!prewarm) untrack(() => this.#dropSpare());
+					else if (restored && warm) untrack(() => this.#warm());
 				});
 				// A pane's active tab isn't always one activated (a tab closed, moved away, restored).
 				if (this.retained)
@@ -1737,8 +1754,10 @@ export class TabGroup<T extends TabLike = TabLike> {
 		// acts on it.
 		let menu = false;
 		if (platformReady()) {
-			const items = [
-				...(this.canCreate ? [{ id: 'tabs:new', label: 'New Tab', accelerator: 'CmdOrCtrl+T' }] : []),
+			const creates = $derived(this.canCreate);
+			const detaches = $derived(this.#detachable());
+			const items = () => [
+				...(creates ? [{ id: 'tabs:new', label: 'New Tab', accelerator: 'CmdOrCtrl+T' }] : []),
 				{ id: 'tabs:reload', label: 'Reload Tab', accelerator: 'CmdOrCtrl+R' },
 				{ id: 'tabs:close', label: 'Close Tab', accelerator: 'CmdOrCtrl+W' },
 				{ id: 'tabs:reopen', label: 'Reopen Closed Tab', accelerator: 'CmdOrCtrl+Shift+T' },
@@ -1763,15 +1782,19 @@ export class TabGroup<T extends TabLike = TabLike> {
 					: []),
 				{ type: 'separator' },
 				{ id: 'tabs:focus-bar', label: 'Focus Tab Bar', accelerator: 'F6' },
-				...(this.#detachable() ? [{ type: 'separator' }, { id: 'tabs:detach', label: 'Move Tab to New Window' }] : []),
+				...(detaches ? [{ type: 'separator' }, { id: 'tabs:detach', label: 'Move Tab to New Window' }] : []),
 			];
 			const insert = () =>
 				// `tabs`: this window has some, so Close Tab and Reload Tab have their shortcuts before Window > Close and View > Reload.
-				void callPlatform('menu', 'insert', { name: 'Tab', items, tabs: true }).then(
+				void callPlatform('menu', 'insert', { name: 'Tab', items: items(), tabs: true }).then(
 					() => (menu = true),
 					() => (menu = false),
 				);
-			insert();
+			cleanups.push(
+				$effect.root(() => {
+					$effect(insert);
+				}),
+			);
 			// Its page without them from now on: the shortcuts are the window's again. The menu stays, for the other windows.
 			cleanups.push(() => void callPlatform('menu', 'insert', { name: 'Tab', tabs: false }).catch(() => {}));
 			// The app's menu replaced: it goes in the new one.
@@ -1801,6 +1824,7 @@ export class TabGroup<T extends TabLike = TabLike> {
 		};
 		addEventListener('keydown', keys, true);
 		cleanups.push(() => removeEventListener('keydown', keys, true));
+		cleanups.push(linkDrag(this));
 		// ⌘-click / middle-click on an app link: a new tab, in the background.
 		// App links: ⌘-click / middle click → a tab in the background, target="_blank" → a tab in
 		// front, a kept-alive route → its own tab (the one already open, or a new one).

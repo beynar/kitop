@@ -66,6 +66,7 @@ From there, it's links:
 | ⇧⌘W | Close the window, where the menu bar has a Close item on ⌘W (the `close` role), as macOS's default one does |
 | ⇧⌘T | Open the last closed tab again |
 | Drag a tab, or ⇧← ⇧→ on it | Reorder. A regular route tab can move to another window's bar; with at least two tabs, dragging it outside opens a new window. Kept-alive and external tabs stay in their window |
+| Drag a link onto the bar | A new tab on it, where the line is, in front. In panes, onto a side or the middle of a pane too: see [Drag a link to the tabs](#drag-a-link-to-the-tabs) |
 | Back / Forward | The browser's history, shared by the tabs, or [each tab's own](#back-and-forward-in-each-tab) |
 | Enter on a tab, F6 | Into what it shows; F6 goes back and forth between that and the bar. See [Accessibility](/ui/accessibility#the-keyboard-in-windowtabs) |
 
@@ -194,6 +195,7 @@ A view is drawn over the page: your page's popovers and dialogs can't cover a ke
     resizeLabel: { type: "string", default: "'Resize panes'", description: "Accessible name of the line between two panes." },
     restore: { type: "boolean | 'windows' | { key: string; windows?: boolean }", default: "true", description: "Restore the main window's tabs at the next launch; with `'windows'`, also the windows tabs were dragged to: see [Restore the windows too](#restore-the-windows-too). `key`: only for the same user, see [Whose tabs they are](#whose-tabs-they-are)." },
     detachable: { type: "boolean | (tab) => boolean", default: "true", description: "Move regular route tabs between windows. Kept-alive and external tabs cannot detach; opening a new window requires at least two tabs." },
+    dragLinks: { type: "boolean | (link: HTMLAnchorElement) => string | null", default: "true", description: "Links dragged onto the tabs open there. A function says what a link opens, or null: see [Drag a link to the tabs](#drag-a-link-to-the-tabs)." },
     windowAnimation: { type: "boolean | WindowAnimation", default: "true", description: "How the window a tab is dragged into comes in (macOS): see [Animation](/ui/windows#animation)." },
     prewarm: { type: "boolean", default: "false", description: "Keep an extra view ready for the next kept-alive tab: it opens without starting a process or the app — any kept-alive route, by SvelteKit's router." },
     maxViews: { type: "number", description: "Views running at once (kept-alive tabs, other sites): beyond, the least recently shown one is suspended (`data-suspended` on its tab) and its page loads again when shown. The system short of memory (macOS) suspends every hidden one. The active view and the view still on screen are retained during a switch; prewarmed views are separate from this limit. Default: no limit." },
@@ -473,6 +475,7 @@ The panes fill the box they're given and have no look of their own, so give them
 | Drags a tab to a side of a pane, or ⌥← ⌥→ ⌥↑ ⌥↓ on it | A new pane on that side. The pane's view makes room while the tab is over it, showing where the new pane goes |
 | Drags a tab to the middle of a pane, or onto its bar, or ⌥PageUp ⌥PageDown on it | The tab joins that pane (with the keys: the one before or after) |
 | Drags a tab along the bottom, left or right edge of the panes | A new pane along that whole side of the window |
+| Drags a link onto a bar, a side of a pane or its middle, or an edge of the panes | With [`retain`](#keep-the-pages): a new tab there, in front. Nothing takes the place of an open page. See [Drag a link to the tabs](#drag-a-link-to-the-tabs) |
 | Drags a tab out of the window | An app route opens in a new window, its page starting again |
 | Presses Escape while dragging | Nothing moves |
 | Drags the line between two panes | Resizes those two, down to `minPaneSize`; Escape puts them back. With the focus on it: the arrow keys, Home and End. A double click, or Enter, makes the two equal |
@@ -508,6 +511,7 @@ From your code, `api` has the tabs as usual, and `api.panes` the panes:
 ```ts
 api.open('https://svelte.dev/docs', { split: 'right' }); // a new pane beside the one in focus
 api.open('/reports', { pane: api.panes.panes[0].id });   // in a given pane
+api.open('/reports', { at: { kind: 'root', zone: 'right' } }); // where a drop lands, here beside all the panes
 api.split('bottom');                                      // `newTab`, in a new pane below
 api.focus(paneId);
 api.focusPane(1);                                         // the next pane
@@ -529,7 +533,7 @@ The panes only lay out: style them with these attributes, or `class` on `content
 	--sd-pane-splitter: transparent;        /* the line, at rest */
 	--sd-pane-splitter-hover: #5f62ef80;    /* under the pointer, or with the keyboard's focus */
 	--sd-pane-splitter-active: #5f62ef;     /* being dragged */
-	--sd-pane-drop: #5f62ef59;              /* where a dragged tab will land */
+	--sd-pane-drop: #5f62ef59;              /* where a dragged tab or link will land */
 }
 ```
 
@@ -539,7 +543,7 @@ The panes only lay out: style them with these attributes, or `class` on `content
 | `[data-sd-pane]`, with `[data-focused]`, `[data-top]`, `[data-right]`, `[data-bottom]`, `[data-left]` (the sides of the panes it touches) | A pane |
 | `[data-sd-pane-body]` | Where its tab's view goes: give it a background for while a page loads |
 | `[data-sd-splitter]` (`row` or `column`), with `[data-dragging]` | The line between two panes |
-| `[data-sd-pane-drop]` | Where a dragged tab will land |
+| `[data-sd-pane-drop]` | Where a dragged tab or link will land |
 | `[data-sd-tab-ghost]` | The tab following the pointer |
 | `html[data-sd-pane-dragging]`, `html[data-sd-pane-resizing]` | While dragging, while resizing |
 
@@ -552,6 +556,52 @@ The panes only lay out: style them with these attributes, or `class` on `content
 - When the window is too small for every pane at `minPaneSize`, panes keep their proportions and go under it. The system slows the timers of a tab not on screen.
 - `split` is set once, at start. The window's own route isn't rendered: its server `load` still runs at launch, so keep the root route light.
 
+## Drag a link to the tabs
+
+A link of your app can be dragged to where it should open: a sidebar's, one in a page, a row that leads to a record.
+
+| Dropped on | It opens |
+| --- | --- |
+| A tab bar | In a new tab where the line is, in front |
+| A side of a pane, or the bottom, left or right edge of the panes | In a new pane there, shown by the same tint as for a tab |
+| The middle of a pane | In a new tab of that pane, in front |
+
+Without `split`, the bar is the only place. It's always a new tab, never in place of an open page. With [`retain`](#keep-the-pages), the page that was there keeps what was typed in it. Escape, or a drop anywhere else, changes nothing.
+
+By default these are the links ⌘-click opens in a tab: your app's own addresses, without `download`. `dragLinks` is for another rule. It's called when a link is pressed or its drag starts, and returns what `api.open()` takes, or `null` for a link that isn't for the tabs:
+
+```svelte
+<WindowTabs
+	page={children}
+	split
+	retain
+	dragLinks={(link) => {
+		const url = new URL(link.href);
+		// The website's addresses, copied in a document, open in the app too.
+		if (url.origin !== location.origin && url.origin !== 'https://app.example.com') return null;
+		return url.pathname.startsWith('/admin') ? null : url.pathname + url.search;
+	}}
+/>
+```
+
+`dragLinks={false}` turns it off. A link with `draggable="false"` isn't dragged at all.
+
+### With your own drag and drop
+
+The system's drag goes on as it would without the tabs, so a page's own places for a link still work, and come first:
+
+- Over a page, whatever takes the link there keeps it: an element whose `dragover` is prevented, as drag and drop asks of any target, or a text field. The tabs draw nothing meanwhile. Only prevent what you take: a page that prevents every `dragover`, for files for example, takes the links too. Test `event.dataTransfer.types` first.
+- A tab bar is always the tabs'.
+- A link that's already draggable with a library, in a sidebar the user reorders for example, can also go to the tabs. This works with [Pragmatic drag and drop](https://atlassian.design/components/pragmatic-drag-and-drop/), its `preventUnhandled` included. Over the sidebar the library has it, over the tabs they do. The library's `onDrop` then has no target. While `preventUnhandled` is on, a text field doesn't get the link either: the library prevents that too.
+
+The link's name follows the pointer, as a tab, where the system would show its address. It's the link's `aria-label`, or its first line of text. Style it with [`[data-sd-link-drag]`](#styling), or call `setDragImage()` in your own `dragstart` and yours is used.
+
+Only the tabs' places are measured while the pointer moves, and nothing is written in the page until the place changes, so heavy pages aren't laid out again.
+
+The link and the place have to be in the window's page. A tab in a web view of its own (a `keepAlive` route, another site, every tab of `split` without `retain`) hears the drag itself: a link dropped over it opens nothing and its page stays, unless that page takes it, and a link of that page can't be dragged to the tabs. Bars work in every case. An `<iframe>` is the same.
+
+From the keyboard: ⌘-click opens a link in a tab, and ⌥← ⌥→ ⌥↑ ⌥↓ on that tab puts it in a pane. See [Accessibility](/ui/accessibility#the-keyboard-in-windowtabs).
+
 ## Styling
 
 The bar only lays out (zero-specificity styles): style it with `class` and the state attributes.
@@ -561,7 +611,8 @@ The bar only lays out (zero-specificity styles): style it with `class` and the s
 | `[data-sd-tabbar]` | The bar; its `gap` spaces the tabs |
 | `[data-sd-tabs]` | The strip that lays out the tabs. `[role=tablist]` is inside it and has no box: it holds only the tabs, so the + and your snippets aren't items of the list |
 | `[role=tab]`, `[data-active]`, `[data-pinned]`, `[data-suspended]`, `[data-dragging]` | A tab and its states (`data-suspended`: its view closed to free memory) |
-| `[data-sd-tab-drop]` | The line where a dragged tab lands (`--sd-tab-drop-color`, default `Highlight`) |
+| `[data-sd-tab-drop]` | The line where a dragged tab or link lands (`--sd-tab-drop-color`, default `Highlight`) |
+| `[data-sd-link-drag]` | The name of a dragged link, under the pointer. It's put in `<body>`, for the time the system takes its picture: style it in a global stylesheet |
 | `[data-sd-tab-title]`, `[data-sd-tab-close]` | The default content. The × isn't a button: it's for the pointer, out of the accessibility tree |
 | `[data-sd-tab-new]` | The + button |
 | `[data-sd-swipe]`, `[data-ready]`, `[data-sd-swipe-bubble]` | [The swipe](#the-swipe): `back` or `forward`, full, and the default bubble (`--sd-swipe-progress`, `--sd-swipe-x`, `--sd-swipe-y`) |

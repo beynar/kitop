@@ -15,7 +15,8 @@ function app(seen: Omit<Scene, "at" | "path"> | null, url: string | null) {
 	initPlatformForTests({
 		platformCall(request: string) {
 			const { id, service, op } = JSON.parse(request);
-			const value = `${service}.${op}` === "app._scene" ? seen : { url };
+			// Nothing else: another file's first call may come here.
+			const value = { "app._scene": seen, "webview.getInfo": { url } }[`${service}.${op}`];
 			queueMicrotask(() => deliverPlatformEvent("platformResult", value ? { id, ok: true, value } : { id, ok: false, error: { code: "unknown", message: "no" } }));
 			return JSON.stringify({ pending: true });
 		},

@@ -38,7 +38,7 @@ export type PaneNode = PaneLeaf | PaneSplit;
 /** How thick a boundary is, by the direction of its split (px). */
 export type PaneGaps = { row: number; column: number };
 
-/** Where a dragged tab lands. */
+/** Where a dragged tab, or a dragged link, lands. */
 export type PaneDrop =
 	| { kind: 'bar'; pane: string; index: number; x: number }
 	| { kind: 'center'; pane: string }
@@ -56,7 +56,7 @@ const MAX_DEPTH = 32;
 export class PaneLayout {
 	root = $state<PaneNode>(leaf('p0'));
 	focusedId = $state('p0');
-	/** Where the tab being dragged would land. */
+	/** Where the tab or the link being dragged would land. */
 	drop = $state<PaneDrop | null>(null);
 	/** Bumped when panes move without a tab changing: their views follow. */
 	revision = $state(0);
@@ -116,13 +116,13 @@ export class PaneLayout {
 		return pane;
 	}
 
-	/** Put a tab not in a pane yet in a new one beside `target` (the focused pane if it's gone).
-	 *  `focus` false: for a tab opened in the background. */
-	addBeside(tab: string, target: string | undefined, zone: PaneZone, focus = true): void {
+	/** Put a tab not in a pane yet in a new one beside `target` (the focused pane if it's gone), or beside
+	 *  everything (`target` null). `focus` false: for a tab opened in the background. */
+	addBeside(tab: string, target: string | null | undefined, zone: PaneZone, focus = true): void {
 		// Nothing to be beside: the only pane, empty, takes it.
 		if (this.root.type === 'pane' && !this.root.tabs.length) return void this.add(tab, { pane: this.root.id });
 		const fresh = leaf(paneId(), [tab], tab);
-		this.#insert(fresh, target && this.pane(target) ? target : this.focused.id, zone);
+		this.#insert(fresh, target === null || (target && this.pane(target)) ? target : this.focused.id, zone);
 		if (focus) this.focusedId = fresh.id;
 	}
 

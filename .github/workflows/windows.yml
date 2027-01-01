@@ -217,6 +217,12 @@ jobs:
         env:
           PANES_APP: ${{ github.workspace }}\panes
         run: bun test --timeout 60000 tests/history.test.ts
+      - name: A link dragged onto the tabs, with the mouse
+        if: ${{ !cancelled() }}
+        working-directory: examples/panes
+        env:
+          PANES_APP: ${{ github.workspace }}\panes
+        run: bun test --timeout 60000 tests/link-drag.test.ts
       - name: The tabs of the last launch, and what the window is opened for
         if: ${{ !cancelled() }}
         working-directory: examples/panes

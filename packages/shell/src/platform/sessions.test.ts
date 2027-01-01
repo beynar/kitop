@@ -7,6 +7,8 @@ const mockPlatform = () => {
 	t.requests.length = 0;
 	return t;
 };
+/** What was asked, without what a setter another test's file watches says of itself (watchPlatformOp). */
+const asked = (t: PlatformTransport) => t.requests.filter((r) => r.service !== 'events');
 import { sessions } from './sessions';
 import { webview, view, windows, popover } from './index';
 
@@ -48,7 +50,7 @@ test('all view constructors carry the session and recovery; webview controls acc
 	await view.create({ session: 'account', recovery: 'manual', route: '/', bounds: { x: 0, y: 0, width: 100, height: 100 } });
 	await webview.setRecovery('manual', { viewId: 'preview' });
 	await webview.reload({ viewId: 'preview' });
-	for (const r of t.requests.slice(0, 3)) expect(r.args).toMatchObject({ session: 'account', recovery: 'manual' });
-	expect(t.requests[3]?.args).toEqual({ viewId: 'preview', recovery: 'manual' });
-	expect(t.requests[4]?.args).toEqual({ viewId: 'preview' });
+	for (const r of asked(t).slice(0, 3)) expect(r.args).toMatchObject({ session: 'account', recovery: 'manual' });
+	expect(asked(t)[3]?.args).toEqual({ viewId: 'preview', recovery: 'manual' });
+	expect(asked(t)[4]?.args).toEqual({ viewId: 'preview' });
 });

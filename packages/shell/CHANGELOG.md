@@ -2,6 +2,14 @@
 
 Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.dev/reference/versioning) says what each kind of release may change.
 
+## 0.1.18
+
+- A link dragged onto the tabs opens there, with `<WindowTabs>`: on a bar, in a new tab where the line is; with `split` and `retain`, on a side of a pane or an edge of the window in a new pane, on the middle of a pane in a new tab, in front. It never takes the place of an open page. What takes links in your pages (a folder, a list to reorder, a text field) keeps them, and a link already draggable with Pragmatic drag and drop goes to the tabs too. See [Drag a link to the tabs](https://kitop.beynar.workers.dev/ui/tabs#drag-a-link-to-the-tabs).
+- `dragLinks` says which links, and what they open. By default, those ⌘-click opens in a tab. `dragLinks={false}` turns it off.
+- `api.open(path, { at })` opens a tab where a drop lands: a place in a bar, the middle of a pane, a side of it or of all the panes.
+- Fixed: when a prop of `<WindowTabs>` changed while the app was running, the tabs went back to the ones last saved. A tab opened or closed just before was undone.
+- Fixed, on Linux: a link dragged from another page and let go on a tab in its own web view loaded in place of that tab's page. It's refused now, on every page with `<WindowTabs>`, unless the page takes it.
+
 ## 0.1.17
 
 - An app can keep itself up to date without anyone noticing: `update.download()` prepares a version while the app goes on, and `host.update.install({ relaunch: 'background' })` installs it. The app comes back behind the others, without the keyboard, on the page it had left, and every window is where it was: same place, same size, same order, minimized, hidden or on another desktop if it was. It refuses with `busy` when something would be lost: a page that isn't saved, a job, a download, a call, a dialog. See [Without interrupting](https://kitop.beynar.workers.dev/shipping/self-update#without-interrupting).

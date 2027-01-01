@@ -138,6 +138,10 @@ jobs:
           VITE_PANES_RETAIN=1 bunx --bun vite build
           bun test --timeout 60000 tests/retain.test.ts
           bun test --timeout 60000 tests/restore.test.ts
+      - name: A link dragged onto the tabs, with the mouse
+        if: ${{ !cancelled() }}
+        working-directory: examples/panes
+        run: bun test --timeout 60000 tests/link-drag.test.ts
       - name: Back and forward in each tab, by hand too
         if: ${{ !cancelled() }}
         working-directory: examples/panes

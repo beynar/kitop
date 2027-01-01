@@ -44,6 +44,7 @@ export VITE_PANES_RETAIN=1
 bunx --bun vite build 2>&1 | grep -E " error|✓ /" | tail -1
 XDG_DATA_HOME="$(mktemp -d)" bun test --timeout 60000 tests/retain.test.ts
 XDG_DATA_HOME="$(mktemp -d)" bun test --timeout 60000 tests/restore.test.ts
+DESKTOP_TEST_MOUSE=1 XDG_DATA_HOME="$(mktemp -d)" bun test --timeout 60000 tests/link-drag.test.ts
 A11Y_APP=panes A11Y_RETAIN=1 bun test --timeout 60000 /work/packages/shell/test/docker/a11y.test.ts
 XDG_DATA_HOME="$(mktemp -d)" RETAIN_DEV=1 bun test --timeout 60000 tests/retain.test.ts
 # Each tab with its own history.
@@ -53,6 +54,7 @@ unset VITE_PANES_RETAIN
 # One bar, its tabs navigating.
 VITE_PANES_SPLIT=0 bunx --bun vite build 2>&1 | grep -E " error|✓ /" | tail -1
 XDG_DATA_HOME="$(mktemp -d)" bun test --timeout 60000 tests/restore.test.ts
+DESKTOP_TEST_MOUSE=1 VITE_PANES_SPLIT=0 XDG_DATA_HOME="$(mktemp -d)" bun test --timeout 60000 tests/link-drag.test.ts
 
 # Under vite dev, with only what's known to pass: `tests/tabs.test.ts` has two failures of its own.
 prepare dashboard

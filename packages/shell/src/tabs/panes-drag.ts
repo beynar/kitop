@@ -5,7 +5,7 @@
 import { callPlatform } from '../platform/bus';
 import { pointerDrag } from './pointer-drag.ts';
 import { decodedPath, plainRouteId, routeMatcher, type TabGroup, type TabLike } from './tabs.svelte.ts';
-import type { PaneDrop, PaneZone } from './panes.svelte.ts';
+import type { PaneDrop, PaneLayout, PaneZone } from './panes.svelte.ts';
 
 /** How far a press moves before it's a drag (px). */
 const THRESHOLD = 4;
@@ -29,8 +29,27 @@ function sideOf(r: Rect, x: number, y: number): PaneZone | null {
 	return d < SIDE ? zone : null;
 }
 
-/** Where a tab let go at a point lands, if anywhere. */
-export function dropAt(tabs: TabGroup<any>, id: string, x: number, y: number): PaneDrop | null {
+/** A pane's element: by its body's id, as looking for an attribute can go through every page. */
+const paneElement = (tabs: TabGroup<any>, pane: string) => document.getElementById(`${tabs.id}-pane-body-${pane}`)?.parentElement;
+const barOf = (tabs: TabGroup<any>, pane: string) => paneElement(tabs, pane)?.querySelector(':scope > [data-sd-tabbar]');
+
+/** The place in a bar of what's over it: after every tab whose middle it passed, in the bar's order, and
+ *  never before the `pinned` ones. `not`: the tab being dragged, if it's one. */
+export function placeInBar(bar: Element, x: number, rtl: boolean, pinned: number, not?: string): { index: number; x: number } {
+	const stripEl = bar.querySelector('[data-sd-tabs]')!;
+	const strip = stripEl.getBoundingClientRect();
+	const others = [...bar.querySelectorAll<HTMLElement>('[data-sd-tablist] > [role=tab]')].filter((t) => t.id !== not).map((t) => t.getBoundingClientRect());
+	const index = Math.max(pinned, others.filter((r) => (rtl ? x < r.left + r.width / 2 : x > r.left + r.width / 2)).length);
+	const near = (r: DOMRect) => (rtl ? r.left : r.right);
+	const far = (r: DOMRect) => (rtl ? r.right : r.left);
+	const a = others[index - 1];
+	const b = others[index];
+	const edge = a && b ? (near(a) + far(b)) / 2 : b ? far(b) : a ? near(a) : rtl ? strip.right : strip.left;
+	return { index, x: edge - strip.left + stripEl.scrollLeft };
+}
+
+/** Where a tab let go at a point lands, if anywhere. `id` null: a tab that isn't there yet (a link's). */
+export function dropAt(tabs: TabGroup<any>, id: string | null, x: number, y: number): PaneDrop | null {
 	const panes = tabs.panes!;
 	const root = document.querySelector(`[data-sd-panes="${tabs.id}"]`)?.getBoundingClientRect();
 	if (!root || !inside(root, x, y)) return null;
@@ -38,30 +57,20 @@ export function dropAt(tabs: TabGroup<any>, id: string, x: number, y: number): P
 	// there to go beside. A bar wins over it.
 	const edge: PaneZone | null = panes.panes.length < 2 ? null : x - root.left < ROOT_EDGE ? 'left' : root.right - x < ROOT_EDGE ? 'right' : root.bottom - y < ROOT_EDGE ? 'bottom' : null;
 	for (const pane of panes.panes) {
-		const bar = document.querySelector(`[data-sd-pane="${pane.id}"] > [data-sd-tabbar]`);
+		const bar = barOf(tabs, pane.id);
 		if (bar && inside(bar.getBoundingClientRect(), x, y)) {
-			const stripEl = bar.querySelector('[data-sd-tabs]')!;
-			const strip = stripEl.getBoundingClientRect();
-			const others = [...bar.querySelectorAll<HTMLElement>('[data-sd-tablist] > [role=tab]')].filter((t) => t.id !== `${tabs.id}-tab-${id}`).map((t) => t.getBoundingClientRect());
-			const rtl = panes.rtl;
 			const pinned = pane.tabs.filter((t) => t !== id && tabs.get(t)?.pinned).length;
-			// After every tab whose middle it passed, in the bar's order; never before a pinned one.
-			const index = Math.max(pinned, others.filter((r) => (rtl ? x < r.left + r.width / 2 : x > r.left + r.width / 2)).length);
-			const near = (r: DOMRect) => (rtl ? r.left : r.right);
-			const far = (r: DOMRect) => (rtl ? r.right : r.left);
-			const a = others[index - 1];
-			const b = others[index];
-			const edge = a && b ? (near(a) + far(b)) / 2 : b ? far(b) : a ? near(a) : rtl ? strip.right : strip.left;
-			return { kind: 'bar', pane: pane.id, index, x: edge - strip.left + stripEl.scrollLeft };
+			return { kind: 'bar', pane: pane.id, ...placeInBar(bar, x, panes.rtl, pinned, `${tabs.id}-tab-${id}`) };
 		}
 	}
 	if (edge) return { kind: 'root', zone: edge };
 	for (const pane of panes.panes) {
-		const box = document.querySelector(`[data-sd-pane="${pane.id}"] > [data-sd-pane-body]`)?.getBoundingClientRect();
+		const box = document.getElementById(`${tabs.id}-pane-body-${pane.id}`)?.getBoundingClientRect();
 		if (!box || !inside(box, x, y)) continue;
-		const zone = sideOf(box, x, y);
+		// A pane with no tab has nothing to go beside.
+		const zone = pane.tabs.length ? sideOf(box, x, y) : null;
 		const drop: PaneDrop = zone ? { kind: 'side', pane: pane.id, zone } : { kind: 'center', pane: pane.id };
-		return panes.allows(id, drop) ? drop : null;
+		return id === null || panes.allows(id, drop) ? drop : null;
 	}
 	return null;
 }
@@ -71,8 +80,9 @@ const AUTOSCROLL_EDGE = 28;
 const AUTOSCROLL_STEP = 16;
 const AUTOSCROLL_TICK = 40;
 function scrollBarAt(tabs: TabGroup<any>, x: number, y: number, steps: number): boolean {
-	for (const pane of tabs.panes!.panes) {
-		const strip = document.querySelector(`[data-sd-pane="${pane.id}"] > [data-sd-tabbar] [data-sd-tabs]`);
+	const bars = tabs.panes ? tabs.panes.panes.map((p) => barOf(tabs, p.id)) : [document.querySelector('[data-sd-tabbar]')];
+	for (const bar of bars) {
+		const strip = bar?.querySelector('[data-sd-tabs]');
 		if (!strip || strip.scrollWidth <= strip.clientWidth) continue;
 		const r = strip.getBoundingClientRect();
 		if (!inside(r, x, y)) continue;
@@ -82,6 +92,36 @@ function scrollBarAt(tabs: TabGroup<any>, x: number, y: number, steps: number): 
 		return strip.scrollLeft !== before;
 	}
 	return false;
+}
+
+/** What's dragged, followed: `show` draws where it would land, as the pointer moves, and as a bar it rests
+ *  at the end of goes on scrolling. */
+export function followDrag(tabs: TabGroup<any>, show: (x: number, y: number) => void): { move: (x: number, y: number) => void; stop: () => void } {
+	let scrolling: ReturnType<typeof setInterval> | undefined;
+	let pointer = { x: 0, y: 0 };
+	return {
+		move(x, y) {
+			pointer = { x, y };
+			show(x, y);
+			// By the time gone by, not the ticks: a busy or throttled page gets far fewer than it asks for.
+			let last = performance.now();
+			scrolling ??= setInterval(() => {
+				const now = performance.now();
+				const steps = Math.max(1, Math.round((now - last) / AUTOSCROLL_TICK));
+				last = now;
+				if (scrollBarAt(tabs, pointer.x, pointer.y, steps)) show(pointer.x, pointer.y);
+			}, AUTOSCROLL_TICK);
+		},
+		stop() {
+			clearInterval(scrolling);
+			scrolling = undefined;
+		},
+	};
+}
+
+/** The same place as the last time: nothing is drawn, nor laid out, again. */
+export function showDrop(panes: PaneLayout, drop: PaneDrop | null): void {
+	if (JSON.stringify(drop) !== JSON.stringify(panes.drop)) panes.drop = drop;
 }
 
 type KitNavigation = { from: { url: URL } | null; to: { url: URL; route?: { id: string | null } } | null; type: string; cancel: () => void };
@@ -97,12 +137,9 @@ export interface PaneTabDragParams {
 export function paneTabDrag(node: HTMLElement, params: PaneTabDragParams) {
 	let p = params;
 	let ghost: HTMLElement | null = null;
-
-	let scrolling: ReturnType<typeof setInterval> | undefined;
-	let pointer = { x: 0, y: 0 };
+	const followed = followDrag(p.tabs, (x, y) => showDrop(p.tabs.panes!, dropAt(p.tabs, p.tab.id, x, y)));
 	const stop = () => {
-		clearInterval(scrolling);
-		scrolling = undefined;
+		followed.stop();
 		ghost?.remove();
 		ghost = null;
 		document.documentElement.removeAttribute('data-sd-pane-dragging');
@@ -124,17 +161,7 @@ export function paneTabDrag(node: HTMLElement, params: PaneTabDragParams) {
 		},
 		onMove({ x, y }) {
 			if (ghost) ghost.style.transform = `translate(${x + 12}px, ${y + 8}px)`;
-			pointer = { x, y };
-			p.tabs.panes!.drop = dropAt(p.tabs, p.tab.id, x, y);
-			// The pointer resting at the end of a bar: it goes on scrolling.
-			// By the time gone by, not the ticks: a busy or throttled page gets far fewer than it asks for.
-			let last = performance.now();
-			scrolling ??= setInterval(() => {
-				const now = performance.now();
-				const steps = Math.max(1, Math.round((now - last) / AUTOSCROLL_TICK));
-				last = now;
-				if (scrollBarAt(p.tabs, pointer.x, pointer.y, steps)) p.tabs.panes!.drop = dropAt(p.tabs, p.tab.id, pointer.x, pointer.y);
-			}, AUTOSCROLL_TICK);
+			followed.move(x, y);
 		},
 		onEnd({ event, x, y }) {
 			const drop = dropAt(p.tabs, p.tab.id, x, y);

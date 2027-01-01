@@ -116,6 +116,23 @@ test("panes: a pane that's gone: the tab opens anyway, in a pane", () => {
   expect(panes.paneOf(other.id)).toBeDefined();
 });
 
+test("panes: open() where a drop lands", () => {
+  const { tabs, panes } = split({ keepAlive: ["/kept"] });
+  const named = (id: string) => ({ id, title: id, board: id });
+  tabs.open(named("bar"), { at: { kind: "bar", pane: "p0", index: 0, x: 0 } });
+  expect(panes.pane("p0")!.tabs).toEqual(["bar", "a", "b"]);
+  expect(tabs.activeId).toBe("bar");
+  tabs.open(named("side"), { at: { kind: "side", pane: "p0", zone: "right" } });
+  tabs.focus("p0");
+  tabs.open(named("middle"), { at: { kind: "center", pane: panes.paneOf("side")!.id } });
+  expect(panes.panes.map((p) => [p.tabs, p.active])).toEqual([[["bar", "a", "b"], "bar"], [["side", "middle"], "middle"]]);
+  tabs.open(named("root"), { at: { kind: "root", zone: "bottom" } });
+  expect(panes.root.type === "split" && [panes.root.direction, panes.root.children.length]).toEqual(["column", 2]);
+  expect([panes.paneOf("root")!.tabs, tabs.activeId]).toEqual([["root"], "root"]);
+  // The pane went while the link was dragged: it opens all the same.
+  expect(panes.paneOf(tabs.open(named("gone"), { at: { kind: "center", pane: "nope" } }).id)).toBeDefined();
+});
+
 test("panes: move() is the place in the pane's bar", () => {
   const { tabs, panes } = split();
   tabs.move("b", 0);

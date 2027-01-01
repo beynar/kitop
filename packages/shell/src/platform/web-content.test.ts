@@ -13,7 +13,8 @@ test('rules and scripts retain WebKit JSON and targeting on the wire', async () 
 	await webContent.scripts.register({ id: 'reader', source: 'globalThis.reader = true', timing: 'start', world: 'reader', target: { viewId: 'article' } });
 	await webContent.scripts.unregister('reader');
 	await webContent.removeContentRules('privacy');
-	expect(transport.requests.map(({ op, args }) => ({ op, args }))).toEqual([
+	// Without what a setter says of itself, once another test's file watches it (watchPlatformOp).
+	expect(transport.requests.filter((r) => r.service !== 'events').map(({ op, args }) => ({ op, args }))).toEqual([
 		{ op: 'setContentRules', args: { id: 'privacy', rules: [rule] } },
 		{ op: 'registerScript', args: { id: 'reader', source: 'globalThis.reader = true', timing: 'start', world: 'reader', target: { viewId: 'article' } } },
 		{ op: 'unregisterScript', args: { id: 'reader' } },

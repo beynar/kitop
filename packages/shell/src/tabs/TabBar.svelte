@@ -2,12 +2,13 @@
 	The bar of the <WindowTabs> around it: in the title bar, or in a pane with `split`.
 	Clicking activates, a middle click or the × closes, dragging reorders (native drag and drop:
 	a line shows where the tab lands) — and, for a detachable group, a tab dragged out of the
-	window opens in its own window, or joins another window's bar. In an isolated tab's own web view it renders nothing.
+	window opens in its own window, or joins another window's bar. A link dropped on it opens there (`dragLinks`). In an isolated tab's own web view it renders nothing.
 	The keyboard, on a tab: ←/→ Home End move along, Delete closes, Enter goes into its content, ⇧←/→
 	reorders; in panes ⌥←→↑↓ makes a new pane on that side, ⌥PageUp/PageDown moves it to the pane before or after.
 	Unstyled but for layout: style it with `class` and the state attributes —
 	[data-active], [data-pinned], [data-suspended], [data-dragging] on each [role=tab], [data-sd-tab-close],
-	[data-sd-tab-new], [data-sd-tab-drop] (the drop line, colored by --sd-tab-drop-color) — or
+	[data-sd-tab-new], [data-sd-tab-drop] (the drop line, colored by --sd-tab-drop-color), [data-sd-link-drag]
+	(a dragged link's name) — or
 	render each tab yourself with the `tab` snippet.
 
 	<TabBar class="…">
@@ -52,7 +53,7 @@
 	let indicator = $state<number | null>(null);
 	const indicate = (x: number | null) => (indicator = x);
 	const line = $derived.by(() => {
-		if (!pane) return indicator;
+		if (!pane) return indicator ?? tabs.barDrop?.x ?? null;
 		const d = tabs.panes?.drop;
 		return d?.kind === 'bar' && d.pane === pane.id ? d.x : null;
 	});
@@ -248,5 +249,19 @@
 		border-radius: 1px;
 		background: var(--sd-tab-drop-color, Highlight);
 		pointer-events: none;
+	}
+	/* A link's name, under the pointer while it's dragged. */
+	:global(:where([data-sd-link-drag])) {
+		box-sizing: border-box;
+		max-width: 14rem;
+		padding: 0.375rem 0.75rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font: 0.8125rem/1.25rem system-ui, sans-serif;
+		color: CanvasText;
+		background: Canvas;
+		border: 1px solid color-mix(in srgb, CanvasText 20%, Canvas);
+		border-radius: 0.5rem;
 	}
 </style>

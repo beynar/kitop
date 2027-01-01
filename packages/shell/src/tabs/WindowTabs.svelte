@@ -22,6 +22,7 @@
 	import TabContent from './TabContent.svelte';
 	import Panes from './Panes.svelte';
 	import { connectPaneView } from './panes-drag.ts';
+	import { keepPage, type DragLinks } from './link-drag.ts';
 	import type { SwipeRender } from './swipe.svelte.ts';
 	import { canRetain } from './retained/group.svelte.ts';
 
@@ -57,6 +58,11 @@
 		restore?: RestoreTabs;
 		/** Drag a tab out of the window (its own window, another window's bar). Default true. */
 		detachable?: boolean | ((tab: Tab) => boolean);
+		/** A link dragged onto a bar opens in a tab where the line is; with `split` and `retain`, onto a side of
+		 *  a pane in a new one, onto its middle in a tab there, in front. What takes links in a page keeps
+		 *  them: a place whose `dragover` is prevented, a field. `true` (default): the links ⌘-click opens in
+		 *  a tab. A function says what a link opens: a path, or null for a link that isn't the tabs'. */
+		dragLinks?: DragLinks;
 		/** How the window a tab is dragged into comes in (macOS). Default true. */
 		windowAnimation?: boolean | WindowAnimation;
 		/** Keep a view ready for the next kept-alive tab (one web process, ~40 MB): it opens without
@@ -98,6 +104,7 @@
 		resizeLabel,
 		restore = true,
 		detachable = true,
+		dragLinks = true,
 		windowAnimation,
 		prewarm = false,
 		maxViews,
@@ -120,6 +127,7 @@
 			restore,
 			keepAlive,
 			detachable,
+			dragLinks,
 			windowAnimation,
 			prewarm,
 			maxViews,
@@ -158,6 +166,7 @@
 	// registered there stays, request after request).
 	if (typeof window !== 'undefined') api = group;
 	$effect(() => group.connect());
+	$effect(keepPage);
 	// A pane's page: its window hears where its router goes and which tabs it asks for.
 	$effect(() => (inView && inPane ? connectPaneView(keepAlive) : undefined));
 	// On a split launch the server renders the window chrome first. Only the first

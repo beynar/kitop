@@ -63,6 +63,16 @@ body {
 	padding: 0 6px 6px 0;
 	box-sizing: border-box;
 }
+.one {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+}
+.one .panes {
+	min-height: 0;
+	overflow: auto;
+}
 /* A pane: a card, its bar on top. The top row holds the title bar's room, and moves the window. */
 [data-sd-pane] {
 	background: var(--surface);
