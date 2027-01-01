@@ -122,9 +122,17 @@ jobs:
         working-directory: examples/notes
         run: bun test --timeout 60000 tests/links.test.ts
       - name: The built app in its real window
+        id: window
         if: ${{ !cancelled() }}
         working-directory: examples/notes
         run: bun test --timeout 60000 tests/app.test.ts
+      # Now and then macOS refuses the app's notifications, which nobody was asked about: why is only said here.
+      - name: What macOS says of its notifications
+        if: ${{ !cancelled() && steps.window.outcome == 'failure' }}
+        run: |
+          plutil -p ~/Library/Preferences/com.apple.ncprefs.plist | grep -B 3 -A 14 dev.kitop.notes || echo "not in its settings"
+          log show --last 10m --style compact --predicate 'process == "usernoted" OR process == "usernotificationsd" OR subsystem == "com.apple.UserNotifications"' > "$RUNNER_TEMP/notifications.log"
+          grep -i -E 'kitop|svelte' "$RUNNER_TEMP/notifications.log" | grep -v -E 'Getting notification settings|Got notification settings|NotificationsPipeline' | cut -c 1-500 | sed -n 1,300p || true
       - name: Build panes
         working-directory: examples/panes
         run: bunx --bun vite build
