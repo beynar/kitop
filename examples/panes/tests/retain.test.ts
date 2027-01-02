@@ -940,6 +940,244 @@ describe('panes', () => {
 		}
 	});
 
+	test('the line dragged: what is laid out by the width of a container in the page is, at each width, and the page is as it was after', async () => {
+		const [a] = await two();
+		const r = await line<{ steps: { width: number; outer: string; inner: string; wrong: string[] }[]; pressed: number; end: unknown }>(`
+			const page = document.getElementById('app-panel-${a}');
+			const sheet = document.head.appendChild(document.createElement('style'));
+			sheet.textContent = \`
+				.outer { container: outer / inline-size; width: 80% }
+				.inner { container-type: inline-size; width: 50%; padding: 0 10px }
+				.units { container-type: inline-size; width: 50%; font-size: 16px }
+				@container (max-width: 160px) { .leaf { letter-spacing: 1px } }
+				@container outer (width > 320px) { .leaf { word-spacing: 2px } }
+				@container (min-width: 10em) { .unit { width: 50cqw } }
+			\`;
+			const outer = page.appendChild(Object.assign(document.createElement('section'), { className: 'outer' }));
+			outer.innerHTML = '<div class="inner" style="color: red;"><p class="leaf">Text</p></div><div class="units"><p class="unit">Text</p></div>';
+			const inner = outer.querySelector('.inner'), leaf = outer.querySelector('.leaf'), units = outer.querySelector('.units'), unit = outer.querySelector('.unit');
+			const wrong = () => {
+				const css = getComputedStyle(leaf), [all, its, room] = [outer, units, inner].map((el) => el.getBoundingClientRect().width);
+				return [
+					(css.letterSpacing === '1px') !== room - 20 <= 160 && 'inner ' + room,
+					(css.wordSpacing === '2px') !== all > 320 && 'outer ' + all,
+					Math.abs(unit.getBoundingClientRect().width - (its >= 160 ? its / 2 : its)) > 1 && 'units ' + its,
+				].filter(Boolean);
+			};
+			const start = page.getBoundingClientRect().width, steps = [];
+			at('pointerdown', 0);
+			for (let i = 0; i <= 32; i++) {
+				at('pointermove', Math.round(430 + 80 * Math.cos((i / 16) * Math.PI) - start));
+				await frame();
+				steps.push({ width: page.getBoundingClientRect().width, outer: getComputedStyle(outer).containerType, inner: getComputedStyle(inner).containerType, wrong: wrong() });
+			}
+			at('pointerup', -20, 0);
+			await effects();
+			const end = { outer: getComputedStyle(outer).containerType, inner: getComputedStyle(inner).containerType, units: getComputedStyle(units).containerType, styles: [outer, inner, units].map((el) => el.getAttribute('style') ?? ''), wrong: wrong(), off: off() };
+			outer.remove(), sheet.remove();
+			return { steps, end };
+		`);
+		expect(r.steps.filter((s) => s.wrong.length)).toEqual([]);
+		// Both answers were asked of it.
+		const widths = r.steps.map((s) => s.width);
+		expect([Math.min(...widths) < 380, Math.max(...widths) > 480]).toEqual([true, true]);
+		// Not containers meanwhile: WebKit would compute the style of all they hold at each of these widths.
+		if (process.platform === 'darwin') expect(new Set(r.steps.slice(1).flatMap((s) => [s.outer, s.inner]))).toEqual(new Set(['normal']));
+		expect(r.end).toEqual({ outer: 'inline-size', inner: 'inline-size', units: 'inline-size', styles: ['', 'color: red;', ''], wrong: [], off: 0 });
+	});
+
+	test('the line dragged: what a page does to its containers meanwhile is seen, and nothing of it is left after', async () => {
+		const [a] = await two();
+		const now = 'Math.abs(leaf.getBoundingClientRect().width - outer.clientWidth / 2) < 1';
+		const ways: Record<string, string> = {
+			// What's in a container needs its width all at once.
+			class: `leaf.classList.add('half'); return { fits: () => ${now}, style: '' };`,
+			element: `const el = leaf; el.remove(); leaf = outer.appendChild(Object.assign(document.createElement('p'), { className: 'leaf half' })); return { fits: () => ${now}, style: '' };`,
+			sheet: `const late = document.head.appendChild(document.createElement('style')); late.textContent = '@container outer (width < 5000px) { .leaf { text-indent: 3px } }'; return { fits: () => getComputedStyle(leaf).textIndent === '3px', style: '', undo: () => late.remove() };`,
+			// The page's own style goes on being its own.
+			type: `outer.style.containerType = 'size'; return { fits: () => getComputedStyle(outer).containerType === 'size', style: 'container-type: size;' };`,
+			contain: `outer.style.setProperty('contain', 'paint', 'important'); return { fits: () => true, style: 'contain: paint !important;' };`,
+			align: `outer.style.display = 'grid'; outer.style.alignContent = 'center'; return { fits: () => getComputedStyle(outer).alignContent === 'center', style: 'align-content: center; display: grid;' };`,
+			id: `leaf.id = 'active'; return { fits: () => getComputedStyle(leaf).textIndent === '5px', style: '' };`,
+			attribute: `leaf.dataset.open = ''; return { fits: () => getComputedStyle(leaf).textIndent === '6px', style: '' };`,
+			// One in it needs its real width now: what's in that one doesn't get the answers of the one around.
+			inner: `deep.lastChild.className = 'half'; return { fits: () => getComputedStyle(deep.firstChild).fontWeight !== '900' && getComputedStyle(big).fontWeight === '900' && Math.abs(deep.lastChild.getBoundingClientRect().width - 50) < 1, style: '' };`,
+			removed: `outer.remove(); return { fits: () => !/sd-cq|contain/.test(outer.getAttribute('style') ?? ''), style: '' };`,
+			// A rule that code keeps is still the page's.
+			rule: `rule.style.textIndent = '7px'; return { fits: () => getComputedStyle(leaf).textIndent === '7px', style: '' };`,
+		};
+		for (const [way, change] of Object.entries(ways)) {
+			const r = await line<{ fits: boolean[]; style: string; expected: string }>(`
+				const page = document.getElementById('app-panel-${a}');
+				const sheet = document.head.appendChild(document.createElement('style'));
+				sheet.textContent = '.outer { container: outer / inline-size; width: 80%; height: 100px } .half { width: 50cqw } .deep { container-type: inline-size; width: 100px } @container outer (width > 2px) { .leaf { color: red } #active { text-indent: 5px } [data-open] { text-indent: 6px } } @container (width > 150px) { .big { font-weight: 900 } }';
+				const code = new CSSStyleSheet();
+				code.insertRule('@container outer (width > 1px) { .leaf { letter-spacing: 1px } }');
+				const rule = code.cssRules[0].cssRules[0];
+				${way === 'rule' ? 'document.adoptedStyleSheets = [...document.adoptedStyleSheets, code];' : ''}
+				const outer = page.appendChild(Object.assign(document.createElement('section'), { className: 'outer' }));
+				let leaf = outer.appendChild(Object.assign(document.createElement('p'), { className: 'leaf' }));
+				outer.insertAdjacentHTML('beforeend', '<p class="big">Text</p><div class="deep"><p class="big">Text</p><p>Text</p></div>');
+				const big = outer.querySelector('.big'), deep = outer.querySelector('.deep');
+				await frame();
+				at('pointerdown', 0);
+				for (const dx of [-10, -20]) at('pointermove', dx), await frame();
+				const { fits, style, undo } = (() => { ${change} })();
+				await frame();
+				const seen = [];
+				for (const dx of [-30, -50]) at('pointermove', dx), await frame(), seen.push(fits());
+				at('pointermove', 0), at('pointerup', 0, 0);
+				await effects();
+				seen.push(fits());
+				const left = outer.getAttribute('style') ?? '';
+				undo?.(), outer.remove(), sheet.remove();
+				document.adoptedStyleSheets = document.adoptedStyleSheets.filter((one) => one !== code);
+				return { fits: seen, style: left, expected: style };
+			`);
+			expect({ way, fits: r.fits, style: r.style }).toEqual({ way, fits: [true, true, true], style: r.expected });
+		}
+	});
+
+	test('the line dragged: what a page that waits shows at its edge, as `resize` says', async () => {
+		const [a, b] = await two();
+		const looks: Record<string, unknown> = {};
+		for (const look of [undefined, 'fade', 'blur', 'clip', 'live']) {
+			await app.eval(`(window.__setResize(${look ? `'${look}'` : ''}), true)`);
+			looks[`${look}`] = await line(`
+				const pages = ['${a}', '${b}'].map((id) => document.getElementById('app-panel-' + id));
+				const observer = new ResizeObserver(() => (spent += 30));
+				for (const page of pages) observer.observe(page);
+				await frame();
+				at('pointerdown', 0);
+				// Each alone at first, to know.
+				for (let dx = -1; dx >= -24; dx--) at('pointermove', dx), await frame();
+				const seen = (page) => {
+					const pane = page.parentElement.getBoundingClientRect(), its = page.getBoundingClientRect();
+					const edge = page.parentElement.querySelector('[data-sd-pane-edge]');
+					return {
+						longer: Math.round(its.width - pane.width),
+						// The side that doesn't move in the window stays where it is.
+						kept: Math.abs(page === pages[0] ? its.left - pane.left : its.right - pane.right) < 1,
+						edge: edge && edge.hasAttribute('data-on') ? [edge.dataset.sdPaneEdge, edge.dataset.look, Math.abs(parseFloat(edge.style.getPropertyValue('--sd-gap')) - Math.max(0, pane.width - its.width)) < 1, getComputedStyle(edge).visibility] : null,
+					};
+				};
+				for (const dx of [-40, -80]) at('pointermove', dx), await frame();
+				const during = pages.map(seen);
+				// Back at the size it has: in its pane, not where its side was.
+				const back = [];
+				for (let dx = -26; dx <= 0; dx++) {
+					at('pointermove', dx), await frame();
+					for (const page of pages) if (Math.abs(seen(page).longer) < 1) back.push(page.style.translate || 'none', seen(page).edge ? 'edge' : 'no edge');
+				}
+				at('pointermove', -80), await frame();
+				at('pointerup', -80, 0);
+				await effects();
+				observer.disconnect();
+				const edges = pages.flatMap((page) => [...page.parentElement.querySelectorAll('[data-sd-pane-edge][data-on]')]).length;
+				return { during, back: [...new Set(back)], after: { off: off(), edges, styles: pages.map((page) => page.style.cssText).join('') } };
+			`);
+			// Back where it was, for the next one.
+			await app.eval(`(window.__tabs.panes.resetBoundary(window.__tabs.panes.root.id, 0), true)`);
+			await Bun.sleep(50);
+		}
+		await app.eval(`(window.__setResize(), true)`);
+		const after = { off: 0, edges: 0, styles: '' };
+		const back = ['none', 'no edge'];
+		const soft = (look: string) => ({
+			during: [
+				{ longer: expect.any(Number), kept: true, edge: ['right', look, true, 'visible'] },
+				{ longer: expect.any(Number), kept: true, edge: ['left', look, true, 'visible'] },
+			],
+			back,
+			after,
+		});
+		expect(looks).toEqual({
+			undefined: soft('fade'),
+			fade: soft('fade'),
+			blur: soft('blur'),
+			clip: { during: [{ longer: expect.any(Number), kept: true, edge: null }, { longer: expect.any(Number), kept: false, edge: null }], back, after },
+			live: { during: [{ longer: 0, kept: true, edge: null }, { longer: 0, kept: true, edge: null }], back, after },
+		});
+		// The one on the left is cut, the one on the right is short of its pane.
+		const [left, right] = (looks.fade as { during: { longer: number }[] }).during;
+		expect([left!.longer > 40, right!.longer < -40]).toEqual([true, true]);
+	});
+
+	test('the room of the panes changing at each frame, as a sidebar dragged or folded: a page follows, a slow one waits, one change is at once', async () => {
+		const [a, b] = await two();
+		const r = await line<Record<string, unknown>>(`
+			const [slow, quick] = ['${a}', '${b}'].map((id) => document.getElementById('app-panel-' + id));
+			const sidebar = document.querySelector('.sidebar');
+			const body = (page) => document.getElementById('app-pane-body-' + window.__tabs.panes.panes.find((p) => 'app-panel-' + p.shown === page.id).id);
+			const over = (page) => Math.round(page.getBoundingClientRect().width - body(page).getBoundingClientRect().width);
+			const styles = () => [slow, quick].map((page) => page.style.cssText).join('');
+			const wide = async (width) => ((sidebar.style.width = width + 'px'), await frame());
+			const rest = () => new Promise((done) => setTimeout(done, 900));
+			// On from the window's own clock: a change before this test was at it.
+			spent = Performance.prototype.now.call(performance) + 1000;
+			try {
+				// Once: every page has its size in that frame, and none a size of its own.
+				await wide(240);
+				const once = { off: off(), styles: styles() };
+				spent += 1000;
+				// At each frame: what the app itself takes is known first.
+				for (let w = 241; w <= 252; w++) await wide(w);
+				const quickly = off();
+				let laidOut = 0;
+				const observer = new ResizeObserver(() => (laidOut++, (spent += 30)));
+				observer.observe(slow);
+				for (let w = 253; w <= 272; w++) await wide(w);
+				laidOut = 0;
+				const steps = [];
+				for (const w of [300, 340, 380, 420]) await wide(w), steps.push(over(quick));
+				const during = { steps, laidOut, waits: over(slow) > 40, edge: slow.parentElement.querySelector('[data-sd-pane-edge][data-on]')?.dataset.sdPaneEdge };
+				await rest();
+				const rested = { off: off(), laidOut, styles: styles(), edge: !!document.querySelector('[data-sd-pane-edge][data-on]') };
+				observer.disconnect();
+				// Folded at once, a moment later: no page is left cut.
+				spent += 1000;
+				await wide(200);
+				return { once, quickly, during, rested, folded: { off: off(), styles: styles() } };
+			} finally {
+				sidebar.style.width = '';
+				await rest();
+			}
+		`);
+		expect(r).toEqual({
+			once: { off: 0, styles: '' },
+			quickly: 0,
+			during: { steps: [0, 0, 0, 0], laidOut: 0, waits: true, edge: 'right' },
+			rested: { off: 0, laidOut: expect.any(Number), styles: '', edge: false },
+			folded: { off: 0, styles: '' },
+		});
+	});
+
+	test('the line pressed right after the room has changed, another tab shown since: no page keeps a size of its own', async () => {
+		const [a, b] = await two();
+		await app.eval(`(window.__tabs.focus(window.__tabs.panes.panes[0].id), true)`);
+		const c = await open('/kept/c');
+		expect(await shown()).toEqual(expect.arrayContaining([b, c]));
+		const r = await line<Record<string, unknown>>(`
+			const sidebar = document.querySelector('.sidebar');
+			const styles = () => [...document.querySelectorAll('[data-sd-pane-page]')].map((page) => page.style.cssText).join('');
+			try {
+				for (let w = 210; w <= 240; w += 5) (sidebar.style.width = w + 'px'), await frame();
+				const during = styles() !== '';
+				window.__tabs.activate('${a}');
+				for (let i = 0; i < 300 && document.getElementById('app-panel-${a}').hidden; i++) await new Promise((done) => setTimeout(done, 2));
+				at('pointerdown', 0);
+				await frame();
+				at('pointerup', 0, 0);
+				await effects();
+				return { during, after: styles(), off: off() };
+			} finally {
+				sidebar.style.width = '';
+				await new Promise((done) => setTimeout(done, 600));
+			}
+		`);
+		expect(r).toEqual({ during: true, after: '', off: 0 });
+	});
+
 	test('one route in two panes: each its url, params, data and form, also once one has navigated', async () => {
 		const [a, b] = await two();
 		expect([await state(a), await state(b)]).toEqual([

@@ -7,7 +7,7 @@
 	while a tab is dragged is made room for: the view over a drop zone shrinks off it.
 -->
 <script lang="ts">
-	import { tick, untrack, type Snippet } from 'svelte';
+	import { onDestroy, tick, untrack, type Snippet } from 'svelte';
 	import { useTabs, type TabLike, type TabRender } from './tabs.svelte.ts';
 	import type { PaneLeaf, PaneNode, PaneSplit, PaneZone } from './panes.svelte.ts';
 	import { isolatedView } from './isolated.ts';
@@ -16,6 +16,8 @@
 	import { pointerDrag } from './pointer-drag.ts';
 	import { crosses, watchWidths } from './pane-queries.ts';
 	import { PanePace, REST } from './pane-pace.ts';
+	import { holdContainers } from './pane-containers.ts';
+	import { backgroundOf, softSide, type Soft, type PaneResize } from './pane-edge.ts';
 	import { callPlatform } from '../platform/bus';
 	import { webview as webviewStore } from '../platform/stores.svelte';
 	import TabBar from './TabBar.svelte';
@@ -37,11 +39,13 @@
 		minPaneSize?: number;
 		/** Accessible name of the line between two panes. */
 		resizeLabel?: string;
+		/** What a page that can't keep up shows while it's resized. */
+		resize?: PaneResize;
 		/** A swipe back or forward over a pane. */
 		swipe?: Snippet<[SwipeRender]>;
 	}
 
-	let { class: className = '', bar, tab, embedded, page, minPaneSize = 180, resizeLabel = 'Resize panes', swipe }: Props = $props();
+	let { class: className = '', bar, tab, embedded, page, minPaneSize = 180, resizeLabel = 'Resize panes', resize = 'fade', swipe }: Props = $props();
 	const tabs = useTabs();
 	const skeletons = viewSkeletons();
 	const isolated = (id: string) => {
@@ -241,10 +245,35 @@
 			// Against its padding box, where it's positioned.
 			if (r) next[pane.id] = { left: r.left - root.left - rootNode!.clientLeft, top: r.top - root.top - rootNode!.clientTop, width: r.width, height: r.height };
 		}
+		const from = [origin.left, origin.top];
+		origin = { left: root.left, top: root.top };
+		const room = `${root.width} ${root.height}`;
+		const moved = !!lastRoom && room !== lastRoom;
+		lastRoom = room;
 		if (JSON.stringify(next) === JSON.stringify(boxes)) return;
 		boxes = next;
+		// The room they all have, changing at each frame: the window, a sidebar. From the second time: once alone,
+		// every page takes its size, as it does at the second.
+		if (moved && session !== 'line') {
+			const now = performance.now();
+			const frame = document.timeline.currentTime;
+			if (!session && now - movedAt < REST && frame !== movedIn) hold('room', from);
+			movedAt = now;
+			movedIn = frame;
+			clearTimeout(quiet);
+			if (session) quiet = setTimeout(() => void letGo(), ROOM_REST);
+		}
 		draw();
 	};
+	/** Where the panes are in the window, and the room they had. */
+	let origin = { left: 0, top: 0 };
+	let lastRoom = '';
+	let movedAt = -Infinity;
+	/** Twice in one frame is once: a scrollbar that comes and goes. */
+	let movedIn: unknown;
+	let quiet: ReturnType<typeof setTimeout> | undefined;
+	/** The room hasn't changed for this long (ms): it's over. A pointer that only stops for a moment goes on. */
+	const ROOM_REST = 400;
 	$effect(() => {
 		void [panes.revision, panes.panes.length, JSON.stringify(panes.toJSON())];
 		untrack(measure);
@@ -262,79 +291,150 @@
 		const box = placeOf(t);
 		return box ? `left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px` : '';
 	}
-	/** While a boundary is dragged: the size each page has, its pane's or an earlier one. The page's own
-	 *  layout is what takes long, not its pane's: that one goes with the line and clips it. */
+	/** Sizes changing at each frame: a line dragged, or the room they all have. */
+	let session: 'line' | 'room' | null = null;
+	/** Meanwhile: the size each page has, its pane's or an earlier one. The page's own layout is what takes
+	 *  long, not its pane's: that one goes with the line and clips it. */
 	let drawn = $state.raw<Record<string, Placed> | null>(null);
 	const pace = new PanePace();
 	let draws = 0;
-	/** The pages that can take their pane's size now do; the others once the line rests. */
+	/** The pages that can take their pane's size now do; the others once it rests. */
 	function draw(rests = false) {
-		if (!drawn || resizing === null) return;
+		if (!drawn || !session) return;
 		const next = { ...drawn };
 		const waiting: string[] = [];
 		for (const t of tabs.retained?.pages ?? []) {
 			const box = t.shown && placeOf(t);
-			if (!box) next[t.id] && (sizePage(t.id), delete next[t.id]);
-			else if (!next[t.id]) sizePage(t.id, (next[t.id] = box)); // on screen since the press
+			if (!box) next[t.id] && (freePage(t.id), delete next[t.id]);
+			else if (!next[t.id]) sizePage(t.id, (next[t.id] = box)), started.set(t.id, inWindow(box)); // on screen since the press
 			else if (next[t.id]!.width !== box.width || next[t.id]!.height !== box.height) waiting.push(t.id);
 		}
-		const now = pace.next(waiting, rests);
+		const now = resize === 'live' ? waiting : pace.next(waiting, rests);
+		// Its containers, from the first time its width changes: its height alone is nothing to them.
+		for (const id of now) if (next[id]!.width !== last.get(id)!.width) unplug(id);
+		// Every size first, and what it changes after: laid out once.
 		for (const id of now) sizePage(id, (next[id] = last.get(id)!));
+		for (const id of now) unplugged.get(id)?.sync();
 		drawn = next;
+		soften(waiting.filter((id) => !now.includes(id)));
 		const mine = ++draws;
 		if (now.length === waiting.length) return;
 		const again = () => requestAnimationFrame(() => mine === draws && draw(true));
 		if (rests) again();
 		else setTimeout(again, REST);
 	}
-	/** Each frame of the drag, timed: asked for before anything else of it, so from its start, and a timer
+	/** Each frame of it, timed: asked for before anything else of it, so from its start, and a timer
 	 *  comes once it's done, with its styles, its layout, what observes sizes and its paint. */
 	let clock = 0;
 	function time() {
 		clock = requestAnimationFrame(time);
 		const from = performance.now();
+		// What a page did since: something came in, and a container has another width.
+		for (const containers of unplugged.values()) containers?.sync();
 		setTimeout(() => pace.frame(performance.now() - from));
 	}
 	const pageOf = (id: string) => document.getElementById(`${tabs.id}-panel-${id}`);
 	/** A size of its own for a page, or none: its pane's. */
 	function sizePage(id: string, size?: Placed) {
-		const style = pageOf(id)?.style;
-		if (!style) return;
+		const page = pageOf(id);
+		if (!page) return;
+		const { style } = page;
 		style.boxSizing = size ? 'border-box' : '';
 		style.width = size ? `${size.width}px` : '';
 		style.height = size ? `${size.height}px` : '';
+		style.translate = '';
 	}
-	/** While a boundary is dragged: the width each tab's container has, and what in its page sees it change. */
+	function freePage(id: string) {
+		sizePage(id);
+		unplugged.get(id)?.stop();
+		unplugged.delete(id);
+	}
+	/** The size containers in each page, answered for meanwhile; null when they can't be. */
+	const unplugged = new Map<string, ReturnType<typeof holdContainers>>();
+	function unplug(id: string) {
+		const page = pageOf(id);
+		if (page && !unplugged.has(id)) unplugged.set(id, holdContainers(page));
+	}
+	/** Meanwhile: the width each tab's container has, and what in its page sees it change. */
 	let held: { widths: Map<string, number>; watch: ReturnType<typeof watchWidths> } | null = null;
-	/** A page or its styles changed during the drag. */
+	/** A page or its styles changed meanwhile. */
 	let looked = $state(0);
-	function hold() {
+	function hold(what: NonNullable<typeof session>, from = [origin.left, origin.top], row = false) {
+		session = what;
 		const widths = new Map<string, number>();
 		const containers = new Map<string, Element>();
 		const sizes: Record<string, Placed> = {};
 		const pages = tabs.retained?.pages ?? [];
+		started.clear();
 		for (const t of pages) {
-			const box = t.shown ? last.get(t.id) : undefined;
+			const was = t.shown ? last.get(t.id) : undefined;
+			const box = was && placeOf(t);
 			const container = pageOf(t.id)?.closest('[data-sd-pane-container]');
-			if (box?.width && container) widths.set(t.id, box.width), containers.set(t.id, container), sizePage(t.id, (sizes[t.id] = box));
+			if (!box?.width || !container) continue;
+			widths.set(t.id, box.width);
+			containers.set(t.id, container);
+			started.set(t.id, inWindow(was, from));
+			sizePage(t.id, (sizes[t.id] = box));
 		}
+		// At the press, where nothing moves yet.
+		if (row) for (const id in sizes) unplug(id);
 		held?.watch.stop();
 		held = { widths, watch: watchWidths(containers, () => looked++) };
+		// One after another: what the first one had, and isn't on screen any more.
+		for (const id in drawn) if (!sizes[id]) freePage(id);
+		for (const id in sizes) unplugged.get(id)?.sync();
 		drawn = sizes;
-		pace.start(new Map(pages.map((t) => [t.id, tabs.get(t.id)?.path ?? ''])));
+		pace.start(new Map(pages.map((t) => [t.id, tabs.get(t.id)?.path ?? ''])), what === 'room');
 		cancelAnimationFrame(clock);
 		clock = requestAnimationFrame(time);
 	}
 	/** Each page has its pane's size again. Once the panes have their last one: laid out once, not twice. */
 	async function letGo() {
 		const mine = held;
+		session = null;
+		clearTimeout(quiet);
 		await tick();
 		if (held !== mine) return; // pressed again
 		cancelAnimationFrame(clock);
 		held?.watch.stop();
 		held = null;
-		for (const id in drawn) sizePage(id);
+		for (const id of new Set([...Object.keys(drawn ?? {}), ...unplugged.keys()])) freePage(id);
 		drawn = null;
+		soften([]);
+	}
+	onDestroy(() => {
+		clearTimeout(quiet);
+		if (held) void letGo();
+	});
+
+	/** Where each page's box was in the window when it began. */
+	type Sides = { left: number; right: number };
+	const started = new Map<string, Sides>();
+	const inWindow = (box: Placed, [left] = [origin.left]): Sides => ({ left: box.left + left!, right: box.left + left! + box.width });
+	/** The edge of each page that has an earlier size, where it's cut or stops short; kept while it fades out. */
+	let soft = $state.raw<Record<string, Soft>>({});
+	function soften(waiting: string[]) {
+		const late = resize === 'clip' || resize === 'live' ? [] : waiting;
+		if (!late.length && !Object.values(soft).some((s) => s.on)) return;
+		const next: Record<string, Soft> = {};
+		for (const id in soft) {
+			const page = pageOf(id);
+			if (!page) continue;
+			next[id] = { ...soft[id]!, on: false };
+			// Back at the size it has: nowhere else than its pane.
+			if (!late.includes(id)) page.style.translate = '';
+		}
+		for (const id of late) {
+			const page = pageOf(id);
+			const [box, size, from] = [last.get(id), drawn?.[id], started.get(id)];
+			if (!page || !box || !size || !from) continue;
+			const edge = softSide(from, inWindow(box), size, box);
+			// The side that stays where it is in the window keeps what's along it there: the line goes over the page.
+			const away = edge.side === 'bottom' || (edge.side === 'left') === panes.rtl ? 0 : panes.rtl ? size.width - box.width : box.width - size.width;
+			page.style.translate = away ? `${away}px` : '';
+			next[id] = { ...edge, on: true, color: soft[id]?.on ? soft[id]!.color : backgroundOf(page) };
+		}
+		soft = next;
 	}
 	/** Its container: as wide as its page, or as it was when nothing in the page would see it. */
 	function containerOf(t: RetainedTab | ServerTab): string {
@@ -390,7 +490,7 @@
 			frame = 0;
 			start = null;
 			resizing = null;
-			if (held) void letGo();
+			if (session === 'line') void letGo();
 			shield.remove();
 			document.documentElement.removeAttribute('data-sd-pane-resizing');
 		};
@@ -405,7 +505,8 @@
 				shield.style.cssText = `position:fixed;inset:0;z-index:2147483647;cursor:${row ? 'col' : 'row'}-resize`;
 				document.body.append(shield);
 				// Now, not at the first move: it reads the stylesheets.
-				if (tabs.retains) hold();
+				clearTimeout(quiet);
+				if (tabs.retains) hold('line', undefined, row);
 			},
 			onMove({ deltaX, deltaY }) {
 				delta = p.split.direction === 'row' ? deltaX : deltaY;
@@ -549,6 +650,10 @@
 			<div data-sd-pane-container style={containerOf(t)} hidden={!t.shown} onpointerdowncapture={() => entered(t.id)} onfocusincapture={() => entered(t.id)}>
 				<div data-sd-pane-layer style={styleOf(t)}>
 					<RetainedPage tab={t} id={`${tabs.id}-panel-${t.id}`} aria-labelledby={`${tabs.id}-tab-${t.id}`} data-sd-pane-page>{@render page()}</RetainedPage>
+					{#if soft[t.id]}
+						{@const edge = soft[t.id]!}
+						<div data-sd-pane-edge={edge.side} data-on={edge.on || undefined} data-look={resize} aria-hidden="true" style:--sd-gap={`${edge.gap}px`} style:--sd-behind={edge.color}><i></i><i></i></div>
+					{/if}
 				</div>
 			</div>
 		{/each}
@@ -668,6 +773,77 @@
 	:global(:where([data-sd-pane-page])) {
 		height: 100%;
 		overflow: auto;
+	}
+	/* The edge of a page that hasn't the size of its pane yet: where it's cut, or where it stops short. */
+	[data-sd-pane-edge] {
+		--size: var(--sd-pane-edge, 84px);
+		/* Past the page, where there's room: a blur isn't cut short. */
+		--past: min(var(--sd-gap), 24px);
+		position: absolute;
+		z-index: 2147483647;
+		pointer-events: none;
+		opacity: 0;
+		visibility: hidden;
+		transition: opacity 220ms ease-out, visibility 0s 220ms;
+	}
+	[data-sd-pane-edge][data-on] {
+		opacity: 1;
+		visibility: visible;
+		transition: none;
+		animation: sd-pane-edge 120ms ease-out;
+	}
+	@keyframes sd-pane-edge {
+		from {
+			opacity: 0;
+		}
+	}
+	[data-sd-pane-edge='left'],
+	[data-sd-pane-edge='right'] {
+		top: 0;
+		bottom: 0;
+		width: calc(var(--size) + var(--past));
+	}
+	[data-sd-pane-edge='right'] {
+		--to: right;
+		right: calc(var(--sd-gap) - var(--past));
+	}
+	[data-sd-pane-edge='left'] {
+		--to: left;
+		left: calc(var(--sd-gap) - var(--past));
+	}
+	[data-sd-pane-edge='bottom'] {
+		--to: bottom;
+		left: 0;
+		right: 0;
+		height: calc(var(--size) + var(--past));
+		bottom: calc(var(--sd-gap) - var(--past));
+	}
+	[data-sd-pane-edge] > i {
+		position: absolute;
+		inset: 0;
+	}
+	[data-look='fade'] > i:first-child {
+		background: linear-gradient(to var(--to), transparent, var(--sd-pane-fade, var(--sd-behind)) var(--size));
+	}
+	/* Two of them: little at first, more at the edge. */
+	[data-look='blur'] > i:first-child {
+		-webkit-backdrop-filter: blur(3px);
+		backdrop-filter: blur(3px);
+		-webkit-mask-image: linear-gradient(to var(--to), transparent, #000 40%);
+		mask-image: linear-gradient(to var(--to), transparent, #000 40%);
+	}
+	[data-look='blur'] > i:last-child {
+		-webkit-backdrop-filter: blur(9px);
+		backdrop-filter: blur(9px);
+		-webkit-mask-image: linear-gradient(to var(--to), transparent 26%, #000 83%);
+		mask-image: linear-gradient(to var(--to), transparent 26%, #000 83%);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		[data-sd-pane-edge],
+		[data-sd-pane-edge][data-on] {
+			transition: none;
+			animation: none;
+		}
 	}
 	/* A frame in a page would keep the pointer of a drag. */
 	:global([data-sd-pane-dragging]) [data-sd-pane-layer] {

@@ -1,0 +1,60 @@
+name: try-resize
+on:
+  push:
+    branches: [ci-try-resize]
+concurrency:
+  group: try-resize
+  cancel-in-progress: true
+env:
+  BUN_VERSION: 1.5.0
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: '${{ env.BUN_VERSION }}' }
+      - run: (cd packages/shell && bun install --frozen-lockfile) && (cd examples/panes && bun install --frozen-lockfile)
+      - name: Build
+        working-directory: examples/panes
+        run: VITE_PANES_RETAIN=1 bunx --bun vite build
+      - name: What a frame takes, now
+        if: ${{ !cancelled() }}
+        working-directory: examples/panes
+        run: bun test --timeout 120000 tests/resize-bench.test.ts
+      - name: Kept pages
+        if: ${{ !cancelled() }}
+        working-directory: examples/panes
+        run: bun test --timeout 60000 tests/retain.test.ts
+  before:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: '${{ env.BUN_VERSION }}' }
+      - run: |
+          cp examples/panes/tests/resize-bench.test.ts "$RUNNER_TEMP"/
+          git fetch --depth 1 origin main
+          git checkout FETCH_HEAD -- packages/shell/src examples/panes/src
+          (cd packages/shell && bun install --frozen-lockfile) && (cd examples/panes && bun install --frozen-lockfile)
+      - working-directory: examples/panes
+        run: VITE_PANES_RETAIN=1 bunx --bun vite build
+      - name: What a frame takes, in the last version
+        working-directory: examples/panes
+        run: bun test --timeout 120000 tests/resize-bench.test.ts
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: '${{ env.BUN_VERSION }}' }
+      - run: (cd packages/shell && bun install --frozen-lockfile && bun test src/tabs)
+      - run: packages/shell/test/docker/run.sh image
+      - run: docker run --rm --init -v "$PWD":/src:ro kitop-linux sh /src/packages/shell/test/docker/try-resize.sh

@@ -193,6 +193,7 @@ A view is drawn over the page: your page's popovers and dialogs can't cover a ke
     split: { type: "boolean", default: "false", description: "Divide the window into panes the user arranges by dragging, every tab in its own web view: see [Split panes](#split-panes). Set once, at start." },
     minPaneSize: { type: "number", default: "180", description: "The smallest a pane gets when resized or when the window gets smaller, while there's room (px)." },
     resizeLabel: { type: "string", default: "'Resize panes'", description: "Accessible name of the line between two panes." },
+    resize: { type: "'fade' | 'blur' | 'clip' | 'live'", default: "'fade'", description: "With `retain`: what a page too slow to follow shows while its pane is resized. See [While a pane is resized](#while-a-pane-is-resized)." },
     restore: { type: "boolean | 'windows' | { key: string; windows?: boolean }", default: "true", description: "Restore the main window's tabs at the next launch; with `'windows'`, also the windows tabs were dragged to: see [Restore the windows too](#restore-the-windows-too). `key`: only for the same user, see [Whose tabs they are](#whose-tabs-they-are)." },
     detachable: { type: "boolean | (tab) => boolean", default: "true", description: "Move regular route tabs between windows. Kept-alive and external tabs cannot detach; opening a new window requires at least two tabs." },
     dragLinks: { type: "boolean | (link: HTMLAnchorElement) => string | null", default: "true", description: "Links dragged onto the tabs open there. A function says what a link opens, or null: see [Drag a link to the tabs](#drag-a-link-to-the-tabs)." },
@@ -338,7 +339,27 @@ Media queries, `100vh`, `innerWidth` and `matchMedia` are about the window, not 
 | `100vw`, `100vh` | `100cqw`, and `height: 100%` on the page's root |
 | `matchMedia`, `innerWidth` | A `ResizeObserver`, or `bind:clientWidth` |
 
-While the user drags the line between two panes, a page follows its pane at every frame if it takes less than about 12 ms, which kitop measures as it goes: its styles, its layout, and what it draws again after, such as a chart. A slower page keeps its size, cut off by its pane or with room beside it, and takes the new one when the pointer rests for a tenth of a second or lets go. The line itself never waits. What makes a page slow to resize in WebKit is most often `container-type` on elements that hold a lot of others: the style of everything inside is computed again each time their width changes.
+### While a pane is resized
+
+The user drags the line between two panes, resizes the window, drags or folds a sidebar next to the panes: a page follows its pane at every frame if it takes less than about 12 ms, which kitop measures as it goes: its styles, its layout, and what it draws again after, such as a chart. What the user drags never waits for a page. A slower one keeps its size, cut off by its pane or with room beside it, and takes the new one when the movement rests for a tenth of a second or ends. `resize` says what it shows until then:
+
+| `resize` | A page too slow to follow |
+| --- | --- |
+| `'fade'` | Keeps its size. The edge that moves fades into the page's background |
+| `'blur'` | Keeps its size. The edge that moves is blurred |
+| `'clip'` | Keeps its size, with a plain edge |
+| `'live'` | Follows at every frame all the same, and what's dragged slows down with it |
+
+A page quick enough follows in all four. How wide the edge is, and the color it fades into when the page's own isn't the right one:
+
+```css
+:root {
+	--sd-pane-edge: 84px;
+	--sd-pane-fade: #ffffff;
+}
+```
+
+What makes a page slow to resize in WebKit is most often `container-type` on elements that hold a lot of others: it computes the style of everything inside again each time their width changes. So while it's resized, kitop answers the `@container` rules of a page itself, and only an answer that changes costs something. Nothing to do for that, but some containers stay slow: one with `cqw` or `cqi` units in it, one of type `size`, and one whose rules are for a `::before` or an `::after`, ask something other than a width in `px`, `em` or `rem`, or are in a stylesheet your code writes rule by rule.
 
 ### Back and forward in each tab
 
@@ -544,6 +565,7 @@ The panes only lay out: style them with these attributes, or `class` on `content
 | `[data-sd-pane-body]` | Where its tab's view goes: give it a background for while a page loads |
 | `[data-sd-splitter]` (`row` or `column`), with `[data-dragging]` | The line between two panes |
 | `[data-sd-pane-drop]` | Where a dragged tab or link will land |
+| `[data-sd-pane-edge]` (`left`, `right` or `bottom`), with `[data-on]` | With `retain`, the edge of a page that hasn't its pane's size yet: see [`resize`](#while-a-pane-is-resized) |
 | `[data-sd-tab-ghost]` | The tab following the pointer |
 | `html[data-sd-pane-dragging]`, `html[data-sd-pane-resizing]` | While dragging, while resizing |
 

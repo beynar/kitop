@@ -2,6 +2,12 @@
 
 Every release of `kitop`. The [versioning policy](https://kitop.beynar.workers.dev/reference/versioning) says what each kind of release may change.
 
+## 0.1.19
+
+- Pages follow the line between two panes at every frame where they had to wait, with `<WindowTabs split retain>`: a page made of `@container` containers takes much less time to resize: 1.3 ms of styles and layout a frame instead of 6.3, on one of 800 elements with 56 of them. WebKit computes the style of everything in a container again at each pixel; kitop answers the rules itself meanwhile, and only an answer that changes costs something.
+- The same goes when the room of the panes changes: the window resized, a sidebar next to them dragged or folded. Every page was laid out at every frame there, whatever it took.
+- `resize` says what a page still too slow to follow shows until the movement rests: its edge fading into its background (`'fade'`, the default), blurred (`'blur'`), plain as before (`'clip'`), or following all the same (`'live'`). A page on the right keeps what it shows in place, where it slid with the line. See [While a pane is resized](https://kitop.beynar.workers.dev/ui/tabs#while-a-pane-is-resized).
+
 ## 0.1.18
 
 - A link dragged onto the tabs opens there, with `<WindowTabs>`: on a bar, in a new tab where the line is; with `split` and `retain`, on a side of a pane or an edge of the window in a new pane, on the middle of a pane in a new tab, in front. It never takes the place of an open page. What takes links in your pages (a folder, a list to reorder, a text field) keeps them, and a link already draggable with Pragmatic drag and drop goes to the tabs too. See [Drag a link to the tabs](https://kitop.beynar.workers.dev/ui/tabs#drag-a-link-to-the-tabs).

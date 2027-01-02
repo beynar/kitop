@@ -47,6 +47,9 @@
 	// Which links open where they're dropped: a rule of the app's (tests/link-drag.test.ts).
 	let dragLinks = $state.raw<DragLinks>(true);
 	$effect(() => void Object.assign(globalThis, { __setDragLinks: (rule: DragLinks = true) => (dragLinks = rule) }));
+	// What a page too slow to follow the line shows (tests/retain.test.ts).
+	let resize = $state<'fade' | 'blur' | 'clip' | 'live'>();
+	$effect(() => void Object.assign(globalThis, { __setResize: (look?: typeof resize) => (resize = look) }));
 	beforeNavigate((navigation) => (globalThis as any).__guard?.(navigation));
 	onMount(() => void ((globalThis as any).__layouts = ((globalThis as any).__layouts ?? 0) + 1));
 
@@ -62,7 +65,7 @@
 
 <!-- Every tab in its own web view. Drag one to a side of a pane to split it, or use ⌘\ and ⇧⌘\. -->
 {#key account}
-	<WindowTabs page={children} newTab="/" {split} restore={signedIn ? { key: account, windows: true } : true} {retain} keepAlive={['/live', '/live/[id]', '/numbers/[n=int]']} prewarm={import.meta.env.VITE_PANES_PREWARM === '1'} swipe={ownSwipe ? mySwipe : undefined} confirmReload={answers} {dragLinks} bind:api={tabs} bind:value={active}>
+	<WindowTabs page={children} newTab="/" {split} restore={signedIn ? { key: account, windows: true } : true} {retain} keepAlive={['/live', '/live/[id]', '/numbers/[n=int]']} prewarm={import.meta.env.VITE_PANES_PREWARM === '1'} swipe={ownSwipe ? mySwipe : undefined} confirmReload={answers} {dragLinks} {resize} bind:api={tabs} bind:value={active}>
 		{#snippet layout({ bar, content, api })}
 			<div class="shell">
 				<nav class="sidebar">

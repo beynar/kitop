@@ -93,3 +93,23 @@ test("a tab at another address is another page", () => {
   at("/quick");
   expect(frames(2, 4)).toEqual(["a", "", "a", "a"]);
 });
+
+test("what the app does at each frame doesn't count as the pages': a first frame without them, to know", () => {
+  const pace = new PanePace();
+  const frames = (own: number, count: number) =>
+    Array.from({ length: count }, () => {
+      const now = pace.next(["a"], false);
+      pace.frame(18 + (now.length ? own : 0));
+      return now.join();
+    });
+  pace.start(new Map([["a", "/"]]), true);
+  expect(frames(4, 5)).toEqual(["", "a", "", "a", "a"]);
+  pace.start(new Map([["a", "/other"]]), true);
+  expect(frames(30, 6)).toEqual(["", "a", "", "a", "", ""]);
+});
+
+test("the pointer rests before that first frame: they take their size", () => {
+  const pace = new PanePace();
+  pace.start(new Map([["a", "/"]]), true);
+  expect([pace.next(["a"], false), pace.next(["a"], true)]).toEqual([[], ["a"]]);
+});

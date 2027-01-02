@@ -22,6 +22,7 @@
 	import TabContent from './TabContent.svelte';
 	import Panes from './Panes.svelte';
 	import { connectPaneView } from './panes-drag.ts';
+	import type { PaneResize } from './pane-edge.ts';
 	import { keepPage, type DragLinks } from './link-drag.ts';
 	import type { SwipeRender } from './swipe.svelte.ts';
 	import { canRetain } from './retained/group.svelte.ts';
@@ -51,6 +52,11 @@
 		minPaneSize?: number;
 		/** Accessible name of the line between two panes. Default 'Resize panes'. */
 		resizeLabel?: string;
+		/** With `split` and `retain`, what a page shows when it can't follow: while the line between two panes is
+		 *  dragged, the window resized or a sidebar next to the panes, a page too slow for it keeps its size until
+		 *  the pointer rests. 'fade' (default): its edge fades away. 'blur': its edge is blurred. 'clip': it's cut.
+		 *  'live': it follows at every frame, and what's dragged waits for it. */
+		resize?: PaneResize;
 		/** Restore the tabs at the next launch: the main window's (true, the default), or with 'windows' also
 		 *  the windows tabs were moved to, open again where they were. `key`: whose tabs they are, the signed-in
 		 *  user's id for example. Those saved under another key aren't restored, and are deleted. Read once: make
@@ -102,6 +108,7 @@
 		retain = false,
 		minPaneSize = 180,
 		resizeLabel,
+		resize,
 		restore = true,
 		detachable = true,
 		dragLinks = true,
@@ -192,7 +199,7 @@
 
 {#snippet content(props: { class?: string; bar?: BarProps } = {})}
 	{#if paned}
-		<Panes class={props.class} bar={props.bar} {tab} {minPaneSize} {resizeLabel} embedded={embeddedSnippet} {page} {swipe} />
+		<Panes class={props.class} bar={props.bar} {tab} {minPaneSize} {resizeLabel} {resize} embedded={embeddedSnippet} {page} {swipe} />
 	{:else}
 		<TabContent class={props.class} embedded={embeddedSnippet} {swipe}>{@render page()}</TabContent>
 	{/if}

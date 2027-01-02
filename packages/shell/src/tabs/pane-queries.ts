@@ -15,11 +15,13 @@ export interface ContainerRule {
 	name: string;
 	/** What it compares the width with. Null: every width counts (`cqw`, or a condition not read here). */
 	lengths: Array<{ value: number; unit: string }> | null;
+	/** `cqw` in a custom property: what sets it, for what's in there to read. */
+	from?: string;
 }
 
 /** The parts of the CSSOM read here. */
-interface Rule {
-	/** Not read: the one property every CSSRule has, so that TypeScript takes one for this. */
+export interface Rule {
+	/** The one property every CSSRule has, so that TypeScript takes one for this. */
 	cssText?: string;
 	selectorText?: string;
 	style?: { cssText: string };
@@ -30,18 +32,20 @@ interface Rule {
 	/** Of `@scope`. */
 	start?: string | null;
 }
-interface Sheet {
+export interface Sheet {
 	disabled?: boolean;
 	cssRules: ArrayLike<Rule>;
+	/** Its `<style>` or `<link>`; none for one made by code. */
+	ownerNode?: { nodeName: string; textContent: string | null } | null;
 }
 interface Tree {
 	styleSheets: ArrayLike<Sheet>;
 	adoptedStyleSheets?: ArrayLike<Sheet>;
 }
 
-const UNITS = /\dcq(?:w|i|min|max)\b/i;
+export const UNITS = /\dcq(?:w|i|min|max)\b/i;
 /** In a custom property, for whoever reads it. */
-const UNITS_IN_PROPERTY = /(?:^|[\s;])--[^:;]+:[^;]*\dcq(?:w|i|min|max)\b/i;
+export const UNITS_IN_PROPERTY = /(?:^|[\s;])--[^:;]+:[^;]*\dcq(?:w|i|min|max)\b/i;
 
 /** The lengths of a condition: between two of them, its answer doesn't change. */
 export function lengthsIn(condition: string): ContainerRule['lengths'] {
@@ -57,6 +61,23 @@ export function lengthsIn(condition: string): ContainerRule['lengths'] {
 	return lengths;
 }
 
+/** What a rule in another is for: `selector`, what that one is for. */
+export function selectorIn(rule: Rule, selector: string | undefined): string | undefined {
+	// In `@scope`, what a selector is for depends on where: anything.
+	if (rule.start !== undefined) return '*';
+	const own = rule.selectorText;
+	return (
+		own === undefined ? selector
+		: selector === undefined ? own
+		: selector === '*' ? '*'
+		: own.includes('&') ? own.replaceAll('&', `:is(${selector})`)
+		: `:is(${selector}) :is(${own})`
+	);
+}
+
+/** The containers a drag has taken over (pane-containers.ts): still one for what's in them. */
+export const answered = new WeakSet<Element>();
+
 /** The rules that look at a container. Null when they can't all be read (another site's stylesheet). */
 export function containerRules(sheets: Iterable<Sheet>): ContainerRule[] | null {
 	const found: ContainerRule[] = [];
@@ -69,22 +90,13 @@ export function containerRules(sheets: Iterable<Sheet>): ContainerRule[] | null 
 			// A web view too old to say what the condition is.
 			if (rule.containerQuery === undefined && rule.constructor.name === 'CSSContainerRule') throw new Error('unread');
 			if (rule.containerQuery !== undefined) containers = [...containers, { name: rule.containerName ?? '', lengths: lengthsIn(rule.containerQuery) }];
-			// In `@scope`, what a selector is for depends on where: anything.
-			else if (rule.start !== undefined) selector = '*';
-			else if (rule.selectorText !== undefined) {
-				const own = rule.selectorText;
-				selector =
-					selector === undefined ? own
-					: selector === '*' ? '*'
-					: own.includes('&') ? own.replaceAll('&', `:is(${selector})`)
-					: `:is(${selector}) :is(${own})`;
-			}
+			else selector = selectorIn(rule, selector);
 			if (rule.style) {
 				// Without a selector: declarations in a nested rule, or a keyframe, for anything.
 				const to = selector ?? '*';
 				for (const c of containers) found.push({ selector: to, ...c });
 				const css = rule.style.cssText;
-				if (UNITS.test(css)) found.push({ selector: UNITS_IN_PROPERTY.test(css) ? '*' : to, name: '', lengths: null });
+				if (UNITS.test(css)) found.push(UNITS_IN_PROPERTY.test(css) ? { selector: '*', name: '', lengths: null, from: to } : { selector: to, name: '', lengths: null });
 			}
 			if (rule.cssRules?.length) walk(rule.cssRules, { selector, containers });
 		}
@@ -97,7 +109,7 @@ export function containerRules(sheets: Iterable<Sheet>): ContainerRule[] | null 
 	return found;
 }
 
-const UNITS_INLINE = '[style*="cqw" i], [style*="cqi" i], [style*="cqm" i]';
+export const UNITS_INLINE = '[style*="cqw" i], [style*="cqi" i], [style*="cqm" i]';
 /** Whether it can be for a page's container: the nearest one, or by its name. */
 const forPane = (rule: ContainerRule) => !rule.name || rule.name === PANE_CONTAINER;
 
@@ -130,14 +142,17 @@ export function widthsSeen(container: Element, roots: ShadowRoot[] | null = shad
 		const parent = el.parentElement;
 		if (!parent || parent === container) return !!parent;
 		let answer = known.get(parent);
-		if (answer === undefined) known.set(parent, (answer = !getComputedStyle(parent).containerType?.includes('size') && inIt(parent)));
+		if (answer === undefined) known.set(parent, (answer = !answered.has(parent) && !getComputedStyle(parent).containerType?.includes('size') && inIt(parent)));
 		return answer;
 	};
 	const applies = (rule: ContainerRule) => {
-		if (rule.selector === '*') return true;
+		const plain = (selector: string) => selector.replace(/::[\w-]+(?:\([^)]*\))?/g, '') || '*';
+		if (rule.selector === '*' && (!rule.from || rule.from === '*')) return true;
 		try {
+			// For what's in there: not the page, when it's in a container of its own or nowhere.
+			if (rule.from) return [...document.querySelectorAll(plain(rule.from))].some((el) => el.contains(container) || (container.contains(el) && inIt(el)));
 			// A pseudo-element isn't found: its element is.
-			const elements = container.querySelectorAll(rule.selector.replace(/::[\w-]+(?:\([^)]*\))?/g, '') || '*');
+			const elements = container.querySelectorAll(plain(rule.selector));
 			return rule.name ? elements.length > 0 : [...elements].some(inIt);
 		} catch {
 			return true;
@@ -170,6 +185,9 @@ export function watchWidths(containers: Map<string, Element>, changed: () => voi
 	let trees: Tree[] = [];
 	let frame = 0;
 	let dirty = false;
+	/** What `rem` and `em` are: the window can change them, as it's resized. */
+	let fonts = '';
+	const fontsNow = () => [document.documentElement, ...containers.values()].map((el) => getComputedStyle(el).fontSize).join();
 	const read: typeof containerRules = (sheets) => {
 		const all: ContainerRule[] = [];
 		for (const sheet of sheets) {
@@ -201,6 +219,7 @@ export function watchWidths(containers: Map<string, Element>, changed: () => voi
 			trees.push(...(roots ?? []));
 			seen.set(id, widthsSeen(container, roots, read));
 		}
+		fonts = fontsNow();
 		dirty = false;
 	};
 	const again = () => {
@@ -208,7 +227,7 @@ export function watchWidths(containers: Map<string, Element>, changed: () => voi
 		frame = requestAnimationFrame(again);
 		const rules = read(sheetsOf(trees));
 		// The second: a rule for every width, for nothing yet. A class or `:hover` is all it takes.
-		if (!dirty && !rules?.some((rule) => forPane(rule) && !rule.lengths)) return;
+		if (!dirty && fonts === fontsNow() && !rules?.some((rule) => forPane(rule) && !rule.lengths)) return;
 		look();
 		changed();
 	};

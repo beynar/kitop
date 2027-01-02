@@ -1,7 +1,8 @@
-// Which pages take the size of their pane at a frame, while the line between two panes is dragged. The
-// line has to stay under the pointer, and a page can take longer to lay out than a frame has: one that's
-// quick follows its pane at every frame, a slower one keeps its size, clipped by its pane, until the
-// pointer rests. What a page takes is measured as it's drawn, since nothing says it before.
+// Which pages take the size of their pane at a frame, while the line between two panes is dragged, or the room
+// they all have changes (the window, a sidebar). What's dragged has to stay under the pointer, and a page can take
+// longer to lay out than a frame has: one that's quick follows its pane at every frame, a slower one keeps its
+// size, clipped by its pane, until the pointer rests. What a page takes is measured as it's drawn, since nothing
+// says it before.
 
 /** What a frame has (ms): past it, the line is late. */
 export const FRAME = 16;
@@ -26,10 +27,18 @@ export class PanePace {
 	/** How many frames of this drag were too long with each of them, or right after. */
 	#late = new Map<string, number>();
 	#addresses = new Map<string, string>();
+	/** What a frame takes without any of them: what the app does as its sidebar is dragged, for one. */
+	#rest = 0;
+	/** A first frame without them, to know: it's being counted, or still to come. */
+	#asking: 'next' | 'now' | null = null;
 
 	/** Of the pages waiting for a new size, those that take it in this frame. */
 	next(waiting: string[], rests: boolean): string[] {
 		if (this.#alone) return [];
+		if (this.#asking && !rests) {
+			this.#asking = 'now';
+			return [];
+		}
 		const at = (id: string) => this.#turns.get(id) ?? 0;
 		const now: string[] = [];
 		let left = BUDGET;
@@ -55,7 +64,13 @@ export class PanePace {
 	}
 
 	/** A frame is done, and took this long. */
-	frame(ms: number) {
+	frame(total: number) {
+		if (this.#asking === 'now') {
+			this.#rest = total;
+			this.#asking = null;
+			return;
+		}
+		const ms = Math.max(0, total - this.#rest);
 		const alone = this.#alone;
 		if (alone) {
 			alone.ms += ms;
@@ -77,13 +92,16 @@ export class PanePace {
 		this.#drawn = [];
 	}
 
-	/** A drag begins, with these pages, each with its address: at another one, a tab's page is another page. */
-	start(pages: Map<string, string>) {
+	/** It begins, with these pages, each with its address: at another one, a tab's page is another page.
+	 *  `others`: what else a frame takes isn't known, and it's asked first. */
+	start(pages: Map<string, string>, others = false) {
 		for (const [id, address] of this.#addresses) if (pages.get(id) !== address) this.#took.delete(id), this.#turns.delete(id);
 		this.#addresses = pages;
 		this.#alone = null;
 		this.#drawn = [];
 		this.#before = [];
 		this.#late.clear();
+		this.#rest = 0;
+		this.#asking = others ? 'next' : null;
 	}
 }
